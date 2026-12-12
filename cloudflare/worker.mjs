@@ -201,7 +201,15 @@ export function selectContracts(contracts, limit = 100) {
   return eligible.slice(0, safeLimit);
 }
 
-async function scanMarket(env = {}) {
+export function selectContractBatch(universe, offset = 0, batchSize = 10) {
+  if (!Array.isArray(universe) || universe.length === 0) return { items: [], offset: 0, nextOffset: 0 };
+  const size = Math.min(12, Math.max(1, Math.floor(Number(batchSize) || 10)), universe.length);
+  const start = ((Math.floor(Number(offset) || 0) % universe.length) + universe.length) % universe.length;
+  const items = Array.from({ length: size }, (_, i) => universe[(start + i) % universe.length]);
+  return { items, offset: start, nextOffset: (start + size) % universe.length };
+}
+
+async function scanMarket(env = {}, offset = 0) {
   const contracts = await kucoin("/api/v1/contracts/active");
   const eligibleCount = contracts.filter((c) =>
     c && typeof c.symbol === "string" && /^[A-Z0-9]+USDTM$/.test(c.symbol) &&
@@ -210,15 +218,19 @@ async function scanMarket(env = {}) {
   const configuredLimit = Number(env.SCAN_UNIVERSE_LIMIT || 100);
   const universe = selectContracts(contracts, Number.isFinite(configuredLimit) ? configuredLimit : 100);
   if (universe.length < 61) throw new Error("KuCoin returned fewer than 61 eligible USDT-M contracts");
-  const results = new Array(universe.length);
+  const configuredBatch = Number(env.SCAN_BATCH_SIZE || 10);
+  const batchSize = Math.min(12,Math.max(1,Number.isFinite(configuredBatch)?Math.floor(configuredBatch):10));
+  const batch = selectContractBatch(universe,offset,batchSize);
+  const selected = batch.items;
+  const results = new Array(selected.length);
   let cursor = 0;
   const configuredConcurrency = Number(env.SCAN_CONCURRENCY || 4);
-  const concurrency = Math.min(8, Math.max(1, Number.isFinite(configuredConcurrency) ? Math.floor(configuredConcurrency) : 4));
-  const workers = Array.from({ length: Math.min(concurrency, universe.length) }, async () => {
+  const concurrency = Math.min(4, Math.max(1, Number.isFinite(configuredConcurrency) ? Math.floor(configuredConcurrency) : 4));
+  const workers = Array.from({ length: Math.min(concurrency, selected.length) }, async () => {
     while (true) {
       const index = cursor++;
       if (index >= universe.length) return;
-      const contract = universe[index];
+      const contract = selected[index];
       try {
         const structures = [];
         for (const tf of TIMEFRAMES) {
@@ -244,7 +256,8 @@ async function scanMarket(env = {}) {
     }
   });
   await Promise.all(workers);
-  return { scanned: universe.length, eligibleCount, items: results, completedAt: new Date().toISOString() };
+  return { scanned: selected.length, eligibleCount, universeCount: universe.length, batchOffset: batch.offset,
+    nextOffset: batch.nextOffset, items: results, completedAt: new Date().toISOString() };
 }
 
 function adminIds(env) {
@@ -305,8 +318,8 @@ async function registeredAdmin(env, senderId) {
 
 async function persistScan(env, report, status) {
   const insert = await env.DB.prepare(
-    "INSERT INTO scan_runs (completed_at, scanned_count, status, eligible_count) VALUES (?, ?, ?, ?)"
-  ).bind(report.completedAt, report.scanned, status, report.eligibleCount ?? report.scanned).run();
+    "INSERT INTO scan_runs (completed_at, scanned_count, status, eligible_count, universe_count, batch_offset) VALUES (?, ?, ?, ?, ?, ?)"
+  ).bind(report.completedAt, report.scanned, status, report.eligibleCount ?? report.scanned, report.universeCount ?? report.scanned, report.batchOffset ?? 0).run();
   const runId = insert.meta.last_row_id;
   if (report.items.length) {
     await env.DB.batch(report.items.map((item) => env.DB.prepare(
@@ -392,20 +405,21 @@ async function scheduledScan(env) {
   }
   try {
   try { await ensureTelegramWebhook(env); } catch (error) { console.error('Telegram webhook setup failed:', error.message); }
-  const report = await scanMarket(env);
+  const cursorRow = await env.DB.prepare("SELECT next_offset FROM scan_cursor WHERE id=1").first();
+  const report = await scanMarket(env,Number(cursorRow?.next_offset||0));
+  await env.DB.prepare("UPDATE scan_cursor SET next_offset=?,updated_at=? WHERE id=1")
+    .bind(report.nextOffset,report.completedAt).run();
   const incomplete = report.items.some((i) => i.status === "DATA_UNAVAILABLE");
   const previousRun = await env.DB.prepare("SELECT status FROM scan_runs ORDER BY id DESC LIMIT 1").first();
   const runId = await persistScan(env, report, incomplete ? "COMPLETED_WITH_GAPS" : "COMPLETED");
-  if (incomplete) {
-    if (previousRun?.status !== "COMPLETED_WITH_GAPS") {
-      try { await sendAdmin(env, "⚠️ ADNANI FUTURES: اسکن با نقص داده انجام شد. هشدارهای WATCH برای این چرخه منتشر نشدند."); } catch {}
-    }
-    return report;
+  if (incomplete && previousRun?.status !== "COMPLETED_WITH_GAPS") {
+    try { await sendAdmin(env, "⚠️ ADNANI FUTURES: در بخشی از بسته فعلی خطای دریافت داده رخ داد؛ نمادهای سالم همچنان پردازش شدند."); } catch {}
   }
-  if (previousRun?.status === "COMPLETED_WITH_GAPS") {
-    try { await sendAdmin(env, "✅ ADNANI FUTURES: اسکن بازار دوباره بدون نقص داده تکمیل شد."); } catch {}
+  if (!incomplete && previousRun?.status === "COMPLETED_WITH_GAPS") {
+    try { await sendAdmin(env, "✅ بسته جدید اسکن بدون نقص داده تکمیل شد."); } catch {}
   }
-  const signalChanges = await updateSignalLedger(env,report,runId);
+  const validItems=report.items.filter(i=>i.status!=="DATA_UNAVAILABLE");
+  const signalChanges = await updateSignalLedger(env,{...report,items:validItems},runId);
   for (const change of signalChanges) {
     const s=change.signal;
     const text=change.kind==="ISSUED"
@@ -416,26 +430,22 @@ async function scheduledScan(env) {
     try { await sendAdmin(env,text); } catch {}
     if(change.kind==="ISSUED") { try { await notifyWatchSubscribers(env,text); } catch {} }
   }
-  const watch = report.items.filter((i) => i.status === "WATCH_LONG" || i.status === "WATCH_SHORT");
-  const previous = await env.DB.prepare(
-    "SELECT symbol, status FROM latest_watchlist ORDER BY symbol"
-  ).all();
-  const oldSet = new Set((previous.results || []).map((r) => `${r.symbol}:${r.status}`));
-  const newSet = new Set(watch.map((r) => `${r.symbol}:${r.status}`));
-  const changes = [...newSet].filter((x) => !oldSet.has(x));
-  const watchlistStatements = [
-    env.DB.prepare("DELETE FROM latest_watchlist"),
-    ...watch.map((item) => env.DB.prepare(
-      "INSERT INTO latest_watchlist (symbol, status, updated_at) VALUES (?, ?, ?)"
-    ).bind(item.symbol, item.status, report.completedAt)),
-  ];
-  await env.DB.batch(watchlistStatements);
+  const changes=[];
+  for(const item of validItems){
+    const previous=await env.DB.prepare("SELECT status FROM latest_watchlist WHERE symbol=?").bind(item.symbol).first();
+    if(item.status==="WATCH_LONG"||item.status==="WATCH_SHORT"){
+      await env.DB.prepare("INSERT INTO latest_watchlist (symbol,status,updated_at) VALUES (?,?,?) ON CONFLICT(symbol) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at")
+        .bind(item.symbol,item.status,report.completedAt).run();
+      if(previous?.status!==item.status) changes.push(item);
+    } else if(item.status==="NO_CONFLUENCE") {
+      await env.DB.prepare("DELETE FROM latest_watchlist WHERE symbol=?").bind(item.symbol).run();
+    }
+  }
   if (changes.length) {
-    const lines = watch.filter((i) => changes.includes(`${i.symbol}:${i.status}`))
-      .map((i) => `${i.symbol}: ${i.status}`).join("\n");
+    const lines = changes.map((i) => `${i.symbol}: ${i.status}`).join("\n");
     const alertText = "ADNANI FUTURES | KuCoin\nتغییر فهرست پایش\n" + lines + "\n\nصرفاً WATCH، بدون ورود یا اجرای معامله.";
-    await sendAdmin(env, alertText);
-    await notifyWatchSubscribers(env, alertText);
+    try { await sendAdmin(env, alertText); } catch {}
+    try { await notifyWatchSubscribers(env, alertText); } catch {}
   }
   return report;
   } finally {
