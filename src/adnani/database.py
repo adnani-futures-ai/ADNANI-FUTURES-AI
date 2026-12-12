@@ -91,6 +91,13 @@ class Database:
                 )
             """)
             connection.execute("""
+                CREATE TABLE IF NOT EXISTS scanner_notification_state (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    payload_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            connection.execute("""
                 CREATE TABLE IF NOT EXISTS backtest_runs (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     symbol TEXT NOT NULL,
@@ -387,3 +394,32 @@ class Database:
                 (limit,),
             ).fetchall()
         return [dict(row) for row in rows]
+
+
+    def get_scanner_notification_state(self) -> dict[str, str]:
+        with self.session() as connection:
+            row = connection.execute(
+                "SELECT payload_json FROM scanner_notification_state WHERE id = 1"
+            ).fetchone()
+        return json.loads(row["payload_json"]) if row else {}
+
+    def set_scanner_notification_state(self, watch_map: dict[str, str]) -> None:
+        if not isinstance(watch_map, dict) or any(
+            not isinstance(symbol, str)
+            or not isinstance(status, str)
+            or not status.startswith("WATCH_")
+            for symbol, status in watch_map.items()
+        ):
+            raise ValueError("Invalid scanner notification state")
+        payload = json.dumps(watch_map, ensure_ascii=False, separators=(",", ":"))
+        with self.session() as connection:
+            connection.execute(
+                """
+                INSERT INTO scanner_notification_state(id, payload_json, updated_at)
+                VALUES (1, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    payload_json = excluded.payload_json,
+                    updated_at = excluded.updated_at
+                """,
+                (payload, _utc_now().isoformat()),
+            )
