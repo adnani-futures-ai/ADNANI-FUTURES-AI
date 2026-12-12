@@ -5,7 +5,7 @@
 - Worker: `adnani-kucoin-staging`
 - Public health endpoint: `https://adnani-kucoin-staging.tir140412.workers.dev/health`
 - D1 database: `adnani-kucoin-staging`
-- Schedule: every five minutes (UTC)
+- Schedule: every minute (UTC)
 - Exchange: KuCoin Classic Futures USDT-M public market data only
 - Trading execution: disabled; no exchange credentials, order placement, leverage changes or withdrawals
 
