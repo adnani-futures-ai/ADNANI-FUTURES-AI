@@ -201,12 +201,21 @@ export function selectContracts(contracts, limit = 100) {
   return eligible.slice(0, safeLimit);
 }
 
-export function selectContractBatch(universe, offset = 0, batchSize = 10) {
-  if (!Array.isArray(universe) || universe.length === 0) return { items: [], offset: 0, nextOffset: 0 };
-  const size = Math.min(12, Math.max(1, Math.floor(Number(batchSize) || 10)), universe.length);
-  const start = ((Math.floor(Number(offset) || 0) % universe.length) + universe.length) % universe.length;
-  const items = Array.from({ length: size }, (_, i) => universe[(start + i) % universe.length]);
-  return { items, offset: start, nextOffset: (start + size) % universe.length };
+export function selectContractBatch(universe, offset = 0, batchSize = 12, skipSymbols = []) {
+  if (!Array.isArray(universe) || universe.length === 0) return { items: [], offset: 0, nextOffset: 0, examined: 0 };
+  const requested=Number(batchSize);
+  const size=Math.min(12,Math.max(0,Number.isFinite(requested)?Math.floor(requested):12),universe.length);
+  const start=((Math.floor(Number(offset)||0)%universe.length)+universe.length)%universe.length;
+  const skip=new Set(skipSymbols.map(String));
+  const items=[];
+  let examined=0;
+  while(examined<universe.length&&items.length<size){
+    const item=universe[(start+examined)%universe.length];
+    examined++;
+    const symbol=typeof item==="string"?item:item?.symbol;
+    if(!skip.has(String(symbol)))items.push(item);
+  }
+  return {items,offset:start,nextOffset:(start+examined)%universe.length,examined};
 }
 
 async function scanMarket(env = {}, offset = 0) {
@@ -218,10 +227,16 @@ async function scanMarket(env = {}, offset = 0) {
   const configuredLimit = Number(env.SCAN_UNIVERSE_LIMIT || 100);
   const universe = selectContracts(contracts, Number.isFinite(configuredLimit) ? configuredLimit : 100);
   if (universe.length < 61) throw new Error("KuCoin returned fewer than 61 eligible USDT-M contracts");
-  const configuredBatch = Number(env.SCAN_BATCH_SIZE || 10);
-  const batchSize = Math.min(12,Math.max(1,Number.isFinite(configuredBatch)?Math.floor(configuredBatch):10));
-  const batch = selectContractBatch(universe,offset,batchSize);
-  const selected = batch.items;
+  const activeRows=await env.DB.prepare(
+    "SELECT DISTINCT symbol FROM signal_events WHERE status IN ('MONITORING','PENDING','STARTED') ORDER BY id ASC LIMIT 4"
+  ).all();
+  const activeSymbols=(activeRows.results||[]).map(row=>String(row.symbol));
+  const activeSet=new Set(activeSymbols);
+  const activeContracts=activeSymbols.map(symbol=>contracts.find(c=>c.symbol===symbol)).filter(Boolean);
+  const configuredBatch=Number(env.SCAN_BATCH_SIZE||12);
+  const batchSize=Math.min(12,Math.max(8,Number.isFinite(configuredBatch)?Math.floor(configuredBatch):12));
+  const batch=selectContractBatch(universe,offset,Math.max(0,batchSize-activeContracts.length),activeSet);
+  const selected=[...activeContracts,...batch.items];
   const results = new Array(selected.length);
   let cursor = 0;
   const configuredConcurrency = Number(env.SCAN_CONCURRENCY || 4);
@@ -229,7 +244,7 @@ async function scanMarket(env = {}, offset = 0) {
   const workers = Array.from({ length: Math.min(concurrency, selected.length) }, async () => {
     while (true) {
       const index = cursor++;
-      if (index >= universe.length) return;
+      if (index >= selected.length) return;
       const contract = selected[index];
       try {
         const structures = [];
@@ -257,7 +272,8 @@ async function scanMarket(env = {}, offset = 0) {
   });
   await Promise.all(workers);
   return { scanned: selected.length, eligibleCount, universeCount: universe.length, batchOffset: batch.offset,
-    nextOffset: batch.nextOffset, items: results, completedAt: new Date().toISOString() };
+    nextOffset: batch.nextOffset, rotatingCount: batch.items.length, activeSignalCount: activeContracts.length,
+    items: results, completedAt: new Date().toISOString() };
 }
 
 function adminIds(env) {
@@ -335,6 +351,8 @@ async function persistScan(env, report, status) {
 
 async function updateSignalLedger(env, report, runId) {
   const changes = [];
+  const activeCountRow=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events WHERE status IN ('MONITORING','PENDING','STARTED')").first();
+  let activeCount=Number(activeCountRow?.n||0);
   for (const item of report.items) {
     if (item.status === "DATA_UNAVAILABLE") continue;
     const active = await env.DB.prepare(
@@ -351,6 +369,7 @@ async function updateSignalLedger(env, report, runId) {
             await env.DB.prepare(
               "UPDATE signal_events SET status='FINISHED',outcome='NEUTRAL',reason='entry_trigger_crossed_before_signal_issue',finished_at=?,updated_at=? WHERE id=? AND status='MONITORING'"
             ).bind(report.completedAt,report.completedAt,active.id).run();
+            activeCount=Math.max(0,activeCount-1);
           } else {
             await env.DB.prepare(
               "UPDATE signal_events SET status='PENDING',source_scan_id=?,updated_at=? WHERE id=? AND status='MONITORING'"
@@ -361,6 +380,7 @@ async function updateSignalLedger(env, report, runId) {
           await env.DB.prepare(
             "UPDATE signal_events SET status='FINISHED',outcome='NEUTRAL',reason='confluence_lost_before_issue',finished_at=?,updated_at=? WHERE id=? AND status='MONITORING'"
           ).bind(report.completedAt,report.completedAt,active.id).run();
+          activeCount=Math.max(0,activeCount-1);
         }
       } else if (active.status === "PENDING" || active.status === "STARTED") {
         const transition = evaluateSignalTransition(active,candle);
@@ -374,12 +394,14 @@ async function updateSignalLedger(env, report, runId) {
             await env.DB.prepare(
               "UPDATE signal_events SET status='FINISHED',outcome=?,exit_price=?,realized_r=?,reason=?,finished_at=?,updated_at=? WHERE id=? AND status IN ('PENDING','STARTED')"
             ).bind(transition.outcome,transition.exitPrice,transition.realizedR,transition.reason,report.completedAt,report.completedAt,active.id).run();
+            activeCount=Math.max(0,activeCount-1);
             changes.push({kind:transition.outcome,signal:active,result:transition});
           }
         }
       }
       continue;
     }
+    if(activeCount>=4) continue;
     const cooldownSince=new Date(Date.now()-4*60*60_000).toISOString();
     const recent=await env.DB.prepare("SELECT id FROM signal_events WHERE symbol=? AND created_at>? ORDER BY id DESC LIMIT 1")
       .bind(item.symbol,cooldownSince).first();
@@ -390,6 +412,7 @@ async function updateSignalLedger(env, report, runId) {
       "INSERT INTO signal_events (symbol,direction,status,entry_price,stop_loss,take_profit_1,reason,strategy_version,source_scan_id,created_at,updated_at) VALUES (?,?, 'MONITORING',?,?,?,?, 'structure-breakout-2R-v1',?,?,?)"
     ).bind(item.symbol,setup.direction,setup.entry,setup.stop,setup.target,
       "سه تایم‌فریم هم‌جهت؛ تأیید اولیه ساختار و انتظار برای تکرار تأیید",runId,report.completedAt,report.completedAt).run();
+    activeCount++;
   }
   return changes;
 }
@@ -500,7 +523,7 @@ export default {
     const url = new URL(request.url);
     if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
       const latest = await env.DB.prepare(
-        "SELECT completed_at, scanned_count, status, eligible_count FROM scan_runs ORDER BY id DESC LIMIT 1"
+        "SELECT completed_at, scanned_count, status, eligible_count, universe_count, batch_offset FROM scan_runs ORDER BY id DESC LIMIT 1"
       ).first();
       const watch = await env.DB.prepare(
         "SELECT COUNT(*) AS count FROM latest_watchlist"
@@ -535,6 +558,9 @@ export default {
         const report = await scheduledScan(env);
         console.log("ADNANI_KUCOIN_CRON_COMPLETED", JSON.stringify({
           scanned: report.scanned,
+          universeCount: report.universeCount,
+          rotatingCount: report.rotatingCount,
+          activeSignalCount: report.activeSignalCount,
           skipped: Boolean(report.skipped),
           incomplete: report.items.some((item) => item.status === "DATA_UNAVAILABLE"),
           watchCount: report.items.filter((item) => item.status.startsWith("WATCH_")).length,
