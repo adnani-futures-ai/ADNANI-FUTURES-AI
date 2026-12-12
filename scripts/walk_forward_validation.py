@@ -89,11 +89,28 @@ async def main(symbol: str) -> int:
     contract = next((item for item in contracts if item.get("symbol") == symbol), None)
     if contract is None:
         raise RuntimeError(f"{symbol} is not an active KuCoin USDT-M contract.")
-    if len(candles) < FOLD_TEST_BARS * FOLD_COUNT + WARMUP_BARS:
-        raise RuntimeError(
-            f"At least {HISTORY_DAYS} days of completed 15M candles are required "
-            f"for {FOLD_COUNT} ten-day folds."
-        )
+    minimum_candles = FOLD_TEST_BARS * FOLD_COUNT + WARMUP_BARS
+    if len(candles) < minimum_candles:
+        report = {
+            "symbol": symbol,
+            "verdict": "NOT_VALIDATED",
+            "reason": "INSUFFICIENT_COMPLETED_15M_HISTORY",
+            "required_completed_15m_candles": minimum_candles,
+            "received_completed_15m_candles": len(candles),
+            "first_candle_timestamp": candles[0]["timestamp"] if candles else None,
+            "last_candle_timestamp": candles[-1]["timestamp"] if candles else None,
+            "higher_timeframe_completed_candles": {
+                "1h": len(one_hour),
+                "4h": len(four_hour),
+            },
+            "limitations": [
+                "The requested out-of-sample window could not be formed.",
+                "No missing candles were synthesized or forward-filled.",
+                "No strategy performance conclusion can be drawn from this run.",
+            ],
+        }
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 2
     funding = await provider.funding_history(
         symbol, candles[0]["timestamp"], candles[-1]["timestamp"]
     )
