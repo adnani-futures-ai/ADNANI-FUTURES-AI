@@ -12,7 +12,7 @@ This work is isolated on `feature/quant-risk-observability`, stacked on the curr
 - A second independent trend vote using linear regression over completed closes.
 - False-breakout detection when a candle trades beyond a prior range boundary but closes back inside.
 - Relative-volume comparison against the median of prior observations.
-- A signal-quality score with explicit reasons and hard blockers.
+- A graded, regime-adaptive signal-quality score with explicit soft reasons, missing-evidence flags and hard blockers. Ranging and transitional markets require higher scores.
 - News-risk window evaluation over a supplied event feed. Missing feed is UNKNOWN, never silently treated as safe.
 - Position-risk sizing as a calculation only. It reports risk budget, notional, margin estimate and quantity; it cannot place an order.
 - Return-series correlation using matching candle timestamps.
