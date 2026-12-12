@@ -4,10 +4,10 @@ import math
 
 def _validate_candles(
     candles: list[dict],
-) -> tuple[list[float], list[float], list[float], list[float]]:
+) -> tuple[list[float], list[float], list[float]]:
     if len(candles) < 100:
         raise ValueError("At least 100 candles are required for this prototype backtest")
-    opens, highs, lows, closes = [], [], [], []
+    highs, lows, closes = [], [], []
     previous_timestamp = None
     for candle in candles:
         try:
@@ -23,11 +23,10 @@ def _validate_candles(
         if previous_timestamp is not None and timestamp <= previous_timestamp:
             raise ValueError("Backtest candles must be strictly time-ordered")
         previous_timestamp = timestamp
-        opens.append(open_price)
         highs.append(high)
         lows.append(low)
         closes.append(close)
-    return opens, highs, lows, closes
+    return highs, lows, closes
 
 
 def run_backtest(
@@ -40,7 +39,7 @@ def run_backtest(
     max_holding_bars: int = 48,
 ) -> dict:
     """Evaluate a deliberately simple research baseline; never a live signal generator."""
-    opens, highs, lows, closes = _validate_candles(candles)
+    highs, lows, closes = _validate_candles(candles)
     numeric = (fee_bps, slippage_bps, risk_fraction, initial_equity)
     if not all(math.isfinite(value) for value in numeric):
         raise ValueError("Backtest parameters must be finite")
@@ -71,7 +70,7 @@ def run_backtest(
             index += 1
             continue
 
-        raw_entry = opens[index + 1]
+        raw_entry = float(candles[index + 1]["open"])
         entry = raw_entry * (1 + slip_rate * direction)
         recent_width = max(highs[index - 19:index + 1]) - min(lows[index - 19:index + 1])
         stop_distance = max(recent_width * 0.35, entry * 0.002)

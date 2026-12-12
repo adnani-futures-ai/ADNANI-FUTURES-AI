@@ -18,9 +18,10 @@ def _uptrend_candles(count=180):
 
 
 def test_backtest_uses_next_candle_open_and_returns_metrics():
-    result = run_backtest(_uptrend_candles(), fee_bps=6, slippage_bps=2)
+    candles = _uptrend_candles()
+    result = run_backtest(candles, fee_bps=6, slippage_bps=2)
     assert result["trades"] > 0
-    assert result["trade_history"][0]["entry_timestamp"] > _uptrend_candles()[60]["timestamp"]
+    assert result["trade_history"][0]["entry_timestamp"] > candles[60]["timestamp"]
     assert result["funding_included"] is False
     assert result["status"] == "INSUFFICIENT_SAMPLE"
 
@@ -54,5 +55,7 @@ def test_backtest_assumes_stop_first_when_both_levels_hit():
     )
     candles[entry_bar]["low"] = first["stop_loss"] - 1
     candles[entry_bar]["high"] = first["take_profit"] + 1
-    repeated = run_backtest(candles, fee_bps=0, slippage_bps=0, max_holding_bars=10)
-    assert repeated["trade_history"][0]["exit_reason"] == "STOP_LOSS"
+    repeated = run_backtest(candles, fee_bps=6, slippage_bps=2, max_holding_bars=10)
+    stop_trade = repeated["trade_history"][0]
+    assert stop_trade["exit_reason"] == "STOP_LOSS"
+    assert stop_trade["return_r"] >= -1.0001
