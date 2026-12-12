@@ -357,3 +357,30 @@ def test_entry_observation_beyond_target_is_ambiguous_not_a_fake_win(tmp_path):
     assert events[-1]["details"]["reason"] == (
         "entry_and_target_crossed_in_same_observation"
     )
+
+
+def test_paper_status_cannot_skip_entry_or_reverse_terminal_state(tmp_path):
+    db = Database(tmp_path / "paper-status-flow.sqlite3")
+    db.initialize()
+    db.save_scan_run(_research_scan())
+    candidate = db.get_recent_signal_candidates()[0]
+
+    with pytest.raises(sqlite3.IntegrityError, match="invalid paper candidate status"):
+        with db.session() as connection:
+            connection.execute(
+                "UPDATE signal_candidates SET status = 'PAPER_TP_HIT' WHERE id = ?",
+                (candidate["id"],),
+            )
+
+    db.record_candidate_entry_touch("XBTUSDTM", 100.0)
+    candle_time = int((_utc_now() + timedelta(minutes=30)).timestamp() * 1000)
+    db.evaluate_paper_candidate_candle(
+        candidate["id"],
+        {"timestamp": candle_time, "high": 110.0, "low": 101.0},
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="invalid paper candidate status"):
+        with db.session() as connection:
+            connection.execute(
+                "UPDATE signal_candidates SET status = 'PAPER_ENTRY_TOUCHED' WHERE id = ?",
+                (candidate["id"],),
+            )
