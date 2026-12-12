@@ -280,8 +280,17 @@ async function scheduledScan(env) {
   try { await ensureTelegramWebhook(env); } catch (error) { console.error('Telegram webhook setup failed:', error.message); }
   const report = await scanMarket();
   const incomplete = report.items.some((i) => i.status === "DATA_UNAVAILABLE");
+  const previousRun = await env.DB.prepare("SELECT status FROM scan_runs ORDER BY id DESC LIMIT 1").first();
   await persistScan(env, report, incomplete ? "COMPLETED_WITH_GAPS" : "COMPLETED");
-  if (incomplete) return report;
+  if (incomplete) {
+    if (previousRun?.status !== "COMPLETED_WITH_GAPS") {
+      try { await sendAdmin(env, "⚠️ ADNANI FUTURES: اسکن با نقص داده انجام شد. هشدارهای WATCH برای این چرخه منتشر نشدند."); } catch {}
+    }
+    return report;
+  }
+  if (previousRun?.status === "COMPLETED_WITH_GAPS") {
+    try { await sendAdmin(env, "✅ ADNANI FUTURES: اسکن بازار دوباره بدون نقص داده تکمیل شد."); } catch {}
+  }
   const watch = report.items.filter((i) => i.status === "WATCH_LONG" || i.status === "WATCH_SHORT");
   const previous = await env.DB.prepare(
     "SELECT symbol, status FROM latest_watchlist ORDER BY symbol"
@@ -390,6 +399,7 @@ export default {
         }));
       } catch (error) {
         console.error("ADNANI_KUCOIN_CRON_FAILED", error?.message || String(error));
+        try { await sendAdmin(env, "🚨 ADNANI FUTURES: اجرای اسکن زمان‌بندی‌شده ناموفق بود. وضعیت رصد را بررسی کنید."); } catch {}
       }
     })());
   },
