@@ -57,7 +57,7 @@ jobs:
           for path in sorted(Path("cloudflare/migrations").glob("*.sql")):
               db.executescript(path.read_text(encoding="utf-8"))
               print(f"Applied {path}")
-          expected = {"bot_users", "subscription_plans", "membership_requests", "user_subscriptions", "admin_broadcasts", "broadcast_deliveries", "admin_audit_log", "telegram_ui_state", "signal_events", "scan_runs", "scan_locks", "scan_cursor", "news_risk_state", "news_risk_cache", "ops_alert_state"}
+          expected = {"bot_users", "subscription_plans", "membership_requests", "user_subscriptions", "admin_broadcasts", "broadcast_deliveries", "admin_audit_log", "telegram_ui_state", "signal_events", "scan_runs", "scan_locks", "scan_cursor", "news_risk_state", "news_risk_cache", "ops_alert_state", "signal_event_audit"}
           actual = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
           missing = expected - actual
           if missing:
@@ -109,6 +109,10 @@ jobs:
           ).fetchone()[0]
           if active_subscriptions != 1:
               raise SystemExit(f"Duplicate approval created {active_subscriptions} active subscriptions")
+          audit_columns = {row[1] for row in db.execute("PRAGMA table_info(signal_event_audit)")}
+          required_audit_columns = {"signal_id", "event_type", "status_before", "status_after", "occurred_at", "source_scan_id", "entry_price_snapshot", "stop_loss_snapshot", "take_profit_snapshot", "reason", "evidence_json"}
+          if not required_audit_columns.issubset(audit_columns):
+              raise SystemExit(f"Signal audit columns missing: {sorted(required_audit_columns - audit_columns)}")
           signal_columns = {row[1] for row in db.execute("PRAGMA table_info(signal_events)")}
           if "leverage" not in signal_columns:
               raise SystemExit("Signal leverage snapshot column missing")
