@@ -14,6 +14,69 @@ export function shouldNotifyOperationalAlert(row, nowMs = Date.now(), cooldownMs
   return !Number.isFinite(last) || nowMs - last >= cooldownMs;
 }
 
+export function formatSignalNotification(change) {
+  const signal = change?.signal || {};
+  const direction = signal.direction === "LONG" ? "🟢 ▲ LONG" : "🔴 ▼ SHORT";
+  let quality = {};
+  if (signal.quality && typeof signal.quality === "object") quality = signal.quality;
+  else if (typeof signal.quality_json === "string") {
+    try { quality = JSON.parse(signal.quality_json); } catch { quality = {}; }
+  }
+  const reasons = Array.isArray(quality.reasons) ? quality.reasons.filter(Boolean).slice(0, 3) : [];
+  const regimes = { TRENDING: "رونددار", RANGING: "رنج", TRANSITIONAL: "در حال گذار", HIGH_VOLATILITY: "نوسان بالا", UNKNOWN: "نامشخص" };
+  const correlations = { NONE: "ناچیز", LOW: "کم", HIGH: "زیاد", UNKNOWN: "نامشخص" };
+  const score = signal.quality_score == null ? null : Number(signal.quality_score);
+  const setup = [
+    direction,
+    String(signal.symbol || "نماد نامشخص"),
+    "Enter: " + (signal.entry_price ?? "—"),
+    "Stop: " + (signal.stop_loss ?? "—"),
+    "Take: " + (signal.take_profit_1 ?? "—"),
+    "Leverage: " + (signal.leverage ?? 3) + "x",
+    "امتیاز کیفیت: " + (Number.isFinite(score) ? score + "/100" : "—") + " (احتمال برد نیست)",
+    "رژیم بازار: " + (regimes[signal.market_regime] || signal.market_regime || "نامشخص"),
+    "رأی موتور مستقل: " + (signal.independent_vote || "نامشخص"),
+    "ریسک همبستگی: " + (correlations[signal.correlation_risk] || signal.correlation_risk || "نامشخص"),
+  ].join("\n");
+  const evidence = reasons.length
+    ? "\nملاحظات کیفیت: " + reasons.join("؛ ")
+    : "\nکنترل‌های الزامی کیفیت و داده برای این سیگنال عبور کرده‌اند.";
+  const reasonLabels = {
+    invalidated_before_entry: "شرایط ورود پیش از فعال‌شدن از بین رفت",
+    market_reversal_after_entry: "پس از ورود، بازگشت تأییدشده ساختار بازار",
+    market_structure_invalidated_after_entry: "ساختار بازار پس از ورود بی‌اعتبار شد",
+    stop_loss_hit: "حد ضرر فعال شد",
+    take_profit_1_hit: "حد سود فعال شد",
+    stop_and_target_same_candle_stop_assumed: "حد سود و ضرر در یک کندل لمس شدند؛ طبق قاعده محافظه‌کارانه حد ضرر ثبت شد",
+    entry_stop_and_target_same_candle_stop_assumed: "ورود، حد سود و حد ضرر در یک کندل؛ حد ضرر مبنا قرار گرفت",
+    entry_and_stop_same_candle: "ورود و حد ضرر در یک کندل لمس شدند",
+    entry_and_target_same_candle: "ورود و حد سود در یک کندل لمس شدند",
+    entry_trigger_crossed_before_signal_issue: "قیمت پیش از صدور سیگنال از نقطه ورود عبور کرده بود",
+    confluence_lost_before_issue: "هم‌جهتی تایم‌فریم‌ها پیش از صدور از بین رفت",
+  };
+  if (change?.kind === "ISSUED") {
+    return "📣 سیگنال جدید ADNANI FUTURES | KuCoin\n" + setup + evidence +
+      "\nوضعیت: 🟡 منتظر ورود\nتا زمان لمس Enter، معامله فرضی آغاز نشده است. هیچ سفارش واقعی یا خودکاری اجرا نمی‌شود.";
+  }
+  if (change?.kind === "STARTED") {
+    return "🟢 ورود فرضی فعال شد | KuCoin\n" + setup +
+      "\nوضعیت: در حال پایش معامله فرضی. سطوح اولیه سیگنال ثابت می‌مانند.";
+  }
+  if (change?.kind === "INVALIDATED") {
+    return "⚠️ سیگنال " + (signal.symbol || "") + " بی‌اعتبار شد\n" + direction +
+      "\nعلت: " + (reasonLabels[change.result?.reason] || change.result?.reason || "تغییر شرایط بازار") +
+      "\nاین سیگنال وارد معامله فرضی نشد.";
+  }
+  const outcome = change?.kind === "SUCCESS" ? "🎯 حد سود، +2R" :
+    change?.kind === "FAILED" ? "🛑 حد ضرر، -1R" : "⚠️ بی‌اعتبار/خنثی";
+  return "🏁 پایان سیگنال " + (signal.symbol || "") + "\n" + direction +
+    "\nEnter: " + (signal.entry_price ?? "—") +
+    "\nStop: " + (signal.stop_loss ?? "—") +
+    "\nTake: " + (signal.take_profit_1 ?? "—") +
+    "\nنتیجه: " + outcome +
+    "\nعلت: " + (reasonLabels[change.result?.reason] || change.result?.reason || "پایان چرخه");
+}
+
 function finitePositive(value) {
   const number = Number(value);
   return Number.isFinite(number) && number > 0 ? number : null;
@@ -660,7 +723,7 @@ async function updateSignalLedger(env, report, runId) {
     ).bind(report.completedAt,runId,setup.entry,setup.stop,setup.target,
       "quality_gate_passed_and_signal_published",JSON.stringify({quality:item.quality,marketContext:item.marketContext,strategyVersion:"quant-structure-breakout-2R-v3"}),
       item.symbol,setup.direction,report.completedAt));
-    changes.push({kind:"ISSUED",signal:{symbol:item.symbol,direction:setup.direction,status:"PENDING",entry_price:setup.entry,stop_loss:setup.stop,take_profit_1:setup.target,leverage:setup.leverage,quality_score:item.quality.score}});
+    changes.push({kind:"ISSUED",signal:{symbol:item.symbol,direction:setup.direction,status:"PENDING",entry_price:setup.entry,stop_loss:setup.stop,take_profit_1:setup.target,leverage:setup.leverage,quality_score:item.quality.score,quality_json:JSON.stringify(item.quality),market_regime:item.marketContext.regime.regime,independent_vote:item.marketContext.independentVote.direction,correlation_risk:item.marketContext.correlation.risk,max_correlation:item.marketContext.correlation.maxCorrelation,correlated_symbol:item.marketContext.correlation.correlatedSymbol}});
     activeCount++;
   }
   if(statements.length)await env.DB.batch(statements);
@@ -698,26 +761,7 @@ async function scheduledScan(env) {
   const signalChanges = await updateSignalLedger(env,{...report,items:validItems},runId);
   for (const change of signalChanges) {
     const s=change.signal;
-    const directionLine=s.direction==="LONG"?"🟢 ▲ LONG":"🔴 ▼ SHORT";
-    const setupText=directionLine+" | "+s.symbol+"\nEnter: "+s.entry_price+"\nStop: "+s.stop_loss+"\nTake profit: "+s.take_profit_1+"\nLeverage: "+(s.leverage||3)+"x\nQuality: "+(s.quality_score??"—")+"/100";
-    const reasonLabels={
-      invalidated_before_entry:"شرایط ورود پیش از فعال‌شدن از بین رفت",
-      market_reversal_after_entry:"پس از ورود، بازگشت تأییدشده ساختار بازار",
-      market_structure_invalidated_after_entry:"ساختار بازار پس از ورود بی‌اعتبار شد",
-      stop_loss_hit:"حد ضرر فعال شد",
-      take_profit_1_hit:"حد سود فعال شد",
-      stop_and_target_same_candle_stop_assumed:"حد سود و ضرر در یک کندل لمس شدند؛ طبق قاعده محافظه‌کارانه حد ضرر ثبت شد",
-      entry_stop_and_target_same_candle_stop_assumed:"ورود، حد سود و حد ضرر در یک کندل؛ حد ضرر مبنا قرار گرفت",
-      entry_and_stop_same_candle:"ورود و حد ضرر در یک کندل لمس شدند",
-      entry_and_target_same_candle:"ورود و حد سود در یک کندل لمس شدند"
-    };
-    const text=change.kind==="ISSUED"
-      ? "📣 سیگنال جدید ADNANI FUTURES | KuCoin\n"+setupText+"\nوضعیت: 🟡 منتظر ورود\nتا زمان فعال‌شدن ورود، اعتبار سیگنال پایش می‌شود. هیچ سفارشی خودکار اجرا نمی‌شود."
-      : change.kind==="STARTED"
-        ? "🟢 سیگنال وارد معامله شد\n"+setupText+"\nوضعیت: در حال رصد پس از ورود"
-        : change.kind==="INVALIDATED"
-          ? "⚠️ سیگنال "+s.symbol+" دیگر اعتبار ندارد\n"+directionLine+"\nعلت: "+(reasonLabels[change.result?.reason]||change.result?.reason||"تغییر شرایط بازار")+"\nاز چرخه سیگنال‌های فعال خارج شد."
-          : "🏁 پایان سیگنال "+s.symbol+"\n"+directionLine+"\nنتیجه: "+(change.kind==="SUCCESS"?"🎯 حد سود، +2R":change.kind==="FAILED"?"🛑 حد ضرر، -1R":"⚠️ بی‌اعتبار/خنثی")+"\nعلت: "+(reasonLabels[change.result?.reason]||change.result?.reason||"پایان چرخه");
+    const text=formatSignalNotification(change);
     try { await sendAdmin(env,text); } catch {}
     try { await notifySignalSubscribers(env,text); } catch {}
   }
