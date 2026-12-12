@@ -44,3 +44,30 @@ def test_structure_rejects_invalid_ohlc():
 def test_structure_requires_confirmed_pivots():
     with pytest.raises(ValueError):
         analyze_structure(_wave(1, 20))
+
+def test_bullish_liquidity_sweep_is_detected():
+    candles = _wave(1)
+    swing = analyze_structure(candles)["swing_low"]
+    candles[-1]["low"] = swing - 1
+    candles[-1]["close"] = swing + 0.1
+    result = analyze_structure(candles)
+    assert result["bullish_liquidity_sweep"] is True
+
+
+def test_bearish_liquidity_sweep_is_detected():
+    candles = _wave(-1)
+    swing = analyze_structure(candles)["swing_high"]
+    candles[-1]["high"] = swing + 1
+    candles[-1]["close"] = swing - 0.1
+    result = analyze_structure(candles)
+    assert result["bearish_liquidity_sweep"] is True
+
+
+def test_break_of_structure_is_detected_from_closed_price():
+    candles = _wave(1)
+    swing = analyze_structure(candles)["swing_high"]
+    candles[-1]["close"] = swing + 0.5
+    candles[-1]["high"] = swing + 0.6
+    candles[-1]["low"] = swing + 0.4
+    result = analyze_structure(candles)
+    assert result["bullish_bos"] is True
