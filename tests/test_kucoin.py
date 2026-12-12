@@ -81,11 +81,30 @@ async def test_rejects_stale_candles():
 @pytest.mark.asyncio
 async def test_mark_price_is_normalized():
     provider = KuCoinPublicMarketData()
-    payload = {"symbol": "XBTUSDTM", "value": "65000", "indexPrice": "64990", "timePoint": 123456}
+    payload = {
+        "symbol": "XBTUSDTM",
+        "value": "65000",
+        "indexPrice": "64990",
+        "timePoint": time.time_ns() // 1_000_000,
+    }
     with patch.object(provider, "_get", new=AsyncMock(return_value=payload)):
         result = await provider.mark_price("XBTUSDTM")
     assert result["mark_price"] == 65000
     assert result["index_price"] == 64990
+
+
+@pytest.mark.asyncio
+async def test_mark_price_rejects_stale_snapshot():
+    provider = KuCoinPublicMarketData()
+    payload = {
+        "symbol": "XBTUSDTM",
+        "value": "65000",
+        "indexPrice": "64990",
+        "timePoint": int(time.time() * 1000) - 11_000,
+    }
+    with patch.object(provider, "_get", new=AsyncMock(return_value=payload)):
+        with pytest.raises(ValueError, match="Stale"):
+            await provider.mark_price("XBTUSDTM")
 
 
 @pytest.mark.asyncio
