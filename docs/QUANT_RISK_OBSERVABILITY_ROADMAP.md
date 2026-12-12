@@ -12,7 +12,7 @@ This work is isolated on `feature/quant-risk-observability`, stacked on the curr
 - A second independent trend vote using linear regression over completed closes.
 - False-breakout detection when a candle trades beyond a prior range boundary but closes back inside.
 - Relative-volume comparison against the median of prior observations.
-- A graded, regime-adaptive signal-quality score with explicit soft reasons, missing-evidence flags and hard blockers. Ranging and transitional markets require higher scores.
+- A graded, regime-adaptive signal-quality score with explicit soft reasons, missing-evidence flags and hard blockers. Ranging and transitional markets require higher scores. Once 30 closed outcomes exist for the new strategy version, a rolling performance circuit breaker raises the quality threshold when expectancy/Profit Factor deteriorate and pauses new issuance on severe deterioration; existing signals continue to be monitored.
 - News-risk window evaluation over a supplied event feed. Missing feed is UNKNOWN, never silently treated as safe.
 - Position-risk sizing as a calculation only. It reports risk budget, notional, margin estimate and quantity; it cannot place an order.
 - Return-series correlation using matching candle timestamps.
@@ -26,7 +26,7 @@ News risk is not inferred from price data. An administrator-reviewed state is av
 
 The backtest walk-forward report now includes deterministic circular moving-block bootstrap confidence intervals for expectancy and win rate when at least 30 trades are available; smaller samples deliberately return no interval. The signal dashboard includes win rate (excluding neutral outcomes), expectancy, realized R, Profit Factor, maximum drawdown in R, average recorded quality score, regime breakdown and the latest batch's top quality-rejection reasons. Separate read-only reports group closed outcomes by symbol and strategy; rate/Profit Factor are labelled insufficient below 30 closed outcomes. It clearly states that R results exclude fees, funding and slippage.
 
-The WATCH notification helper now counts successful deliveries separately from attempts, fixing the previous overcount when Telegram delivery failed. A persisted operational-alert ledger now deduplicates scheduled-scan failures, cron delays and stale-scan warnings with a 15-minute repeat-notification cooldown and recovery notices. The health endpoint reports scan age, freshness and active operational-alert count.
+The WATCH notification helper now counts successful deliveries separately from attempts, fixing the previous overcount when Telegram delivery failed. A persisted operational-alert ledger now deduplicates scheduled-scan failures, cron delays, stale-scan warnings and strategy-performance degradation with a 15-minute repeat-notification cooldown and recovery notices. The health endpoint reports scan age, freshness and active operational-alert count.
 
 ## Remaining integration phases
 
