@@ -120,6 +120,20 @@ async function requests(env,chat) {
     inline_keyboard:[[{text:"✅ تأیید",callback_data:"approve:"+x.id},{text:"❌ رد",callback_data:"reject:"+x.id}]]
   });
 }
+async function adminUsers(env,chat) {
+  const rows=await env.DB.prepare("SELECT u.telegram_user_id,u.first_name,u.username,u.status,s.expires_at,p.title AS plan_title FROM bot_users u LEFT JOIN user_subscriptions s ON s.telegram_user_id=u.telegram_user_id AND s.status='ACTIVE' AND s.expires_at>? LEFT JOIN subscription_plans p ON p.id=s.plan_id ORDER BY u.updated_at DESC LIMIT 20").bind(now()).all();
+  const users=rows.results||[];
+  const counts=await env.DB.prepare("SELECT status,COUNT(*) AS n FROM bot_users GROUP BY status").all();
+  const summary=(counts.results||[]).map(x=>x.status+": "+x.n).join(" | ");
+  if(!users.length) return send(env,chat,"👥 هنوز کاربری ثبت نشده است.\n"+summary,ADMIN);
+  for(const u of users) {
+    const label=(u.first_name||u.username||"کاربر")+" | "+u.telegram_user_id;
+    await send(env,chat,label+"\nوضعیت: "+u.status+"\nطرح: "+(u.plan_title||"بدون اشتراک فعال")+"\nانقضا: "+(u.expires_at||"—"),{
+      inline_keyboard:[[{text:"⚙️ مدیریت این عضو",callback_data:"member:"+u.telegram_user_id}]]
+    });
+  }
+  return send(env,chat,"خلاصه کاربران: "+summary+"\nفقط ۲۰ عضو اخیر نمایش داده شدند.",ADMIN);
+}
 async function planAdmin(env,chat) {
   const r=await env.DB.prepare("SELECT id,title,price_minor,currency,duration_days,is_active FROM subscription_plans ORDER BY id").all();
   for(const p of r.results||[]) await send(env,chat,"💎 "+p.title+"\nتعرفه: "+formatPrice(p.price_minor,p.currency)+"\nمدت: "+p.duration_days+" روز\n"+(p.is_active?"فعال":"غیرفعال"),{
@@ -172,6 +186,45 @@ async function callback(env,q) {
     await env.DB.prepare("UPDATE subscription_plans SET is_active=1-is_active,updated_at=? WHERE id=?").bind(now(),Number(value)).run();
     await audit(env,id,"PLAN_TOGGLED",value,{});
     return planAdmin(env,chat);
+  }
+  if(action==="member"){
+    const u=await env.DB.prepare("SELECT telegram_user_id,first_name,username,status FROM bot_users WHERE telegram_user_id=?").bind(String(value)).first();
+    if(!u)return send(env,chat,"عضو پیدا نشد.",ADMIN);
+    const sub=await env.DB.prepare("SELECT p.title,s.expires_at FROM user_subscriptions s JOIN subscription_plans p ON p.id=s.plan_id WHERE s.telegram_user_id=? AND s.status='ACTIVE' AND s.expires_at>? ORDER BY s.expires_at DESC LIMIT 1").bind(String(value),now()).first();
+    const ps=await env.DB.prepare("SELECT id,title,price_minor,currency,duration_days FROM subscription_plans WHERE is_active=1 ORDER BY id").all();
+    const buttons=(ps.results||[]).map(p=>[{text:"تغییر به "+p.title,callback_data:"memberplan:"+u.telegram_user_id+":"+p.id}]);
+    return send(env,chat,"مدیریت عضو: "+(u.first_name||u.username||u.telegram_user_id)+"\nشناسه: "+u.telegram_user_id+"\nوضعیت: "+u.status+"\nاشتراک فعلی: "+(sub?.title||"ندارد")+"\nانقضا: "+(sub?.expires_at||"—")+"\n\nطرح جدید را انتخاب کنید:",{inline_keyboard:buttons});
+  }
+  if(action==="memberplan"){
+    const target=String(a[1]||""),planId=Number(a[2]);
+    const user=await env.DB.prepare("SELECT telegram_user_id FROM bot_users WHERE telegram_user_id=?").bind(target).first();
+    const plan=await env.DB.prepare("SELECT id,title,price_minor,currency,duration_days FROM subscription_plans WHERE id=? AND is_active=1").bind(planId).first();
+    if(!user||!plan)return send(env,chat,"عضو یا طرح فعال پیدا نشد.",ADMIN);
+    await state(env,id,"CONFIRM_MEMBER_PLAN",{userId:target,planId});
+    return send(env,chat,"تأیید تغییر اشتراک عضو "+target+" به طرح «"+plan.title+"» با مدت "+plan.duration_days+" روز و تعرفه "+formatPrice(plan.price_minor,plan.currency)+"؟",{
+      inline_keyboard:[[{text:"✅ تأیید تغییر",callback_data:"memberassign_confirm"},{text:"لغو",callback_data:"memberassign_cancel"}]]
+    });
+  }
+  if(action==="memberassign_cancel"){
+    await clearState(env,id);
+    return send(env,chat,"تغییر اشتراک لغو شد.",ADMIN);
+  }
+  if(action==="memberassign_confirm"){
+    const st=await getState(env,id);
+    if(!st||st.name!=="CONFIRM_MEMBER_PLAN")return send(env,chat,"درخواست تغییر اشتراک منقضی شده است.",ADMIN);
+    const target=st.data.userId,plan=await env.DB.prepare("SELECT id,title,price_minor,currency,duration_days FROM subscription_plans WHERE id=? AND is_active=1").bind(Number(st.data.planId)).first();
+    const user=await env.DB.prepare("SELECT chat_id FROM bot_users WHERE telegram_user_id=?").bind(String(target)).first();
+    if(!plan||!user)return send(env,chat,"عضو یا طرح دیگر در دسترس نیست؛ عملیات انجام نشد.",ADMIN);
+    const t=now(),expires=new Date(Date.now()+Number(plan.duration_days)*86400000).toISOString();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE user_subscriptions SET status='CANCELLED' WHERE telegram_user_id=? AND status='ACTIVE'").bind(String(target)),
+      env.DB.prepare("UPDATE bot_users SET status='ACTIVE',updated_at=? WHERE telegram_user_id=?").bind(t,String(target)),
+      env.DB.prepare("INSERT INTO user_subscriptions (telegram_user_id,plan_id,status,starts_at,expires_at,price_minor_at_purchase,currency_at_purchase,approved_by,created_at) VALUES (?,?,'ACTIVE',?,?,?,?,?,?)").bind(String(target),plan.id,t,expires,plan.price_minor,plan.currency,String(id),t)
+    ]);
+    await audit(env,id,"MEMBER_PLAN_ASSIGNED",target,{plan_id:plan.id,price_minor:plan.price_minor,currency:plan.currency,duration_days:plan.duration_days});
+    await clearState(env,id);
+    try{await send(env,user.chat_id,"✅ اشتراک شما توسط مدیر فعال/به‌روزرسانی شد.\nطرح: "+plan.title+"\nمدت: "+plan.duration_days+" روز\nپایان: "+expires,userKeyboard(await userFeatures(env,target)));}catch{}
+    return send(env,chat,"اشتراک عضو "+target+" به طرح «"+plan.title+"» تغییر کرد و ثبت شد.",ADMIN);
   }
   if(action==="edit"){
     await state(env,id,"EDIT_PLAN",{id:Number(value)});
@@ -312,10 +365,7 @@ export async function handleTelegramUpdate(update,env,ctx,manualScan) {
   if(!admin)return send(env,chat,"از دکمه‌های پنل استفاده کنید.",MAIN);
   if(text==="🛂 درخواست‌ها"||cmd==="/requests")return requests(env,chat);
   if(text==="💎 تعرفه‌ها"||cmd==="/plans_admin")return planAdmin(env,chat);
-  if(text==="👥 کاربران"||cmd==="/users"){
-    const r=await env.DB.prepare("SELECT status,COUNT(*) AS n FROM bot_users GROUP BY status").all();
-    return send(env,chat,"👥 کاربران\n"+(r.results||[]).map(x=>x.status+": "+x.n).join("\n"),ADMIN);
-  }
+  if(text==="👥 کاربران"||cmd==="/users") return adminUsers(env,chat);
   if(text==="📣 ارسال پیام"||cmd==="/broadcast")return send(env,chat,"مخاطب را انتخاب کنید:",{
     inline_keyboard:[[{text:"همه اعضای فعال",callback_data:"bc_all"}],[{text:"انتخاب یک کاربر",callback_data:"bc_user"}],...(await env.DB.prepare("SELECT id,title FROM subscription_plans WHERE is_active=1 ORDER BY id").all()).results.map(p=>[{text:"طرح "+p.title,callback_data:"bc_plan:"+p.id}])]
   });
