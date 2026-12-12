@@ -47,6 +47,21 @@ def test_contract_multiplier_and_leverage_cap_limit_position_size():
         assert trade["notional_usdt"] > 0
 
 
+def test_contract_position_limits_are_applied():
+    result = run_backtest(
+        _uptrend_candles(),
+        fee_bps=6,
+        contract_multiplier=0.001,
+        lot_size=1,
+        max_leverage=20,
+        max_position_notional=100,
+        max_contracts=3,
+    )
+    for trade in result["trade_history"]:
+        assert trade["quantity_contracts"] <= 3
+        assert trade["notional_usdt"] <= 100
+
+
 def test_funding_changes_long_cashflow():
     candles = _uptrend_candles()
     no_funding = run_backtest(

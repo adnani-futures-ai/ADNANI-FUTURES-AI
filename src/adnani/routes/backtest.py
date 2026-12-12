@@ -33,10 +33,26 @@ async def run_symbol_backtest(
         lot_size = float(contract["lotSize"])
         contract_max_leverage = float(contract["maxLeverage"])
         fee_rate = float(contract["takerFeeRate"])
-        values = (multiplier, lot_size, contract_max_leverage, fee_rate)
+        max_position_notional = float(contract["maxRiskLimit"])
+        max_contracts = float(contract["marketMaxOrderQty"])
+        values = (
+            multiplier,
+            lot_size,
+            contract_max_leverage,
+            fee_rate,
+            max_position_notional,
+            max_contracts,
+        )
         if not all(math.isfinite(value) for value in values):
             raise ValueError("KuCoin contract metadata contains non-finite values")
-        if multiplier <= 0 or lot_size <= 0 or contract_max_leverage < 1 or fee_rate < 0:
+        if (
+            multiplier <= 0
+            or lot_size <= 0
+            or contract_max_leverage < 1
+            or fee_rate < 0
+            or max_position_notional <= 0
+            or max_contracts <= 0
+        ):
             raise ValueError("KuCoin contract metadata contains invalid sizing values")
 
         funding = await provider.funding_history(
@@ -57,6 +73,8 @@ async def run_symbol_backtest(
             max_leverage=min(contract_max_leverage, settings.max_backtest_leverage),
             funding_history=funding,
             expected_interval_ms=INTERVAL_MS[interval],
+            max_position_notional=max_position_notional,
+            max_contracts=max_contracts,
         )
         return {
             "symbol": symbol,

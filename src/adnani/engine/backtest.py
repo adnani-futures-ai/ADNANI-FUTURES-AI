@@ -69,10 +69,12 @@ def run_backtest(
     max_leverage: float = 20.0,
     funding_history: list[dict] | None = None,
     expected_interval_ms: int | None = None,
+    max_position_notional: float | None = None,
+    max_contracts: float | None = None,
 ) -> dict:
     """Research baseline using linear USDT-M contract multipliers and historical funding."""
     timestamps, highs, lows, closes = _validate_candles(candles)
-    numeric = (
+    numeric = [
         fee_bps,
         slippage_bps,
         risk_fraction,
@@ -80,7 +82,11 @@ def run_backtest(
         contract_multiplier,
         lot_size,
         max_leverage,
-    )
+    ]
+    if max_position_notional is not None:
+        numeric.append(max_position_notional)
+    if max_contracts is not None:
+        numeric.append(max_contracts)
     if not all(math.isfinite(value) for value in numeric):
         raise ValueError("Backtest parameters must be finite")
     if not 0 <= fee_bps <= 100 or not 0 <= slippage_bps <= 100:
@@ -91,6 +97,10 @@ def run_backtest(
         raise ValueError("Invalid equity or holding-period parameter")
     if contract_multiplier <= 0 or lot_size <= 0 or not 1 <= max_leverage <= 125:
         raise ValueError("Invalid contract multiplier, lot size or leverage cap")
+    if max_position_notional is not None and max_position_notional <= 0:
+        raise ValueError("Maximum position notional must be positive")
+    if max_contracts is not None and max_contracts <= 0:
+        raise ValueError("Maximum contract quantity must be positive")
 
     intervals = [b - a for a, b in zip(timestamps, timestamps[1:])]
     candle_interval_ms = int(median(intervals))
@@ -186,7 +196,12 @@ def run_backtest(
         quantity_by_risk = risk_cash / loss_per_contract
         notional_per_contract = contract_multiplier * entry
         quantity_by_leverage = equity * max_leverage / notional_per_contract
-        raw_quantity = min(quantity_by_risk, quantity_by_leverage)
+        quantity_limits = [quantity_by_risk, quantity_by_leverage]
+        if max_position_notional is not None:
+            quantity_limits.append(max_position_notional / notional_per_contract)
+        if max_contracts is not None:
+            quantity_limits.append(max_contracts)
+        raw_quantity = min(quantity_limits)
         quantity = math.floor((raw_quantity + 1e-12) / lot_size) * lot_size
         if quantity < lot_size:
             index += 1
@@ -258,6 +273,8 @@ def run_backtest(
         "contract_multiplier": contract_multiplier,
         "lot_size": lot_size,
         "max_leverage_cap": max_leverage,
+        "max_position_notional": max_position_notional,
+        "max_contracts": max_contracts,
         "fee_bps_per_side": fee_bps,
         "slippage_bps_per_side": slippage_bps,
         "funding_included": funding_history is not None,
