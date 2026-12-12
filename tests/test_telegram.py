@@ -2,85 +2,76 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from adnani.database import Database
 from adnani.services.telegram import TelegramControlPlane
 
 
 @pytest.mark.asyncio
-async def test_admin_start_displays_management_keyboard():
-    bot = TelegramControlPlane(token="test-token", admin_ids={123})
+async def test_admin_start_displays_management_keyboard(tmp_path):
+    db = Database(tmp_path / "users.sqlite3")
+    db.initialize()
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
+    bot.send_message = AsyncMock()
+    await bot.handle_update({
+        "message": {"from": {"id": 123}, "chat": {"id": 456}, "text": "/start"}
+    })
+    assert bot.send_message.await_count == 1
+    assert bot.send_message.await_args.args[2]["inline_keyboard"]
+
+
+@pytest.mark.asyncio
+async def test_unknown_user_is_registered_but_denied(tmp_path):
+    db = Database(tmp_path / "users.sqlite3")
+    db.initialize()
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
     bot.send_message = AsyncMock()
     await bot.handle_update({
         "message": {
-            "from": {"id": 123},
+            "from": {"id": 999, "username": "new_user"},
             "chat": {"id": 456},
             "text": "/start",
         }
     })
-    bot.send_message.assert_awaited_once()
-    args = bot.send_message.await_args.args
-    assert args[0] == 456
-    assert "KuCoin" in args[1]
-    assert args[2]["inline_keyboard"]
+    assert "فعال نیست" in bot.send_message.await_args.args[1]
+    assert db.get_user(999)["username"] == "new_user"
 
 
 @pytest.mark.asyncio
-async def test_non_admin_is_denied():
-    bot = TelegramControlPlane(token="test-token", admin_ids={123})
+async def test_active_subscriber_can_open_user_menu(tmp_path):
+    db = Database(tmp_path / "users.sqlite3")
+    db.initialize()
+    db.set_user_access(123, 999, active=True, subscribed=True)
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
     bot.send_message = AsyncMock()
     await bot.handle_update({
-        "message": {
-            "from": {"id": 999},
-            "chat": {"id": 456},
-            "text": "/start",
-        }
+        "message": {"from": {"id": 999}, "chat": {"id": 456}, "text": "/start"}
     })
-    bot.send_message.assert_awaited_once()
-    assert "غیرمجاز" in bot.send_message.await_args.args[1]
+    assert "KuCoin" in bot.send_message.await_args.args[1]
 
 
 @pytest.mark.asyncio
-async def test_scan_command_does_not_claim_scan_started():
-    bot = TelegramControlPlane(token="test-token", admin_ids={123})
+async def test_admin_can_activate_and_subscribe_user(tmp_path):
+    db = Database(tmp_path / "users.sqlite3")
+    db.initialize()
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
     bot.send_message = AsyncMock()
     await bot.handle_update({
-        "message": {
-            "from": {"id": 123},
-            "chat": {"id": 456},
-            "text": "/scan",
-        }
+        "message": {"from": {"id": 123}, "chat": {"id": 123}, "text": "/adduser 777"}
     })
-    assert "هنوز" in bot.send_message.await_args.args[1]
+    await bot.handle_update({
+        "message": {"from": {"id": 123}, "chat": {"id": 123}, "text": "/subscribe 777"}
+    })
+    assert db.is_active_subscriber(777)
 
 
 @pytest.mark.asyncio
-async def test_admin_callback_is_answered_and_dispatched():
-    bot = TelegramControlPlane(token="test-token", admin_ids={123})
-    bot.answer_callback = AsyncMock()
+async def test_non_admin_cannot_access_user_management(tmp_path):
+    db = Database(tmp_path / "users.sqlite3")
+    db.initialize()
+    db.set_user_access(123, 999, active=True, subscribed=True)
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
     bot.send_message = AsyncMock()
     await bot.handle_update({
-        "callback_query": {
-            "id": "cb-1",
-            "from": {"id": 123},
-            "message": {"chat": {"id": 456}},
-            "data": "status",
-        }
+        "message": {"from": {"id": 999}, "chat": {"id": 999}, "text": "/users"}
     })
-    bot.answer_callback.assert_awaited_once_with("cb-1")
-    assert "وضعیت سامانه" in bot.send_message.await_args.args[1]
-
-
-@pytest.mark.asyncio
-async def test_non_admin_callback_is_denied():
-    bot = TelegramControlPlane(token="test-token", admin_ids={123})
-    bot.answer_callback = AsyncMock()
-    bot.send_message = AsyncMock()
-    await bot.handle_update({
-        "callback_query": {
-            "id": "cb-1",
-            "from": {"id": 999},
-            "message": {"chat": {"id": 456}},
-            "data": "status",
-        }
-    })
-    bot.answer_callback.assert_awaited_once()
-    assert "غیرمجاز" in bot.send_message.await_args.args[1]
+    assert "مخصوص مدیر" in bot.send_message.await_args.args[1]

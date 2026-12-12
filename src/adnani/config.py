@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -7,7 +8,7 @@ class Settings(BaseSettings):
     telegram_bot_token: str = ""
     telegram_webhook_secret: str = ""
     admin_telegram_ids: str = ""
-    risk_per_trade_percent: float = 1.0
+    risk_per_trade_percent: float = Field(default=1.0, gt=0, le=1.0)
 
     @property
     def admin_ids(self) -> set[int]:
@@ -19,10 +20,9 @@ class Settings(BaseSettings):
             try:
                 values.add(int(item))
             except ValueError as exc:
-                raise ValueError("ADMIN_TELEGRAM_IDS must contain comma-separated integers") from exc
+                raise ValueError(
+                    "ADMIN_TELEGRAM_IDS must contain comma-separated integers"
+                ) from exc
         return values
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
-
-
-settings = Settings()

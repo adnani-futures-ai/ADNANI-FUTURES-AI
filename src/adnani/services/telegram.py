@@ -1,14 +1,21 @@
 import httpx
 
 from adnani.config import settings
+from adnani.database import Database
 
 
 class TelegramControlPlane:
-    """Minimal webhook-based Telegram admin control plane. No trading execution."""
+    """Admin and subscriber commands. No exchange trading execution."""
 
-    def __init__(self, token: str | None = None, admin_ids: set[int] | None = None):
+    def __init__(
+        self,
+        token: str | None = None,
+        admin_ids: set[int] | None = None,
+        database: Database | None = None,
+    ):
         self.token = settings.telegram_bot_token if token is None else token
         self.admin_ids = settings.admin_ids if admin_ids is None else admin_ids
+        self.database = database or Database()
         self.base_url = f"https://api.telegram.org/bot{self.token}"
 
     async def _call(self, method: str, payload: dict) -> dict:
@@ -45,9 +52,21 @@ class TelegramControlPlane:
                 ],
                 [
                     {"text": "📈 سیگنال‌ها", "callback_data": "signals"},
-                    {"text": "⚙️ تنظیمات", "callback_data": "settings"},
+                    {"text": "👥 کاربران", "callback_data": "users"},
                 ],
-                [{"text": "راهنما", "callback_data": "help"}],
+                [
+                    {"text": "⚙️ تنظیمات", "callback_data": "settings"},
+                    {"text": "راهنما", "callback_data": "help"},
+                ],
+            ]
+        }
+
+    @staticmethod
+    def user_keyboard() -> dict:
+        return {
+            "inline_keyboard": [
+                [{"text": "📈 مشاهده سیگنال‌ها", "callback_data": "signals"}],
+                [{"text": "📊 وضعیت سامانه", "callback_data": "status"}],
             ]
         }
 
@@ -57,8 +76,15 @@ class TelegramControlPlane:
             "🤖 پنل مدیریت ADNANI FUTURES AI\n"
             "صرافی: KuCoin Classic Futures (USDT-M)\n"
             "حالت: فقط تحلیل و سیگنال، بدون اجرای سفارش\n\n"
-            "از دکمه‌های زیر برای مشاهده وضعیت بخش‌ها استفاده کنید."
+            "از دکمه‌های زیر برای مدیریت سامانه استفاده کنید."
         )
+
+    @staticmethod
+    def _parse_target(parts: list[str]) -> int | None:
+        if len(parts) != 2 or not parts[1].isdigit():
+            return None
+        target = int(parts[1])
+        return target if target > 0 else None
 
     async def handle_update(self, update: dict) -> None:
         if not isinstance(update, dict):
@@ -70,16 +96,20 @@ class TelegramControlPlane:
             callback_id = callback.get("id")
             chat = (callback.get("message") or {}).get("chat") or {}
             chat_id = chat.get("id")
-            if not isinstance(user_id, int) or user_id not in self.admin_ids:
+            if not isinstance(user_id, int):
+                return
+            self.database.register_seen_user(
+                user_id, sender.get("username", ""), sender.get("first_name", "")
+            )
+            if user_id not in self.admin_ids and not self.database.is_active_subscriber(user_id):
                 if callback_id:
                     await self.answer_callback(str(callback_id), "دسترسی غیرمجاز")
                 if isinstance(chat_id, int):
-                    await self.send_message(chat_id, "⛔ دسترسی شما به پنل مدیریت مجاز نیست.")
+                    await self.send_message(chat_id, "⛔ اشتراک فعال ندارید.")
                 return
-            action = callback.get("data", "")
             if callback_id:
                 await self.answer_callback(str(callback_id))
-            await self._dispatch(chat_id, str(action))
+            await self._dispatch(chat_id, str(callback.get("data", "")), user_id, "")
             return
 
         message = update.get("message")
@@ -90,50 +120,106 @@ class TelegramControlPlane:
         user_id, chat_id = sender.get("id"), chat.get("id")
         if not isinstance(user_id, int) or not isinstance(chat_id, int):
             return
-        if user_id not in self.admin_ids:
-            await self.send_message(chat_id, "⛔ دسترسی شما به پنل مدیریت مجاز نیست.")
+        self.database.register_seen_user(
+            user_id, sender.get("username", ""), sender.get("first_name", "")
+        )
+        raw_text = message.get("text", "")
+        parts = raw_text.strip().split() if isinstance(raw_text, str) else []
+        command = parts[0].split("@")[0].lower() if parts else "/start"
+        is_admin = user_id in self.admin_ids
+        is_subscriber = self.database.is_active_subscriber(user_id)
+        if not is_admin and not is_subscriber:
+            await self.send_message(
+                chat_id,
+                "⛔ دسترسی شما هنوز فعال نیست. شناسه تلگرام شما برای مدیر ثبت شد.",
+            )
             return
-        text = message.get("text", "")
-        command = text.strip().split()[0].split("@")[0].lower() if text.strip() else ""
-        aliases = {"/start": "menu", "/help": "help", "/scan": "scan",
-                   "/status": "status", "/signals": "signals", "/settings": "settings"}
-        await self._dispatch(chat_id, aliases.get(command, "menu"))
+        aliases = {
+            "/start": "menu", "/help": "help", "/scan": "scan",
+            "/status": "status", "/signals": "signals", "/settings": "settings",
+            "/users": "users", "/adduser": "adduser", "/removeuser": "removeuser",
+            "/subscribe": "subscribe", "/unsubscribe": "unsubscribe",
+        }
+        action = aliases.get(command, "menu")
+        if action in {"users", "adduser", "removeuser", "subscribe", "unsubscribe", "scan", "settings"} and not is_admin:
+            await self.send_message(chat_id, "⛔ این فرمان مخصوص مدیر سامانه است.")
+            return
+        await self._dispatch(chat_id, action, user_id, raw_text)
 
-    async def _dispatch(self, chat_id: int | None, action: str) -> None:
+    async def _dispatch(self, chat_id: int | None, action: str, actor_id: int, raw_text: str):
         if not isinstance(chat_id, int):
             return
         if action in ("menu", "help"):
-            await self.send_message(chat_id, self._menu_text(), self.admin_keyboard())
+            markup = self.admin_keyboard() if actor_id in self.admin_ids else self.user_keyboard()
+            await self.send_message(chat_id, self._menu_text(), markup)
         elif action == "status":
             await self.send_message(
                 chat_id,
                 "📊 وضعیت سامانه\n"
-                "API: فعال در صورت پاسخ‌گویی سرویس\n"
                 "Exchange: KuCoin Classic Futures USDT-M\n"
-                "دسترسی: فقط داده عمومی\n"
+                "داده: عمومی و فقط‌خواندنی\n"
                 "اجرای سفارش: غیرفعال\n"
-                "اسکن خودکار: هنوز راه‌اندازی نشده است.",
-                self.admin_keyboard(),
+                "اسکن خودکار: در حال توسعه و هنوز فعال نیست.",
+                self.admin_keyboard() if actor_id in self.admin_ids else self.user_keyboard(),
             )
         elif action == "scan":
             await self.send_message(
                 chat_id,
-                "⏳ موتور اسکن بازار هنوز به مرحله اجرای معتبر نرسیده است. "
-                "تا تکمیل آزمون زنده KuCoin و اعتبارسنجی استراتژی، سیگنال ساختگی تولید نمی‌شود.",
+                "⏳ اسکن معاملاتی هنوز فعال نیست؛ استراتژی باید قبل از انتشار سیگنال اعتبارسنجی شود.",
                 self.admin_keyboard(),
             )
         elif action == "signals":
             await self.send_message(
                 chat_id,
-                "📈 انتشار سیگنال زنده غیرفعال است. موتور فعلی آزمایشی و اعتبارسنجی‌نشده است.",
-                self.admin_keyboard(),
+                "📈 هنوز سیگنال زنده معتبر منتشر نمی‌شود. موتور فعلی آزمایشی است.",
+                self.admin_keyboard() if actor_id in self.admin_ids else self.user_keyboard(),
             )
         elif action == "settings":
             await self.send_message(
                 chat_id,
-                f"⚙️ تنظیمات ایمنی\nحداکثر ریسک برنامه‌ریزی‌شده: {settings.risk_per_trade_percent:g}%\n"
-                "تغییر تنظیمات از تلگرام هنوز فعال نشده است.",
+                f"⚙️ حداکثر ریسک برنامه‌ریزی‌شده: {settings.risk_per_trade_percent:g}%\n"
+                "اجرای سفارش و تغییر لوریج وجود ندارد.",
                 self.admin_keyboard(),
             )
+        elif action == "users":
+            users = self.database.list_users()
+            lines = ["👥 کاربران ثبت‌شده (حداکثر ۵۰ مورد):"]
+            for user in users:
+                state = "فعال" if user["active"] else "غیرفعال"
+                subscription = "اشتراک‌دار" if user["subscribed"] else "بدون اشتراک"
+                label = f"@{user['username']}" if user["username"] else user["first_name"]
+                lines.append(f"{user['telegram_id']} | {label or 'بدون نام'} | {state} | {subscription}")
+            await self.send_message(chat_id, "\n".join(lines), self.admin_keyboard())
+        elif action in {"adduser", "removeuser", "subscribe", "unsubscribe"}:
+            target = self._parse_target(raw_text.split())
+            if target is None:
+                await self.send_message(
+                    chat_id,
+                    "شناسه نامعتبر است. نمونه: /adduser 123456789",
+                    self.admin_keyboard(),
+                )
+                return
+            if action == "adduser":
+                self.database.set_user_access(actor_id, target, active=True)
+                reply = f"✅ کاربر {target} فعال شد. برای دسترسی به سیگنال‌ها /subscribe {target} را اجرا کنید."
+            elif action == "removeuser":
+                self.database.set_user_access(actor_id, target, active=False)
+                reply = f"کاربر {target} غیرفعال شد و اشتراک او نیز لغو شد."
+            elif action == "subscribe":
+                current = self.database.get_user(target)
+                if not current or not current["active"]:
+                    reply = "ابتدا کاربر را با /adduser فعال کنید."
+                else:
+                    self.database.set_user_access(actor_id, target, subscribed=True)
+                    reply = f"✅ اشتراک کاربر {target} فعال شد."
+            else:
+                self.database.set_user_access(actor_id, target, subscribed=False)
+                reply = f"اشتراک کاربر {target} لغو شد."
+            await self.send_message(chat_id, reply, self.admin_keyboard())
         else:
-            await self.send_message(chat_id, "فرمان شناخته نشد. /help را بفرستید.", self.admin_keyboard())
+            await self.send_message(
+                chat_id,
+                "فرمان‌ها: /start /help /status /signals /scan /users /adduser ID "
+                "/removeuser ID /subscribe ID /unsubscribe ID /settings",
+                self.admin_keyboard() if actor_id in self.admin_ids else self.user_keyboard(),
+            )

@@ -1,54 +1,42 @@
 # ADNANI FUTURES AI
 
-Clean-room, signal-only cryptocurrency futures research platform.
+Signal-only cryptocurrency futures research platform. This branch is restricted to KuCoin Classic Futures USDT-M.
 
-## Exchange scope
-- **KuCoin Classic Futures, USDT-margined perpetual contracts only.**
-- Public market data only through `https://api-futures.kucoin.com`.
-- Contract discovery: `GET /api/v1/contracts/active`.
-- Candles: `GET /api/v1/kline/query`, with `symbol`, `granularity`, `from` and `to`.
-- Mark price: `GET /api/v1/mark-price/{symbol}/current`.
-- Current funding: `GET /api/v1/funding-rate/{symbol}/current`.
-- Partial order book: `GET /api/v1/level2/depth20` (REST snapshot).
-- Recent public trades: `GET /api/v1/trade/history` (latest 100).
-- KuCoin contract symbols use forms such as `XBTUSDTM` and `ETHUSDTM`. Do not use spot-market symbols or symbols from other exchanges.
+## Exchange and market data
+- Public KuCoin Futures API only: `https://api-futures.kucoin.com`.
+- Active contracts, candles, mark/index price, current funding, partial order-book snapshots and latest public trades.
+- Symbols use KuCoin contract notation such as `XBTUSDTM` and `ETHUSDTM`.
+- The legacy Toobit adapter has been removed from this branch.
+- Order-book imbalance is based on a single REST snapshot; recent-trade delta covers at most 100 trades. Neither is cumulative CVD or a real-time order-flow stream.
+- USDT-M compatibility of the order-book endpoint still requires live verification.
 
 ## Telegram control plane
-- Webhook endpoint: `POST /api/v1/telegram/webhook`.
-- Verify Telegram's `X-Telegram-Bot-Api-Secret-Token` header using `TELEGRAM_WEBHOOK_SECRET`.
-- Only numeric IDs in `ADMIN_TELEGRAM_IDS` are authorized.
-- Initial commands: `/start`, `/help`, `/status`, `/scan`, `/signals`, `/settings`.
-- The initial menu is read-only. Scan execution and runtime setting changes are intentionally disabled until their services and audit controls are implemented.
-- Configure `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` and comma-separated `ADMIN_TELEGRAM_IDS` as deployment secrets. Never commit real values.
+- Webhook: `POST /api/v1/telegram/webhook`.
+- Telegram secret header is checked against `TELEGRAM_WEBHOOK_SECRET`.
+- Administrators are configured by comma-separated numeric IDs in `ADMIN_TELEGRAM_IDS`.
+- Commands: `/start`, `/help`, `/status`, `/signals`, `/scan`, `/users`, `/adduser ID`, `/removeuser ID`, `/subscribe ID`, `/unsubscribe ID`, `/settings`.
+- Unknown Telegram users are recorded as inactive. Administrators explicitly activate users and subscriptions.
+- User access and admin actions are persisted in SQLite. Admin changes are written to an audit table.
+- The scan and signal commands do not fabricate or publish signals while the strategy remains unvalidated.
 
-## Market-data interpretation
-- Order-book imbalance is calculated from the returned snapshot's visible contract sizes only.
-- Recent-trade delta is calculated from the returned sample of up to 100 public trades only.
-- Neither a REST snapshot nor this limited trade sample is a live order-flow feed or cumulative CVD.
-- The official REST examples show inverse-contract symbols; USDT-M symbol compatibility for the order-book endpoint must be confirmed with a live public API request before this data is relied on.
-
-## Strategy and safety scope
-- Multi-timeframe research: 4H, 1H and 15M.
-- Price action, market structure, liquidity and Fibonacci are intended analysis inputs.
-- Maximum planned risk per trade: 1% of equity. This is a risk policy target, not a guarantee.
-- Initial signal presentation exposes TP1 only.
+## Safety and strategy
+- Research timeframes: 4H, 1H and 15M.
+- Maximum configured planned risk: 1% per trade.
 - Signal-only: no order placement, account access, leverage changes, transfers or withdrawals.
-- No confidence percentage until statistically calibrated and independently validated.
-- Missing, stale, malformed or insufficient market data must fail closed.
+- No confidence percentage until statistical calibration and independent validation.
+- The current signal evaluator is a prototype, not a validated trading strategy.
 
-## Local development
+## Local setup
 Python 3.12+:
 ```bash
 python -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 cp .env.example .env
-uvicorn adnani.main:app --reload
+uvicorn adnani.main:app --host 0.0.0.0 --port 8000
 ```
 
-API docs: http://127.0.0.1:8000/docs
+Configure `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `ADMIN_TELEGRAM_IDS` and `DATABASE_URL` in deployment secrets or a private local `.env`. Never commit credentials.
 
-## Validation gates
-The current signal evaluator remains a prototype, not a validated strategy. Before deployment, complete live public KuCoin integration tests, historical-data integrity checks, walk-forward backtests with fees/funding/slippage, out-of-sample validation, Telegram administrator authorization, persistence, monitoring, security review and rollback procedures.
-
-Never commit `.env`, bot tokens or credentials.
+## Release gates
+Do not deploy until CI executes successfully, live KuCoin endpoints are verified, the order-book endpoint is confirmed for USDT-M symbols, strategy backtests include fees/funding/slippage, walk-forward and out-of-sample tests pass, and monitoring/security/backup/rollback procedures are ready.
