@@ -1,0 +1,20 @@
+{
+  "$schema": "https://unpkg.com/wrangler@latest/config-schema.json",
+  "name": "adnani-kucoin-staging",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-12",
+  "workers_dev": false,
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "vars": {
+    "ADMIN_TELEGRAM_IDS": "SET_NUMERIC_ADMIN_ID",
+    "TELEGRAM_CHAT_ID": "SET_ADMIN_CHAT_ID"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "adnani-kucoin-staging",
+      "database_id": "REPLACE_WITH_NEW_DEDICATED_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ]
+}
