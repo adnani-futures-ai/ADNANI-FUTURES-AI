@@ -47,7 +47,7 @@ This read-only script checks active contracts, 15M/1H/4H candles, mark price, cu
 - Polling mode: long polling with `getUpdates`; no public HTTPS hostname is required.
 - Choose exactly one mode. Telegram does not permit webhook and polling to run simultaneously.
 - Numeric admin allowlist is configured in `ADMIN_TELEGRAM_IDS`.
-- Commands: `/start`, `/help`, `/status`, `/signals`, `/scan`, `/users`, `/adduser ID`, `/removeuser ID`, `/subscribe ID DAYS`, `/unsubscribe ID`, `/settings`.
+- Commands: `/start`, `/help`, `/status`, `/signals`, `/scan`, `/users`, `/adduser ID`, `/removeuser ID`, `/subscribe ID DAYS`, `/unsubscribe ID`, `/mysub`, `/settings`.
 - Unknown users are recorded inactive. Administrators explicitly activate accounts and subscriptions.
 - Subscriptions default to 30 days and can be set from 1 to 3650 days; expired subscriptions are denied automatically.
 - SQLite stores user records and admin audit events. Telegram update IDs are deduplicated; failed updates can be retried.
