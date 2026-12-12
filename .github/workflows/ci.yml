@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ["main", "rebuild/**"]
+    branches: ["main", "rebuild/**", "feature/**"]
   pull_request:
     branches: ["main"]
   workflow_dispatch:
@@ -41,6 +41,27 @@ jobs:
           bash -n scripts/start_termux.sh scripts/validate_local.sh
       - name: Test
         run: pytest -q
+      - name: Syntax-check Cloudflare Worker modules
+        run: |
+          node --check cloudflare/worker.mjs
+          node --check cloudflare/telegram-ui.mjs
+      - name: Apply Cloudflare D1 migrations to a clean SQLite database
+        run: |
+          python - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          db = sqlite3.connect(":memory:")
+          db.execute("PRAGMA foreign_keys=ON")
+          for path in sorted(Path("cloudflare/migrations").glob("*.sql")):
+              db.executescript(path.read_text(encoding="utf-8"))
+              print(f"Applied {path}")
+          expected = {"bot_users", "subscription_plans", "membership_requests", "user_subscriptions", "admin_broadcasts", "broadcast_deliveries", "admin_audit_log", "telegram_ui_state"}
+          actual = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+          missing = expected - actual
+          if missing:
+              raise SystemExit(f"Missing migration tables: {sorted(missing)}")
+          print("All D1 migrations applied successfully to clean SQLite database")
+          PY
       - name: Test isolated Cloudflare Worker runtime
         run: node --test cloudflare/worker.test.mjs
 
