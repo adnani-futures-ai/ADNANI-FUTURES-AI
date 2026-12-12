@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analyzeStructure, selectContracts, validateCandleFreshness } from "./worker.mjs";
+import { analyzeStructure, enqueueManualScan, selectContracts, validateCandleFreshness } from "./worker.mjs";
 
 function series(direction = "up") {
   const out = [];
@@ -71,4 +71,50 @@ test("validateCandleFreshness rejects stale and future histories", () => {
   assert.throws(() => validateCandleFreshness([{ timestamp: now - 3 * 15 * 60_000 }], 15, now), /Stale or future/);
   assert.throws(() => validateCandleFreshness([{ timestamp: now + 10_000 }], 15, now), /Stale or future/);
   assert.equal(validateCandleFreshness([{ timestamp: now - 15 * 60_000 }], 15, now).length, 1);
+});
+
+
+test("manual Telegram scan is queued without waiting for market work", async () => {
+  let background;
+  let resolveScan;
+  const sent = [];
+  const scanPromise = new Promise((resolve) => { resolveScan = resolve; });
+  const ctx = { waitUntil(promise) { background = promise; } };
+  enqueueManualScan({}, "123", ctx, () => scanPromise, async (_env, method, payload) => {
+    sent.push({ method, ...payload });
+  });
+
+  assert.ok(background instanceof Promise);
+  assert.equal(sent.length, 0);
+  resolveScan({ items: [{ symbol: "XBTUSDTM", status: "WATCH_LONG" }] });
+  await background;
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /XBTUSDTM: WATCH_LONG/);
+  assert.match(sent[0].text, /صرفاً پایش/);
+});
+
+test("manual Telegram scan reports incomplete data and never publishes WATCH", async () => {
+  let background;
+  const sent = [];
+  const ctx = { waitUntil(promise) { background = promise; } };
+  enqueueManualScan({}, "123", ctx, async () => ({
+    items: [{ symbol: "ETHUSDTM", status: "DATA_UNAVAILABLE" }],
+  }), async (_env, method, payload) => {
+    sent.push({ method, ...payload });
+  });
+  await background;
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /اسکن ناقص بود/);
+  assert.doesNotMatch(sent[0].text, /WATCH_LONG|WATCH_SHORT/);
+});
+
+test("manual Telegram scan reports unexpected scan errors", async () => {
+  let background;
+  const sent = [];
+  const ctx = { waitUntil(promise) { background = promise; } };
+  enqueueManualScan({}, "123", ctx, async () => { throw new Error("temporary"); },
+    async (_env, method, payload) => { sent.push({ method, ...payload }); });
+  await background;
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /خطای موقت/);
 });
