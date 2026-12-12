@@ -30,3 +30,14 @@ Status: implementation in a review branch. Not deployed to the live Worker.
 
 ## Database
 See \`cloudflare/migrations/0003_telegram_memberships_and_admin_panel.sql\`.
+
+
+## Broad-market universe and signal review panel
+
+The Worker selects the 100 highest-turnover active KuCoin Classic Futures USDT-M contracts by default (configurable with `SCAN_UNIVERSE_LIMIT`, bounded from 61 to 300). The candidate universe is refreshed from KuCoin's active-contract endpoint on every scan; it is not a hard-coded coin list. `SCAN_CONCURRENCY` controls bounded concurrent candle requests (default 4, maximum 8). Status reports distinguish the full eligible contract count from the number selected and actually scanned.
+
+The administrator menu includes **📊 بررسی سیگنال‌ها**. PRO and VIP memberships receive the same panel entitlement. It reports MONITORING, PENDING, STARTED and FINISHED lifecycle counts; SUCCESS and FAILED outcomes; all issued records; realized net R; and Profit Factor (gross positive R divided by absolute gross negative R). WATCH states are not counted as issued trading signals. The panel lists the latest 12 records for each filter.
+
+Signal records are stored in `signal_events` by migration 0004. A reset is administrator-only, requires a second explicit confirmation, deletes only signal ledger records and records the deletion count in the audit log. It does not erase market scan history, the current watchlist, members or subscriptions.
+
+**Release limitation:** the current market scanner still emits structural WATCH states only. The entry/stop/target generator and price-driven lifecycle updater must populate and transition `signal_events` before the dashboard can show non-zero real trading-signal statistics. Until that engine is implemented and validated, the panel must show zero/insufficient-data rather than fabricated performance. Migration 0004 must be applied to D1 before deploying this branch.
