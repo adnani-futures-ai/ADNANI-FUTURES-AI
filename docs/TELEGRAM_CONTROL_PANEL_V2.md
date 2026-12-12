@@ -65,3 +65,6 @@ The one-minute Cron processes a rotating batch of 10-12 symbols, not the entire 
 
 
 Operational schedule is currently configured in Cloudflare as `*/1 * * * *`. With 12 symbols per batch and up to four active signal symbols prioritized, a complete pass over the 100-contract selected universe takes approximately 9-13 minutes. The Telegram status view reflects this actual one-minute schedule.
+
+
+Latest staging rollout: Worker version 21 is deployed at 100% traffic with the one-minute Cron preserved. D1 migrations 0004-0007 are present. A live completed batch has confirmed 12 symbols scanned from a 100-contract selected universe and 725 eligible active contracts returned by KuCoin. The rotating cursor advanced and one real PENDING signal record was created for MYXUSDTM; this is a functional lifecycle smoke test, not a profitability claim.
