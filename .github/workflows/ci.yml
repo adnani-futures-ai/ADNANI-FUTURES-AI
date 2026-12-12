@@ -56,6 +56,16 @@ jobs:
           pip install .
       - name: Verify live public futures endpoints
         run: python scripts/verify_kucoin_public.py
+      - name: Run rolling walk-forward and parameter sensitivity
+        run: |
+          set +e
+          python scripts/walk_forward_validation.py XBTUSDTM
+          result=$?
+          if [ "$result" -eq 2 ]; then
+            echo "Research report says NOT_VALIDATED; this is an expected non-release result."
+            exit 0
+          fi
+          exit "$result"
 
   docker_build:
     name: Docker image and Compose configuration
