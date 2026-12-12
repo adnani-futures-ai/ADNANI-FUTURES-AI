@@ -410,7 +410,7 @@ async function updateSignalLedger(env, report, runId) {
         }
       }else if(active.status==="PENDING"||active.status==="STARTED"){
         const transition=evaluateSignalTransition(active,candle,item);
-        if(transition.status==="STARTED"){
+        if(active.status==="PENDING"&&transition.status==="STARTED"){
           statements.push(env.DB.prepare("UPDATE signal_events SET status='STARTED',started_at=?,source_scan_id=?,updated_at=? WHERE id=? AND status='PENDING'")
             .bind(report.completedAt,runId,report.completedAt,active.id));
           changes.push({kind:"STARTED",signal:active});
