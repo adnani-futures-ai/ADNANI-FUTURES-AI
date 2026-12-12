@@ -13,7 +13,7 @@ const ADMIN = {
     [{ text: "📊 بررسی سیگنال‌ها" }],
     [{ text: "👥 کاربران" }, { text: "🛂 درخواست‌ها" }],
     [{ text: "💎 تعرفه‌ها" }, { text: "📣 ارسال پیام" }],
-    [{ text: "📰 ریسک اخبار" }],
+    [{ text: "📰 ریسک اخبار" }, { text: "🔔 تست اعلان" }],
     [{ text: "🆘 راهنما" }]
   ],
   resize_keyboard: true,
@@ -397,6 +397,7 @@ async function callback(env,q) {
     if(value==="BACK") return send(env,chat,"منوی مدیریت ADNANI FUTURES",ADMIN);
     if(["MONITORING","PENDING","STARTED","FINISHED","SUCCESS","FAILED","ALL"].includes(value)) return signalList(env,chat,value);
   }
+  if(action==="notifytest"){await send(env,chat,"🔔 پیام آزمایشی ADNANI FUTURES\nارسال واقعی پیام به این گفت‌وگو موفق شد.\nزمان: "+now());await audit(env,id,"TELEGRAM_TEST_MESSAGE_SENT",null,{chat_id:chat});return;}
   if(action==="newsrisk") return newsRiskPanel(env,chat);
   if(action==="newsrisk_set"){
     const stateName=String(value||"").toUpperCase();
@@ -613,6 +614,7 @@ export async function handleTelegramUpdate(update,env,ctx,manualScan) {
   if(text==="💎 طرح‌ها"||cmd==="/plans")return plans(env,chat,id);
   if(!admin)return send(env,chat,"از دکمه‌های پنل استفاده کنید.",MAIN);
   if(text==="📰 ریسک اخبار"||cmd==="/newsrisk")return newsRiskPanel(env,chat);
+  if(text==="🔔 تست اعلان"||cmd==="/testnotification"){await send(env,chat,"🔔 پیام آزمایشی ADNANI FUTURES\nارسال واقعی پیام به این گفت‌وگو موفق شد.\nزمان: "+now());await audit(env,id,"TELEGRAM_TEST_MESSAGE_SENT",null,{chat_id:chat});return; }
   if(text==="🛂 درخواست‌ها"||cmd==="/requests")return requests(env,chat);
   if(text==="💎 تعرفه‌ها"||cmd==="/plans_admin")return planAdmin(env,chat);
   if(text==="👥 کاربران"||cmd==="/users") return adminUsers(env,chat);
