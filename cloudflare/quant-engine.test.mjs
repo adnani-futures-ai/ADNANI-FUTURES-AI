@@ -105,3 +105,32 @@ test("quality gate blocks a highly correlated same-direction exposure",()=>{
   assert.equal(result.eligible,false);
   assert.ok(result.hardBlockers.includes("HIGH_CORRELATION"));
 });
+
+test("quality score is graded and uses a stricter threshold in ranging regimes",()=>{
+  const base={
+    direction:"LONG",trends:{"4h":"BULLISH","1h":"BULLISH","15m":"BULLISH"},
+    independentVote:{direction:"LONG"},falseBreakout:{detected:false},
+    relativeVolume:{ratio:0.9},turnover24h:500_000,spreadPct:0.12,
+    riskReward:2,dataAgeSeconds:30,newsRisk:"LOW",correlationRisk:"LOW"
+  };
+  const trending=scoreSignalQuality({...base,regime:{regime:"TRENDING"}});
+  const ranging=scoreSignalQuality({...base,regime:{regime:"RANGING"}});
+  assert.equal(trending.score,83);
+  assert.equal(trending.eligible,true);
+  assert.equal(ranging.score,79);
+  assert.equal(ranging.minimumScore,80);
+  assert.equal(ranging.eligible,false);
+  assert.equal(ranging.complete,true);
+});
+
+test("null spread and freshness are missing evidence, not zero-valued safe data",()=>{
+  const result=scoreSignalQuality({
+    direction:"LONG",trends:{"4h":"BULLISH","1h":"BULLISH","15m":"BULLISH"},
+    independentVote:{direction:"LONG"},regime:{regime:"TRENDING"},
+    falseBreakout:{detected:false},relativeVolume:{ratio:2},turnover24h:2_000_000,
+    spreadPct:null,riskReward:2,dataAgeSeconds:null,newsRisk:"LOW",correlationRisk:"NONE"
+  });
+  assert.equal(result.eligible,false);
+  assert.ok(result.missingEvidence.some(x=>x.includes("اسپرد")));
+  assert.ok(result.missingEvidence.some(x=>x.includes("snapshot")));
+});
