@@ -216,6 +216,7 @@ class TelegramControlPlane:
                     "/scan | /history | /backtest XBTUSDTM | /backtests\n"
                     "/users | /adduser ID | /removeuser ID\n"
                     "/subscribe ID DAYS | /unsubscribe ID\n"
+                    "/backtest XBTUSDTM | /backtests | /verify XBTUSDTM\n"
                     "/status | /settings"
                 )
             else:
