@@ -176,6 +176,26 @@ class Database:
                 END
             """)
             connection.execute("""
+                CREATE TRIGGER IF NOT EXISTS enforce_signal_candidate_status_flow
+                BEFORE UPDATE OF status ON signal_candidates
+                WHEN NOT (
+                    OLD.status = NEW.status
+                    OR (
+                        OLD.status = 'CANDIDATE_NOT_LIVE'
+                        AND NEW.status IN ('PAPER_ENTRY_TOUCHED', 'PAPER_AMBIGUOUS')
+                    )
+                    OR (
+                        OLD.status = 'PAPER_ENTRY_TOUCHED'
+                        AND NEW.status IN (
+                            'PAPER_TP_HIT', 'PAPER_SL_HIT', 'PAPER_AMBIGUOUS'
+                        )
+                    )
+                )
+                BEGIN
+                    SELECT RAISE(ABORT, 'invalid paper candidate status transition');
+                END
+            """)
+            connection.execute("""
                 CREATE TRIGGER IF NOT EXISTS prevent_signal_candidate_delete
                 BEFORE DELETE ON signal_candidates
                 BEGIN
