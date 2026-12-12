@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 import re
 
 import httpx
+from fastapi import HTTPException
 
 from adnani.config import settings
 from adnani.database import Database
