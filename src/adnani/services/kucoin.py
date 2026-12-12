@@ -446,34 +446,42 @@ class KuCoinPublicMarketData:
         if end_ms - start_ms > 90 * 24 * 60 * 60 * 1000:
             raise ValueError("Funding-history range cannot exceed 90 days")
 
-        data = await self._get(
-            "/api/v1/contract/funding-rates",
-            {"symbol": symbol, "from": start_ms, "to": end_ms},
-        )
-        if not isinstance(data, list):
-            raise ValueError("Unexpected KuCoin public funding-history response")
-
+        # Split long windows into bounded requests. This avoids relying on
+        # undocumented response-size behavior for multi-week research ranges.
+        chunk_ms = 7 * 24 * 60 * 60 * 1000
         normalized = []
         seen_timestamps = set()
-        for item in data:
-            if not isinstance(item, dict) or item.get("symbol") != symbol:
-                raise ValueError("Malformed KuCoin public funding-history record")
-            try:
-                rate = float(item["fundingRate"])
-                timestamp = int(item["timepoint"])
-            except (KeyError, TypeError, ValueError) as exc:
-                raise ValueError("Malformed KuCoin public funding-history values") from exc
-            if not math.isfinite(rate) or timestamp <= 0:
-                raise ValueError("Invalid KuCoin public funding-history values")
-            if not start_ms <= timestamp <= end_ms:
-                raise ValueError("KuCoin funding-history timestamp is outside requested range")
-            if timestamp in seen_timestamps:
-                raise ValueError("Duplicate KuCoin funding-history timestamp")
-            seen_timestamps.add(timestamp)
-            normalized.append({
-                "symbol": symbol,
-                "funding_rate": rate,
-                "timestamp": timestamp,
-            })
+        cursor = start_ms
+        while cursor <= end_ms:
+            chunk_end = min(end_ms, cursor + chunk_ms - 1)
+            data = await self._get(
+                "/api/v1/contract/funding-rates",
+                {"symbol": symbol, "from": cursor, "to": chunk_end},
+            )
+            if not isinstance(data, list):
+                raise ValueError("Unexpected KuCoin public funding-history response")
+
+            for item in data:
+                if not isinstance(item, dict) or item.get("symbol") != symbol:
+                    raise ValueError("Malformed KuCoin public funding-history record")
+                try:
+                    rate = float(item["fundingRate"])
+                    timestamp = int(item["timepoint"])
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise ValueError("Malformed KuCoin public funding-history values") from exc
+                if not math.isfinite(rate) or timestamp <= 0:
+                    raise ValueError("Invalid KuCoin public funding-history values")
+                if not cursor <= timestamp <= chunk_end:
+                    raise ValueError("KuCoin funding-history timestamp is outside requested chunk")
+                if timestamp in seen_timestamps:
+                    raise ValueError("Duplicate KuCoin funding-history timestamp")
+                seen_timestamps.add(timestamp)
+                normalized.append({
+                    "symbol": symbol,
+                    "funding_rate": rate,
+                    "timestamp": timestamp,
+                })
+            cursor = chunk_end + 1
+
         normalized.sort(key=lambda item: item["timestamp"])
         return normalized
