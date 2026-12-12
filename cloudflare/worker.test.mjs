@@ -52,12 +52,12 @@ test("selectContracts keeps only open USDT-settled contracts and caps the univer
     symbol: `COIN${i}USDTM`, quoteCurrency: "USDT", settleCurrency: "USDT",
     status: "Open", turnoverOf24h: String(100 - i),
   }));
-  contracts.push({ symbol: "BTCUSDTM", quoteCurrency: "USDT", settleCurrency: "USDT", status: "Closed", turnoverOf24h: "999" });
+  contracts.push({ symbol: "BTCUSDTM", quoteCurrency: "USDT", settleCurrency: "USDT", status: "Closed", turnoverOf24h: "999" });\n  contracts.push({ symbol: "XBTUSDTM", quoteCurrency: "USDT", settleCurrency: "USDT", turnoverOf24h: "500" });
   contracts.push({ symbol: "ETHUSDT", quoteCurrency: "USDT", settleCurrency: "USDT", status: "Open", turnoverOf24h: "999" });
   const selected = selectContracts(contracts);
   assert.equal(selected.length, 8);
   assert.equal(selected[0].symbol, "COIN0USDTM");
-  assert.ok(selected.every((item) => item.status === "Open" && item.settleCurrency === "USDT"));
+  assert.ok(selected.every((item) => (item.status ?? "Open") === "Open" && item.settleCurrency === "USDT"));\n  assert.ok(selected.some((item) => item.symbol === "XBTUSDTM"));
 });
 
 test("selectContracts rejects malformed contract responses", () => {
