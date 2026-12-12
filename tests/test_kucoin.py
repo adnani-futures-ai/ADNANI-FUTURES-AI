@@ -176,3 +176,17 @@ async def test_incomplete_latest_candle_is_excluded():
         result = await provider.candles("XBTUSDTM", "1h", 60)
     assert len(result) == 60
     assert result[-1]["timestamp"] < rows[-1][0]
+
+
+
+@pytest.mark.asyncio
+async def test_candles_normalize_kucoin_second_timestamps_to_milliseconds():
+    provider = KuCoinPublicMarketData()
+    rows = _rows()
+    for row in rows:
+        row[0] //= 1000
+    with patch.object(provider, "_get", new=AsyncMock(return_value=rows)):
+        result = await provider.candles("XBTUSDTM", "1h", 60)
+    assert len(result) == 60
+    assert result[-1]["timestamp"] > 1_000_000_000_000
+    assert result[-1]["timestamp"] - result[-2]["timestamp"] == 3_600_000
