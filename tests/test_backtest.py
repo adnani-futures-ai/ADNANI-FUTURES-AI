@@ -180,9 +180,10 @@ def test_stop_exit_accounts_for_gap_beyond_stop():
         index for index, candle in enumerate(candles)
         if candle["timestamp"] == trade["entry_timestamp"]
     )
-    candles[entry_index + 2]["open"] = trade["stop_loss"] - 5
-    candles[entry_index + 2]["low"] = trade["stop_loss"] - 6
-    candles[entry_index + 2]["high"] = candles[entry_index + 2]["open"] + 1
+    gap_candle = candles[entry_index + 2]
+    gap_candle["open"] = trade["stop_loss"] - 5
+    gap_candle["low"] = min(gap_candle["open"], gap_candle["close"]) - 1
+    gap_candle["high"] = max(gap_candle["open"], gap_candle["close"]) + 1
     result = run_backtest(
         candles,
         fee_bps=0,
