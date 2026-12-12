@@ -26,6 +26,7 @@ def test_backtest_uses_next_candle_open_and_returns_metrics():
     assert result["trade_history"][0]["entry_timestamp"] > candles[60]["timestamp"]
     assert result["funding_included"] is False
     assert result["status"] == "INSUFFICIENT_SAMPLE"
+    assert "not a guaranteed maximum loss" in result["risk_note"]
 
 
 def test_fees_and_slippage_reduce_net_pnl():
