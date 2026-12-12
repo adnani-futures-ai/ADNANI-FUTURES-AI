@@ -264,3 +264,39 @@ async def test_funding_rate_allows_missing_optional_prediction():
         result = await provider.funding_rate("XBTUSDTM")
     assert result["funding_rate"] == 0.0001
     assert result["predicted_funding_rate"] is None
+
+@pytest.mark.asyncio
+async def test_candles_range_fetches_aligned_historical_pages_and_rejects_gaps():
+    provider = KuCoinPublicMarketData()
+    interval = 60 * 60_000
+    end = int(time.time() * 1000) // interval * interval
+    start = end - 60 * interval
+    rows = [
+        [start + index * interval, 100, 102, 99, 101, 12, 1200]
+        for index in range(60)
+    ]
+    with patch.object(provider, "_get", new=AsyncMock(return_value=rows)) as get:
+        result = await provider.candles_range("XBTUSDTM", "1h", start, end)
+    assert len(result) == 60
+    assert result[0]["timestamp"] == start
+    assert result[-1]["timestamp"] == end - interval
+    assert get.await_count == 1
+    assert get.await_args.args[1]["from"] == start
+    assert get.await_args.args[1]["to"] == end - 1
+
+    missing = rows[:20] + rows[21:]
+    with patch.object(provider, "_get", new=AsyncMock(return_value=missing)):
+        with pytest.raises(ValueError, match="Incomplete historical candle range"):
+            await provider.candles_range("XBTUSDTM", "1h", start, end)
+
+
+@pytest.mark.asyncio
+async def test_candles_range_rejects_unaligned_and_oversized_windows():
+    provider = KuCoinPublicMarketData()
+    interval = 60 * 60_000
+    end = int(time.time() * 1000) // interval * interval
+    start = end - 100 * interval
+    with pytest.raises(ValueError, match="aligned"):
+        await provider.candles_range("XBTUSDTM", "1h", start + 1, end)
+    with pytest.raises(ValueError, match="configured bar limit"):
+        await provider.candles_range("XBTUSDTM", "1h", end - 200 * interval, end, max_bars=100)
