@@ -166,6 +166,7 @@ async def test_recent_trades_reject_invalid_side():
         with pytest.raises(ValueError):
             await provider.recent_trades("XBTUSDTM")
 
+
 @pytest.mark.asyncio
 async def test_incomplete_latest_candle_is_excluded():
     provider = KuCoinPublicMarketData()
