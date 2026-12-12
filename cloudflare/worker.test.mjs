@@ -90,7 +90,8 @@ test("manual Telegram scan is queued without waiting for market work", async () 
   await background;
   assert.equal(sent.length, 1);
   assert.match(sent[0].text, /XBTUSDTM: WATCH_LONG/);
-  assert.match(sent[0].text, /صرفاً پایش/);
+  assert.match(sent[0].text, /\n\nصرفاً پایش/);
+  assert.doesNotMatch(sent[0].text, /\\\\n/);
 });
 
 test("manual Telegram scan reports incomplete data and never publishes WATCH", async () => {
