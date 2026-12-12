@@ -41,3 +41,12 @@ The administrator menu includes **📊 بررسی سیگنال‌ها**. PRO and
 Signal records are stored in `signal_events` by migration 0004. A reset is administrator-only, requires a second explicit confirmation, deletes only signal ledger records and records the deletion count in the audit log. It does not erase market scan history, the current watchlist, members or subscriptions.
 
 **Release limitation:** the current market scanner still emits structural WATCH states only. The entry/stop/target generator and price-driven lifecycle updater must populate and transition `signal_events` before the dashboard can show non-zero real trading-signal statistics. Until that engine is implemented and validated, the panel must show zero/insufficient-data rather than fabricated performance. Migration 0004 must be applied to D1 before deploying this branch.
+
+
+## Signal lifecycle engine (initial conservative rules)
+
+When all 4h, 1h and 15m structures align, a candidate is stored as MONITORING. On a subsequent complete scan, if the setup remains aligned and its trigger has not already been crossed, it is issued as PENDING with a structural breakout entry, the opposing 15m swing as stop, and a 2R first target. Risk distance is filtered to 0.15%-4% of entry. The signal moves to STARTED when a later completed 15m candle crosses the entry trigger. It closes at +2R or -1R when target/stop is touched. If both are touched within the same candle, the engine conservatively records the stop first (-1R). This avoids optimistic intrabar assumptions.
+
+The lifecycle updater skips symbols with unavailable market data and only runs after a complete universe scan. A D1 lease row prevents concurrent scheduled/manual scan cycles. Only one active signal lifecycle record per symbol is allowed. PRO/VIP users can open the signal panel and its read-only filters; reset remains admin-only and double-confirmed.
+
+These rules are an initial deterministic bookkeeping engine, not a validated profitable strategy. It has not yet passed historical walk-forward profitability validation or live forward-testing. Profit Factor is a factual ledger statistic, not a forecast.
