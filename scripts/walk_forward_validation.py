@@ -154,7 +154,21 @@ async def main(symbol: str) -> int:
         symbol, candles[0]["timestamp"], candles[-1]["timestamp"]
     )
     if not funding:
-        raise RuntimeError("No historical funding records cover the selected candle range.")
+        report = {
+            "symbol": symbol,
+            "verdict": "NOT_VALIDATED",
+            "reason": "NO_HISTORICAL_FUNDING_DATA",
+            "candle_start_timestamp": candles[0]["timestamp"],
+            "candle_end_timestamp": candles[-1]["timestamp"],
+            "funding_records_received": 0,
+            "limitations": [
+                "Net futures performance cannot be evaluated without historical funding rates.",
+                "No funding costs were estimated, omitted, or replaced with synthetic values.",
+                "No strategy performance conclusion can be drawn from this run.",
+            ],
+        }
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 2
 
     multiplier = float(contract["multiplier"])
     lot_size = float(contract["lotSize"])
@@ -188,7 +202,26 @@ async def main(symbol: str) -> int:
             if segment[0]["timestamp"] <= item["timestamp"] <= segment[-1]["timestamp"]
         ]
         if len(segment) < WARMUP_BARS + FOLD_TEST_BARS or not segment_funding:
-            raise RuntimeError(f"Fold {fold_number + 1} lacks warmup candles or funding data.")
+            report = {
+                "symbol": symbol,
+                "verdict": "NOT_VALIDATED",
+                "reason": "INCOMPLETE_FOLD_RESEARCH_INPUTS",
+                "fold": fold_number + 1,
+                "required_warmup_and_test_candles": WARMUP_BARS + FOLD_TEST_BARS,
+                "received_candles": len(segment),
+                "funding_records_in_fold": len(segment_funding),
+                "fold_start_timestamp": segment[0]["timestamp"] if segment else None,
+                "fold_end_timestamp": segment[-1]["timestamp"] if segment else None,
+                "available_funding_start": funding[0]["timestamp"] if funding else None,
+                "available_funding_end": funding[-1]["timestamp"] if funding else None,
+                "limitations": [
+                    "Every chronological fold requires its own market warmup and funding observations.",
+                    "Missing funding or candles were not synthesized or forward-filled.",
+                    "No partial-fold performance was promoted as a complete validation result.",
+                ],
+            }
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 2
         common = {
             "fee_bps": fee_bps,
             "slippage_bps": 2.0,
