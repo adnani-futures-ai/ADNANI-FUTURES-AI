@@ -19,10 +19,12 @@ class FakeProvider:
 
     async def candles(self, symbol, timeframe, limit):
         self.calls.append((symbol, timeframe, limit))
+        interval_ms = {"4h": 14_400_000, "1h": 3_600_000, "15m": 900_000}[timeframe]
         rows = []
         for index in range(80):
             close = 100 + 0.25 * index + 2 * math.sin(index * math.pi / 6)
             rows.append({
+                "timestamp": 1_700_000_000_000 + index * interval_ms,
                 "open": close,
                 "high": close + 0.3,
                 "low": close - 0.3,
@@ -62,3 +64,25 @@ async def test_scanner_marks_missing_timeframe_as_unavailable():
     result = await scanner.scan(limit=1)
     assert result["unavailable"][0]["symbol"] == "XBTUSDTM"
     assert not result["watchlist"]
+
+
+@pytest.mark.asyncio
+async def test_scanner_rejects_missing_candle_intervals():
+    class GappedProvider(FakeProvider):
+        async def candles(self, symbol, timeframe, limit):
+            rows = await super().candles(symbol, timeframe, limit)
+            if timeframe == "15m":
+                rows.pop(40)
+            return rows
+
+    scanner = MarketScanner(provider=GappedProvider())
+    result = await scanner.scan(limit=1)
+    assert result["status"] == "COMPLETED_WITH_GAPS"
+    assert not result["watchlist"]
+    assert result["unavailable"][0]["status"] == "DATA_UNAVAILABLE"
+    assert "ValueError" in result["unavailable"][0]["errors"][0]
+
+
+def test_scanner_rejects_non_positive_concurrency():
+    with pytest.raises(ValueError):
+        MarketScanner(provider=FakeProvider(), concurrency=0)
