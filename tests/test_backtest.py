@@ -99,7 +99,7 @@ def test_funding_is_included_in_stop_risk_sizing():
 
 def test_backtest_rejects_missing_candle_intervals():
     candles = _uptrend_candles()
-    candles[80]["timestamp"] += 3_600_000
+    candles.pop(80)
     with pytest.raises(ValueError, match="missing intervals"):
         run_backtest(candles, fee_bps=6, expected_interval_ms=3_600_000)
 
