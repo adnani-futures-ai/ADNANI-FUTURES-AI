@@ -19,14 +19,15 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 
 ## Prototype backtest
 - API: `GET /api/v1/backtest/run?symbol=XBTUSDTM&interval=1h&limit=500`.
-- Uses each KuCoin contract's taker fee, multiplier, lot size and leverage ceiling.
+- Uses each KuCoin contract's taker fee, multiplier, lot size, leverage ceiling, risk limit and market-order quantity cap.
 - Uses historical public funding rates. Funding cashflows are estimated from the last fully completed candle close before settlement, not exact historical mark prices.
 - Uses configurable slippage and caps planned risk at the configured maximum (1% default).
 - Position size is bounded by both risk budget and a maximum 20x leverage cap.
 - Reports win rate, profit factor, expectancy in R, net return and maximum drawdown.
 - If stop and target are both touched within one candle, the simulation assumes the stop was hit first.
 - Funding events inside the exit candle are excluded because candle data cannot establish intrabar event ordering.
-- Fewer than 100 trades is marked INSUFFICIENT_SAMPLE. Walk-forward and out-of-sample validation remain outstanding.
+- Requires at least 300 candles and reports a fixed-parameter chronological 70/30 in-sample/out-of-sample holdout. The later segment receives 60 prior candles only for indicator warmup; trades begin after the split.
+- Fewer than 100 trades is marked INSUFFICIENT_SAMPLE. This is a holdout, not a walk-forward optimization; further walk-forward and parameter robustness work remain outstanding.
 
 ## KuCoin live connectivity check
 After installing the project, run:
