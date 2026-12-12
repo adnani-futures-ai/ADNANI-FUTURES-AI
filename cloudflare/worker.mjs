@@ -331,10 +331,19 @@ async function updateSignalLedger(env, report, runId) {
     if (active) {
       if (active.status === "MONITORING") {
         if (item.status === (active.direction === "LONG" ? "WATCH_LONG" : "WATCH_SHORT")) {
-          await env.DB.prepare(
-            "UPDATE signal_events SET status='PENDING',source_scan_id=?,updated_at=? WHERE id=? AND status='MONITORING'"
-          ).bind(runId,report.completedAt,active.id).run();
-          changes.push({kind:"ISSUED",signal:{...active,status:"PENDING"}});
+          const crossedBeforeIssue = active.direction === "LONG"
+            ? Number(item.lastHigh) >= Number(active.entry_price)
+            : Number(item.lastLow) <= Number(active.entry_price);
+          if (crossedBeforeIssue) {
+            await env.DB.prepare(
+              "UPDATE signal_events SET status='FINISHED',outcome='NEUTRAL',reason='entry_trigger_crossed_before_signal_issue',finished_at=?,updated_at=? WHERE id=? AND status='MONITORING'"
+            ).bind(report.completedAt,report.completedAt,active.id).run();
+          } else {
+            await env.DB.prepare(
+              "UPDATE signal_events SET status='PENDING',source_scan_id=?,updated_at=? WHERE id=? AND status='MONITORING'"
+            ).bind(runId,report.completedAt,active.id).run();
+            changes.push({kind:"ISSUED",signal:{...active,status:"PENDING"}});
+          }
         } else {
           await env.DB.prepare(
             "UPDATE signal_events SET status='FINISHED',outcome='NEUTRAL',reason='confluence_lost_before_issue',finished_at=?,updated_at=? WHERE id=? AND status='MONITORING'"
@@ -369,6 +378,14 @@ async function updateSignalLedger(env, report, runId) {
 }
 
 async function scheduledScan(env) {
+  const startedAt = new Date().toISOString();
+  const leaseUntil = new Date(Date.now()+20*60_000).toISOString();
+  const lock = await env.DB.prepare("UPDATE scan_locks SET locked_until=?,owner_token=? WHERE id=1 AND locked_until<?")
+    .bind(leaseUntil,crypto.randomUUID(),startedAt).run();
+  if (Number(lock.meta?.changes||0)===0) {
+    return {scanned:0,eligibleCount:0,items:[],completedAt:startedAt,skipped:true};
+  }
+  try {
   try { await ensureTelegramWebhook(env); } catch (error) { console.error('Telegram webhook setup failed:', error.message); }
   const report = await scanMarket(env);
   const incomplete = report.items.some((i) => i.status === "DATA_UNAVAILABLE");
@@ -416,12 +433,19 @@ async function scheduledScan(env) {
     await notifyWatchSubscribers(env, alertText);
   }
   return report;
+  } finally {
+    await env.DB.prepare("UPDATE scan_locks SET locked_until='1970-01-01T00:00:00.000Z',owner_token=NULL WHERE id=1").run();
+  }
 }
 
 export function enqueueManualScan(env, chatId, ctx, scan = scheduledScan, send = telegram) {
   ctx.waitUntil((async () => {
     try {
       const report = await scan(env);
+      if (report.skipped) {
+        await send(env,"sendMessage",{chat_id:chatId,text:"یک چرخه اسکن دیگر در حال اجراست؛ برای جلوگیری از هم‌پوشانی، درخواست شما در صف اجرا قرار نگرفت."});
+        return;
+      }
       if (report.items.some((item) => item.status === "DATA_UNAVAILABLE")) {
         await send(env, "sendMessage", {
           chat_id: chatId,
@@ -496,6 +520,7 @@ export default {
         const report = await scheduledScan(env);
         console.log("ADNANI_KUCOIN_CRON_COMPLETED", JSON.stringify({
           scanned: report.scanned,
+          skipped: Boolean(report.skipped),
           incomplete: report.items.some((item) => item.status === "DATA_UNAVAILABLE"),
           watchCount: report.items.filter((item) => item.status.startsWith("WATCH_")).length,
           completedAt: report.completedAt,
