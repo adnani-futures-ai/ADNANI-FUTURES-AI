@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analyzeStructure, selectContracts } from "./worker.mjs";
+import { analyzeStructure, selectContracts, validateCandleFreshness } from "./worker.mjs";
 
 function series(direction = "up") {
   const out = [];
@@ -64,4 +64,11 @@ test("selectContracts keeps only open USDT-settled contracts and caps the univer
 
 test("selectContracts rejects malformed contract responses", () => {
   assert.throws(() => selectContracts({}), /Malformed active-contract response/);
+});
+
+test("validateCandleFreshness rejects stale and future histories", () => {
+  const now = 1_800_000_000_000;
+  assert.throws(() => validateCandleFreshness([{ timestamp: now - 3 * 15 * 60_000 }], 15, now), /Stale or future/);
+  assert.throws(() => validateCandleFreshness([{ timestamp: now + 10_000 }], 15, now), /Stale or future/);
+  assert.equal(validateCandleFreshness([{ timestamp: now - 15 * 60_000 }], 15, now).length, 1);
 });
