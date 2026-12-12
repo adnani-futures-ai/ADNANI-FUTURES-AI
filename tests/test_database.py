@@ -384,3 +384,73 @@ def test_paper_status_cannot_skip_entry_or_reverse_terminal_state(tmp_path):
                 "UPDATE signal_candidates SET status = 'PAPER_ENTRY_TOUCHED' WHERE id = ?",
                 (candidate["id"],),
             )
+
+
+def test_open_candidate_monitor_rotation_prevents_old_pending_rows_from_starving_newer_rows(tmp_path):
+    db = Database(tmp_path / "candidate-rotation.sqlite3")
+    db.initialize()
+    scan = _research_scan()
+    base = scan["watchlist"][0]
+    extra = []
+    for index, symbol in enumerate(("ETHUSDTM", "SOLUSDTM"), start=1):
+        item = {
+            **base,
+            "symbol": symbol,
+            "research_candidate": {
+                **base["research_candidate"],
+                "symbol": symbol,
+                "entry": 100.0 + index,
+                "stop_loss": 95.0 + index,
+                "take_profit": 109.0 + index,
+            },
+        }
+        extra.append(item)
+    scan["watchlist"].extend(extra)
+    db.save_scan_run(scan)
+
+    first_batch = db.get_open_signal_candidates(limit=2)
+    assert [item["symbol"] for item in first_batch] == ["XBTUSDTM", "ETHUSDTM"]
+    checked_at = (_utc_now() + timedelta(seconds=1)).isoformat()
+    assert db.mark_signal_candidates_checked(
+        [item["id"] for item in first_batch], checked_at=checked_at
+    ) == 2
+
+    next_batch = db.get_open_signal_candidates(limit=2)
+    assert "SOLUSDTM" in [item["symbol"] for item in next_batch]
+    assert len({item["id"] for item in next_batch}) == 2
+
+
+def test_monitor_rotation_column_is_added_to_existing_candidate_table(tmp_path):
+    path = tmp_path / "candidate-rotation-legacy.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.execute("""
+        CREATE TABLE signal_candidates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fingerprint TEXT NOT NULL UNIQUE,
+            source_scan_id INTEGER NOT NULL,
+            symbol TEXT NOT NULL,
+            timeframe TEXT NOT NULL,
+            side TEXT NOT NULL,
+            entry REAL NOT NULL,
+            stop_loss REAL NOT NULL,
+            take_profit REAL NOT NULL,
+            risk_reward REAL NOT NULL,
+            trigger TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'CANDIDATE_NOT_LIVE',
+            entry_touched_at TEXT,
+            last_evaluated_candle_at INTEGER,
+            created_at TEXT NOT NULL
+        )
+    """)
+    connection.commit()
+    connection.close()
+
+    db = Database(path)
+    db.initialize()
+    with db.session() as connection:
+        columns = {
+            row["name"] for row in connection.execute(
+                "PRAGMA table_info(signal_candidates)"
+            )
+        }
+    assert "last_checked_at" in columns
