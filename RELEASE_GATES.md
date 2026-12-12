@@ -71,7 +71,7 @@ Do not weaken signal filters to force trades or present an unvalidated strategy 
 - Owner subsequently confirmed Telegram command responses for `/start`, `/status`, `/scan`, `/watchlist` and `/history`.
 - Added migration `0013_membership_approval_idempotency.sql` and guarded Telegram membership approval/rejection callbacks against duplicate decisions. CI now exercises duplicate approval attempts and verifies that only one active subscription is created. The clean-migration and application test jobs passed; staging migration deployment is still pending.
 - Latest walk-forward research after the higher-timeframe warmup correction completed successfully as a CI job but correctly returned `NOT_VALIDATED`: only 13 baseline out-of-sample trades across three folds, with just one profitable fold. CI success does not override the research verdict.
-- Walk-forward history coverage was corrected to include 30 completed 4-hour candles before the earliest out-of-sample fold; regression tests were added. Re-validation on the updated commit is in progress.
+- Walk-forward history coverage was corrected to include 30 completed 4-hour candles before the earliest out-of-sample fold; regression tests were added and passed. Re-validation on commit `dfedb5b7e9fdf86c48c91548e487fd796afa62b4` completed with all CI jobs green, but the research verdict remains `NOT_VALIDATED` at 13 baseline out-of-sample trades and only one profitable fold.
 
 ## Current release decision
 
