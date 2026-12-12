@@ -28,11 +28,19 @@ def summarize(result: dict) -> dict:
 
 async def main(symbol: str) -> int:
     provider = KuCoinPublicMarketData()
+    async def checked_candles(interval: str, limit: int) -> list[dict]:
+        try:
+            return await provider.candles(symbol, interval, limit)
+        except Exception as exc:
+            raise RuntimeError(
+                f"KuCoin {interval} candle check failed: {type(exc).__name__}: {exc}"
+            ) from exc
+
     contracts, candles, one_hour, four_hour = await asyncio.gather(
         provider.active_contracts(),
-        provider.candles(symbol, "15m", 500),
-        provider.candles(symbol, "1h", 500),
-        provider.candles(symbol, "4h", 500),
+        checked_candles("15m", 500),
+        checked_candles("1h", 200),
+        checked_candles("4h", 100),
     )
     contract = next((item for item in contracts if item.get("symbol") == symbol), None)
     if contract is None:
