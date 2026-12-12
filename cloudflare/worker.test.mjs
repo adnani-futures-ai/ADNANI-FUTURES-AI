@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analyzeStructure, buildSignalSetup, enqueueManualScan, evaluateSignalTransition, selectContracts, validateCandleFreshness } from "./worker.mjs";
+import { analyzeStructure, buildSignalSetup, enqueueManualScan, evaluateSignalTransition, selectContractBatch, selectContracts, validateCandleFreshness } from "./worker.mjs";
 
 function series(direction = "up") {
   const out = [];
@@ -163,4 +163,21 @@ test("take profit and short stop update the signal lifecycle with fixed R outcom
   const loss=evaluateSignalTransition(short,{high:102,low:97});
   assert.equal(loss.outcome,"FAILED");
   assert.equal(loss.realizedR,-1);
+});
+
+test("rotating contract batches cover the selected universe exactly once", () => {
+  const universe=Array.from({length:100},(_,i)=>"C"+i);
+  const seen=[];
+  let offset=0;
+  for(let i=0;i<10;i++){
+    const batch=selectContractBatch(universe,offset,10);
+    assert.equal(batch.items.length,10);
+    seen.push(...batch.items);
+    offset=batch.nextOffset;
+  }
+  assert.equal(offset,0);
+  assert.equal(new Set(seen).size,100);
+  assert.equal(selectContractBatch(universe,95,10).items[0],"C95");
+  assert.equal(selectContractBatch(universe,95,10).items[5],"C0");
+  assert.equal(selectContractBatch(universe,0,100).items.length,12);
 });
