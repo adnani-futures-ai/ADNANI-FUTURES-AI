@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 import math
 import re
+import time
 
 import httpx
 
@@ -214,6 +215,9 @@ class KuCoinPublicMarketData:
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError("Malformed KuCoin order-book sequence") from exc
         timestamp_ns = self._timestamp_ns(data.get("ts"))
+        now_ns = time.time_ns()
+        if timestamp_ns > now_ns + 5_000_000_000 or now_ns - timestamp_ns > 60_000_000_000:
+            raise ValueError("Stale or future KuCoin order-book snapshot")
         mid = (bids[0]["price"] + asks[0]["price"]) / 2
         return {
             "symbol": symbol,
@@ -255,6 +259,12 @@ class KuCoinPublicMarketData:
                 "timestamp_ms": timestamp_ns // 1_000_000,
             })
         trades.sort(key=lambda item: item["timestamp_ns"])
+        now_ns = time.time_ns()
+        if (
+            trades[-1]["timestamp_ns"] > now_ns + 5_000_000_000
+            or now_ns - trades[-1]["timestamp_ns"] > 300_000_000_000
+        ):
+            raise ValueError("Stale or future KuCoin recent-trades sample")
         buy_size = sum(item["size_contracts"] for item in trades if item["side"] == "buy")
         sell_size = sum(item["size_contracts"] for item in trades if item["side"] == "sell")
         return {
