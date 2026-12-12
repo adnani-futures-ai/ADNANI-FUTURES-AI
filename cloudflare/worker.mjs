@@ -225,7 +225,7 @@ async function persistScan(env, report, status) {
 }
 
 async function scheduledScan(env) {
-  await ensureTelegramWebhook(env);
+  try { await ensureTelegramWebhook(env); } catch (error) { console.error('Telegram webhook setup failed:', error.message); }
   const report = await scanMarket();
   const incomplete = report.items.some((i) => i.status === "DATA_UNAVAILABLE");
   await persistScan(env, report, incomplete ? "COMPLETED_WITH_GAPS" : "COMPLETED");
