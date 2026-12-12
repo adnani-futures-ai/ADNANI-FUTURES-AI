@@ -190,3 +190,34 @@ async def test_candles_normalize_kucoin_second_timestamps_to_milliseconds():
     assert len(result) == 60
     assert result[-1]["timestamp"] > 1_000_000_000_000
     assert result[-1]["timestamp"] - result[-2]["timestamp"] == 3_600_000
+
+@pytest.mark.asyncio
+async def test_order_book_rejects_stale_snapshot():
+    provider = KuCoinPublicMarketData()
+    payload = {
+        "symbol": "XBTUSDTM",
+        "sequence": 123,
+        "ts": time.time_ns() - 61_000_000_000,
+        "bids": [[100, 3]],
+        "asks": [[101, 1]],
+    }
+    with patch.object(provider, "_get", new=AsyncMock(return_value=payload)):
+        with pytest.raises(ValueError, match="Stale"):
+            await provider.order_book("XBTUSDTM")
+
+
+@pytest.mark.asyncio
+async def test_recent_trades_reject_stale_sample():
+    provider = KuCoinPublicMarketData()
+    payload = [
+        {
+            "tradeId": "old",
+            "side": "buy",
+            "price": "100",
+            "size": 1,
+            "ts": time.time_ns() - 301_000_000_000,
+        }
+    ]
+    with patch.object(provider, "_get", new=AsyncMock(return_value=payload)):
+        with pytest.raises(ValueError, match="Stale"):
+            await provider.recent_trades("XBTUSDTM")
