@@ -749,6 +749,100 @@ class Database:
             event["details"] = json.loads(event.pop("details_json"))
         return events
 
+    def get_paper_performance(self) -> dict:
+        """Summarize resolved paper outcomes in risk units, excluding ambiguity."""
+        with self.session() as connection:
+            rows = connection.execute(
+                """
+                SELECT c.*, e.created_at AS resolved_at
+                FROM signal_candidates c
+                JOIN signal_candidate_events e
+                  ON e.id = (
+                    SELECT MAX(e2.id) FROM signal_candidate_events e2
+                    WHERE e2.candidate_id = c.id
+                      AND e2.event_type IN (
+                        'PAPER_TP_HIT', 'PAPER_SL_HIT', 'PAPER_AMBIGUOUS'
+                      )
+                  )
+                WHERE c.status IN (
+                    'PAPER_TP_HIT', 'PAPER_SL_HIT', 'PAPER_AMBIGUOUS'
+                )
+                ORDER BY e.created_at ASC, c.id ASC
+                """
+            ).fetchall()
+            open_counts = connection.execute(
+                """
+                SELECT status, COUNT(*) AS count
+                FROM signal_candidates
+                WHERE status IN ('CANDIDATE_NOT_LIVE', 'PAPER_ENTRY_TOUCHED')
+                GROUP BY status
+                """
+            ).fetchall()
+
+        resolved = []
+        ambiguous = 0
+        by_symbol = {}
+        equity_r = 0.0
+        peak_r = 0.0
+        max_drawdown_r = 0.0
+        for raw in rows:
+            row = dict(raw)
+            status = row["status"]
+            if status == "PAPER_AMBIGUOUS":
+                ambiguous += 1
+                continue
+            if status == "PAPER_TP_HIT":
+                risk = (
+                    row["entry"] - row["stop_loss"]
+                    if row["side"] == "LONG"
+                    else row["stop_loss"] - row["entry"]
+                )
+                reward = (
+                    row["take_profit"] - row["entry"]
+                    if row["side"] == "LONG"
+                    else row["entry"] - row["take_profit"]
+                )
+                if risk <= 0 or reward <= 0:
+                    continue
+                result_r = reward / risk
+            else:
+                result_r = -1.0
+            resolved.append(result_r)
+            equity_r += result_r
+            peak_r = max(peak_r, equity_r)
+            max_drawdown_r = max(max_drawdown_r, peak_r - equity_r)
+            symbol = row["symbol"]
+            bucket = by_symbol.setdefault(
+                symbol, {"wins": 0, "losses": 0, "net_r": 0.0, "trades": 0}
+            )
+            bucket["trades"] += 1
+            bucket["net_r"] += result_r
+            if result_r > 0:
+                bucket["wins"] += 1
+            else:
+                bucket["losses"] += 1
+
+        wins = sum(1 for value in resolved if value > 0)
+        losses = sum(1 for value in resolved if value < 0)
+        gross_profit = sum(value for value in resolved if value > 0)
+        gross_loss = abs(sum(value for value in resolved if value < 0))
+        open_by_status = {row["status"]: row["count"] for row in open_counts}
+        return {
+            "resolved": len(resolved),
+            "wins": wins,
+            "losses": losses,
+            "ambiguous": ambiguous,
+            "pending_entry": open_by_status.get("CANDIDATE_NOT_LIVE", 0),
+            "paper_open": open_by_status.get("PAPER_ENTRY_TOUCHED", 0),
+            "win_rate_pct": (wins / len(resolved) * 100) if resolved else None,
+            "profit_factor": (gross_profit / gross_loss) if gross_loss else None,
+            "net_r": sum(resolved),
+            "average_r": (sum(resolved) / len(resolved)) if resolved else None,
+            "max_drawdown_r": max_drawdown_r,
+            "by_symbol": by_symbol,
+            "accounting": "R-multiple before fees, funding and slippage; not USDT PnL",
+        }
+
     def get_latest_scan(self) -> dict | None:
         with self.session() as connection:
             row = connection.execute(
