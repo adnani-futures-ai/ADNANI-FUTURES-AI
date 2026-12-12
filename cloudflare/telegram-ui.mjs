@@ -71,7 +71,7 @@ async function plans(env,chat,userId) {
   const keyboard=userId?userKeyboard(await userFeatures(env,userId)):MAIN;
   if (!(r.results||[]).length) return send(env,chat,"فعلاً طرح فعالی وجود ندارد.",keyboard);
   for (const p of r.results) await send(env,chat,"💎 "+p.title+"\n"+(p.description||"")+"\nتعرفه: "+p.price_minor+" "+p.currency+"\nمدت: "+p.duration_days+" روز",{
-    inline_keyboard:[[{text:"درخواست عضویت در این طرح",callback_data:"plan:"+p.id}]],reply_markup:undefined
+    inline_keyboard:[[{text:"درخواست عضویت در این طرح",callback_data:"plan:"+p.id}]]
   });
 }
 async function userFeatures(env,id) {
