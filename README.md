@@ -21,7 +21,7 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 ## Structure-based signal candidates
 - The single-timeframe candidate endpoint uses confirmed swing structure and a break-of-structure or liquidity-sweep trigger.
 - Candidate levels are derived from the latest confirmed swing and a fixed 1.8R target. Every result remains CANDIDATE_NOT_LIVE until higher-timeframe confluence and validation gates are complete.
-- These structure candidates are not evaluated by the current EMA 8/34 backtest baseline.
+- The backtest now simulates the same structure trigger as its primary strategy and retains EMA 8/34 only as a comparison baseline.
 
 ## Prototype backtest
 - API: `GET /api/v1/backtest/run?symbol=XBTUSDTM&interval=1h&limit=500`.
