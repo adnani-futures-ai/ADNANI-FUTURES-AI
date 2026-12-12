@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 from adnani.engine.backtest import run_backtest
@@ -191,3 +193,20 @@ def test_stop_exit_accounts_for_gap_beyond_stop():
     stop_trade = result["trade_history"][0]
     assert stop_trade["exit_reason"] == "STOP_LOSS"
     assert stop_trade["exit_price"] < stop_trade["stop_loss"]
+
+def test_price_structure_backtest_uses_confirmed_swing_breaks():
+    candles = []
+    for index in range(400):
+        close = 100 + 0.25 * index + 2 * math.sin(index * math.pi / 6)
+        candles.append({
+            "timestamp": 1_700_000_000_000 + index * 3_600_000,
+            "open": close,
+            "high": close + 0.3,
+            "low": close - 0.3,
+            "close": close,
+        })
+    result = run_backtest(candles, fee_bps=6, strategy="price_structure")
+    assert result["trades"] > 0
+    assert "Confirmed swing structure" in result["strategy"]
+    assert all(trade["side"] == "LONG" for trade in result["trade_history"])
+    assert all(trade["signal_trigger"] for trade in result["trade_history"])
