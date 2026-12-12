@@ -270,18 +270,19 @@ async def test_candles_range_fetches_aligned_historical_pages_and_rejects_gaps()
     provider = KuCoinPublicMarketData()
     interval = 60 * 60_000
     end = int(time.time() * 1000) // interval * interval
-    start = end - 120 * interval
+    start = end - 240 * interval
     rows = [
         [start + index * interval, 100, 102, 99, 101, 12, 1200]
-        for index in range(120)
+        for index in range(240)
     ]
     with patch.object(provider, "_get", new=AsyncMock(return_value=rows)) as get:
         result = await provider.candles_range("XBTUSDTM", "1h", start, end)
-    assert len(result) == 120
+    assert len(result) == 240
     assert result[0]["timestamp"] == start
     assert result[-1]["timestamp"] == end - interval
     assert get.await_count == 2
     assert get.await_args_list[0].args[1]["from"] == start
+    assert get.await_args_list[0].args[1]["to"] == start + 180 * interval - 1
     assert get.await_args_list[-1].args[1]["to"] == end - 1
 
     missing = rows[:20] + rows[21:]
