@@ -55,3 +55,38 @@ def test_bearish_structure_break_creates_non_live_candidate():
     assert result["side"] == "SHORT"
     assert result["trigger"] == "BEARISH_BOS"
     assert result["take_profit"] < result["entry"] < result["stop_loss"]
+
+
+def test_candidate_can_include_risk_capped_position_size():
+    candles = _wave(1)
+    from adnani.engine.structure import analyze_structure
+
+    swing = analyze_structure(candles)["swing_high"]
+    candles[-1]["close"] = swing + 0.5
+    candles[-1]["high"] = swing + 0.6
+    candles[-1]["low"] = swing + 0.4
+    result = build_signal(
+        "XBTUSDTM", "15m", candles,
+        account_equity=1_000, contract_multiplier=1,
+        lot_size=0.1, max_leverage=5,
+    )
+    assert result["status"] == "CANDIDATE_NOT_LIVE"
+    assert result["position_sizing"]["status"] == "SIZED"
+    assert result["position_sizing"]["planned_risk_fraction"] <= 0.01
+
+
+def test_candidate_is_rejected_if_risk_budget_cannot_buy_minimum_lot():
+    candles = _wave(1)
+    from adnani.engine.structure import analyze_structure
+
+    swing = analyze_structure(candles)["swing_high"]
+    candles[-1]["close"] = swing + 0.5
+    candles[-1]["high"] = swing + 0.6
+    candles[-1]["low"] = swing + 0.4
+    result = build_signal(
+        "XBTUSDTM", "15m", candles,
+        account_equity=0.01, contract_multiplier=1,
+        lot_size=1, max_leverage=20,
+    )
+    assert result["status"] == "REJECTED"
+    assert result["reason"] == "below_minimum_lot_after_risk_and_leverage_caps"
