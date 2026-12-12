@@ -141,7 +141,11 @@ class TelegramControlPlane:
             "/subscribe": "subscribe", "/unsubscribe": "unsubscribe",
         }
         action = aliases.get(command, "menu")
-        if action in {"users", "adduser", "removeuser", "subscribe", "unsubscribe", "scan", "settings"} and not is_admin:
+        admin_actions = {
+            "users", "adduser", "removeuser", "subscribe",
+            "unsubscribe", "scan", "settings",
+        }
+        if action in admin_actions and not is_admin:
             await self.send_message(chat_id, "⛔ این فرمان مخصوص مدیر سامانه است.")
             return
         await self._dispatch(chat_id, action, user_id, raw_text)
@@ -149,8 +153,9 @@ class TelegramControlPlane:
     async def _dispatch(self, chat_id: int | None, action: str, actor_id: int, raw_text: str):
         if not isinstance(chat_id, int):
             return
+        is_admin = actor_id in self.admin_ids
+        markup = self.admin_keyboard() if is_admin else self.user_keyboard()
         if action in ("menu", "help"):
-            markup = self.admin_keyboard() if actor_id in self.admin_ids else self.user_keyboard()
             await self.send_message(chat_id, self._menu_text(), markup)
         elif action == "status":
             await self.send_message(
@@ -160,24 +165,26 @@ class TelegramControlPlane:
                 "داده: عمومی و فقط‌خواندنی\n"
                 "اجرای سفارش: غیرفعال\n"
                 "اسکن خودکار: در حال توسعه و هنوز فعال نیست.",
-                self.admin_keyboard() if actor_id in self.admin_ids else self.user_keyboard(),
+                markup,
             )
         elif action == "scan":
             await self.send_message(
                 chat_id,
-                "⏳ اسکن معاملاتی هنوز فعال نیست؛ استراتژی باید قبل از انتشار سیگنال اعتبارسنجی شود.",
+                "⏳ اسکن معاملاتی هنوز فعال نیست؛ استراتژی باید قبل از انتشار "
+                "سیگنال اعتبارسنجی شود.",
                 self.admin_keyboard(),
             )
         elif action == "signals":
             await self.send_message(
                 chat_id,
                 "📈 هنوز سیگنال زنده معتبر منتشر نمی‌شود. موتور فعلی آزمایشی است.",
-                self.admin_keyboard() if actor_id in self.admin_ids else self.user_keyboard(),
+                markup,
             )
         elif action == "settings":
             await self.send_message(
                 chat_id,
-                f"⚙️ حداکثر ریسک برنامه‌ریزی‌شده: {settings.risk_per_trade_percent:g}%\n"
+                f"⚙️ حداکثر ریسک برنامه‌ریزی‌شده: "
+                f"{settings.risk_per_trade_percent:g}%\n"
                 "اجرای سفارش و تغییر لوریج وجود ندارد.",
                 self.admin_keyboard(),
             )
@@ -188,7 +195,9 @@ class TelegramControlPlane:
                 state = "فعال" if user["active"] else "غیرفعال"
                 subscription = "اشتراک‌دار" if user["subscribed"] else "بدون اشتراک"
                 label = f"@{user['username']}" if user["username"] else user["first_name"]
-                lines.append(f"{user['telegram_id']} | {label or 'بدون نام'} | {state} | {subscription}")
+                lines.append(
+                    f"{user['telegram_id']} | {label or 'بدون نام'} | {state} | {subscription}"
+                )
             await self.send_message(chat_id, "\n".join(lines), self.admin_keyboard())
         elif action in {"adduser", "removeuser", "subscribe", "unsubscribe"}:
             target = self._parse_target(raw_text.split())
@@ -201,7 +210,10 @@ class TelegramControlPlane:
                 return
             if action == "adduser":
                 self.database.set_user_access(actor_id, target, active=True)
-                reply = f"✅ کاربر {target} فعال شد. برای دسترسی به سیگنال‌ها /subscribe {target} را اجرا کنید."
+                reply = (
+                    f"✅ کاربر {target} فعال شد. برای دسترسی به سیگنال‌ها "
+                    f"/subscribe {target} را اجرا کنید."
+                )
             elif action == "removeuser":
                 self.database.set_user_access(actor_id, target, active=False)
                 reply = f"کاربر {target} غیرفعال شد و اشتراک او نیز لغو شد."
@@ -221,5 +233,5 @@ class TelegramControlPlane:
                 chat_id,
                 "فرمان‌ها: /start /help /status /signals /scan /users /adduser ID "
                 "/removeuser ID /subscribe ID /unsubscribe ID /settings",
-                self.admin_keyboard() if actor_id in self.admin_ids else self.user_keyboard(),
+                markup,
             )

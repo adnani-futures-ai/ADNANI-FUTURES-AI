@@ -55,13 +55,16 @@ class Database:
                 )
             """)
             connection.execute(
-                "CREATE INDEX IF NOT EXISTS idx_users_active_subscribed ON users(active, subscribed)"
+                "CREATE INDEX IF NOT EXISTS idx_users_active_subscribed "
+                "ON users(active, subscribed)"
             )
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_audit_created_at ON audit_events(created_at)"
             )
 
-    def register_seen_user(self, telegram_id: int, username: str = "", first_name: str = "") -> None:
+    def register_seen_user(
+        self, telegram_id: int, username: str = "", first_name: str = ""
+    ) -> None:
         now = _utc_now()
         with self.connect() as connection:
             connection.execute(
@@ -127,12 +130,7 @@ class Database:
                 INSERT INTO audit_events(actor_telegram_id, action, target_telegram_id, created_at)
                 VALUES (?, ?, ?, ?)
                 """,
-                (
-                    actor_id,
-                    "user_access_updated",
-                    target_id,
-                    now,
-                ),
+                (actor_id, "user_access_updated", target_id, now),
             )
 
     def is_active_subscriber(self, telegram_id: int) -> bool:
