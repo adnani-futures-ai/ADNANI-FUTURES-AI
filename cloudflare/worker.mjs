@@ -206,7 +206,7 @@ export function selectContractBatch(universe, offset = 0, batchSize = 12, skipSy
   const requested=Number(batchSize);
   const size=Math.min(12,Math.max(0,Number.isFinite(requested)?Math.floor(requested):12),universe.length);
   const start=((Math.floor(Number(offset)||0)%universe.length)+universe.length)%universe.length;
-  const skip=new Set(skipSymbols.map(String));
+  const skip=new Set(Array.from(skipSymbols,String));
   const items=[];
   let examined=0;
   while(examined<universe.length&&items.length<size){
@@ -228,7 +228,7 @@ async function scanMarket(env = {}, offset = 0) {
   const universe = selectContracts(contracts, Number.isFinite(configuredLimit) ? configuredLimit : 100);
   if (universe.length < 61) throw new Error("KuCoin returned fewer than 61 eligible USDT-M contracts");
   const activeRows=await env.DB.prepare(
-    "SELECT DISTINCT symbol FROM signal_events WHERE status IN ('MONITORING','PENDING','STARTED') ORDER BY id ASC LIMIT 4"
+    "SELECT DISTINCT symbol FROM signal_events WHERE status IN ('MONITORING','PENDING','STARTED') ORDER BY symbol ASC LIMIT 4"
   ).all();
   const activeSymbols=(activeRows.results||[]).map(row=>String(row.symbol));
   const activeSet=new Set(activeSymbols);
@@ -430,11 +430,11 @@ async function scheduledScan(env) {
   try { await ensureTelegramWebhook(env); } catch (error) { console.error('Telegram webhook setup failed:', error.message); }
   const cursorRow = await env.DB.prepare("SELECT next_offset FROM scan_cursor WHERE id=1").first();
   const report = await scanMarket(env,Number(cursorRow?.next_offset||0));
-  await env.DB.prepare("UPDATE scan_cursor SET next_offset=?,updated_at=? WHERE id=1")
-    .bind(report.nextOffset,report.completedAt).run();
   const incomplete = report.items.some((i) => i.status === "DATA_UNAVAILABLE");
   const previousRun = await env.DB.prepare("SELECT status FROM scan_runs ORDER BY id DESC LIMIT 1").first();
   const runId = await persistScan(env, report, incomplete ? "COMPLETED_WITH_GAPS" : "COMPLETED");
+  await env.DB.prepare("UPDATE scan_cursor SET next_offset=?,updated_at=? WHERE id=1")
+    .bind(report.nextOffset,report.completedAt).run();
   if (incomplete && previousRun?.status !== "COMPLETED_WITH_GAPS") {
     try { await sendAdmin(env, "⚠️ ADNANI FUTURES: در بخشی از بسته فعلی خطای دریافت داده رخ داد؛ نمادهای سالم همچنان پردازش شدند."); } catch {}
   }
