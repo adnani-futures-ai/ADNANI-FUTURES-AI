@@ -342,7 +342,7 @@ class TelegramControlPlane:
                     lines.append(f"✅ {label}: {len(value)} کندل کامل")
                 elif label == "قیمت مارک":
                     lines.append(f"✅ {label}: {value['mark_price']}")
-                elif label == "فاندینگ":
+                elif label == "فاندینگ جاری":
                     lines.append(f"✅ {label}: {value['funding_rate']}")
                 elif label == "سوابق فاندینگ 24h":
                     lines.append(f"✅ {label}: {len(value)} رکورد")
