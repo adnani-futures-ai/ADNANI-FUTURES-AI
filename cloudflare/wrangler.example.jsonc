@@ -6,7 +6,6 @@
   "workers_dev": true,
   "triggers": { "crons": ["*/5 * * * *"] },
   "vars": {
-    "ADMIN_TELEGRAM_IDS": "SET_NUMERIC_ADMIN_ID",
     "PUBLIC_BASE_URL": "https://adnani-kucoin-staging.tir140412.workers.dev"
   },
   "d1_databases": [
