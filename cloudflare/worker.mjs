@@ -302,7 +302,41 @@ async function scheduledScan(env) {
   return report;
 }
 
-async function command(update, env) {
+export function enqueueManualScan(env, chatId, ctx, scan = scheduledScan, send = telegram) {
+  ctx.waitUntil((async () => {
+    try {
+      const report = await scan(env);
+      if (report.items.some((item) => item.status === "DATA_UNAVAILABLE")) {
+        await send(env, "sendMessage", {
+          chat_id: chatId,
+          text: "اسکن ناقص بود؛ برای جلوگیری از هشدار اشتباه، نتیجه WATCH منتشر نشد. پس از رفع خطای داده دوباره تلاش کنید.",
+        });
+        return;
+      }
+      const lines = report.items
+        .filter((item) => item.status.startsWith("WATCH_"))
+        .map((item) => `${item.symbol}: ${item.status}`);
+      await send(env, "sendMessage", {
+        chat_id: chatId,
+        text: lines.length
+          ? lines.join("\\n") + "\\n\\nصرفاً پایش، نه سیگنال ورود."
+          : "مورد واجد شرایطی برای WATCH پیدا نشد.",
+      });
+    } catch (error) {
+      console.error("Manual KuCoin scan failed:", error?.message || String(error));
+      try {
+        await send(env, "sendMessage", {
+          chat_id: chatId,
+          text: "اسکن به‌دلیل خطای موقت تکمیل نشد. فرمان /scan را دوباره اجرا کنید.",
+        });
+      } catch (sendError) {
+        console.error("Manual scan error notification failed:", sendError?.message || String(sendError));
+      }
+    }
+  })());
+}
+
+async function command(update, env, ctx) {
   const message = update?.message;
   if (!message?.text || !message.from?.id) return;
   const chatId = String(message.chat?.id ?? "");
@@ -330,16 +364,11 @@ async function command(update, env) {
       `آخرین اسکن: ${row.completed_at}\nتعداد نمادها: ${row.scanned_count}` :
       "هنوز اسکن ذخیره‌شده‌ای وجود ندارد." });
   } else if (cmd === "/scan") {
-    await telegram(env, "sendMessage", { chat_id: chatId, text: "اسکن KuCoin شروع شد؛ نتیجه پس از تکمیل ارسال می‌شود." });
-    const report = await scheduledScan(env);
-    if (report.items.some((i) => i.status === "DATA_UNAVAILABLE")) {
-      await telegram(env, "sendMessage", { chat_id: chatId, text: "اسکن ناقص بود؛ برای جلوگیری از هشدار اشتباه، نتیجه WATCH منتشر نشد. پس از رفع خطای داده دوباره تلاش کنید." });
-      return;
-    }
-    const lines = report.items.filter((i) => i.status.startsWith("WATCH_"))
-      .map((i) => `${i.symbol}: ${i.status}`);
-    await telegram(env, "sendMessage", { chat_id: chatId, text: lines.length ?
-      lines.join("\n") + "\n\nصرفاً پایش، نه سیگنال ورود." : "مورد واجد شرایطی برای WATCH پیدا نشد." });
+    await telegram(env, "sendMessage", {
+      chat_id: chatId,
+      text: "اسکن KuCoin شروع شد؛ نتیجه پس از تکمیل ارسال می‌شود.",
+    });
+    enqueueManualScan(env, chatId, ctx);
   } else if (cmd === "/watchlist") {
     const rows = await env.DB.prepare(
       "SELECT symbol, status, updated_at FROM latest_watchlist ORDER BY symbol"
@@ -383,7 +412,7 @@ export default {
         return new Response("Unauthorized", { status: 401 });
       }
       try {
-        await command(await request.json(), env);
+        await command(await request.json(), env, ctx);
         return Response.json({ ok: true });
       } catch {
         return Response.json({ ok: false }, { status: 500 });
