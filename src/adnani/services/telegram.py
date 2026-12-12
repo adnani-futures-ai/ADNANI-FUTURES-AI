@@ -310,10 +310,17 @@ class TelegramControlPlane:
                 )
                 return
 
+            now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
             checks = (
                 ("کندل 15M", provider.candles(symbol, "15m", 60)),
                 ("قیمت مارک", provider.mark_price(symbol)),
-                ("فاندینگ", provider.funding_rate(symbol)),
+                ("فاندینگ جاری", provider.funding_rate(symbol)),
+                (
+                    "سوابق فاندینگ 24h",
+                    provider.funding_history(
+                        symbol, now_ms - 24 * 60 * 60 * 1000, now_ms
+                    ),
+                ),
                 ("دفتر سفارش", provider.order_book(symbol, 20)),
                 ("معاملات اخیر", provider.recent_trades(symbol)),
             )
@@ -331,6 +338,8 @@ class TelegramControlPlane:
                     lines.append(f"✅ {label}: {value['mark_price']}")
                 elif label == "فاندینگ":
                     lines.append(f"✅ {label}: {value['funding_rate']}")
+                elif label == "سوابق فاندینگ 24h":
+                    lines.append(f"✅ {label}: {len(value)} رکورد")
                 elif label == "دفتر سفارش":
                     lines.append(
                         f"✅ {label}: spread={value['spread']} | "
