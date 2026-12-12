@@ -341,3 +341,19 @@ def test_short_paper_candidate_records_stop_loss(tmp_path):
         {"timestamp": candle_time, "high": 106.0, "low": 98.0},
     )
     assert status == "PAPER_SL_HIT"
+
+
+def test_entry_observation_beyond_target_is_ambiguous_not_a_fake_win(tmp_path):
+    db = Database(tmp_path / "paper-entry-gap.sqlite3")
+    db.initialize()
+    db.save_scan_run(_research_scan())
+    candidate = db.get_recent_signal_candidates()[0]
+
+    assert db.record_candidate_entry_touch("XBTUSDTM", 110.0) == 1
+    saved = db.get_recent_signal_candidates()[0]
+    assert saved["status"] == "PAPER_AMBIGUOUS"
+    events = db.get_signal_candidate_events(candidate["id"])
+    assert events[-1]["event_type"] == "PAPER_AMBIGUOUS"
+    assert events[-1]["details"]["reason"] == (
+        "entry_and_target_crossed_in_same_observation"
+    )
