@@ -41,6 +41,8 @@ jobs:
           bash -n scripts/start_termux.sh scripts/validate_local.sh
       - name: Test
         run: pytest -q
+      - name: Test isolated Cloudflare Worker runtime
+        run: node --test cloudflare/worker.test.mjs
 
   live_kucoin_public:
     name: Live KuCoin public API verification
