@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analyzeStructure, enqueueManualScan, selectContracts, validateCandleFreshness } from "./worker.mjs";
+import { analyzeStructure, buildSignalSetup, enqueueManualScan, evaluateSignalTransition, selectContracts, validateCandleFreshness } from "./worker.mjs";
 
 function series(direction = "up") {
   const out = [];
@@ -119,4 +119,48 @@ test("manual Telegram scan reports unexpected scan errors", async () => {
   await background;
   assert.equal(sent.length, 1);
   assert.match(sent[0].text, /خطای موقت/);
+});
+
+test("buildSignalSetup creates a bounded 2R long setup from aligned structure", () => {
+  const setup=buildSignalSetup({status:"WATCH_LONG",swingHigh:105,swingLow:100});
+  assert.equal(setup.direction,"LONG");
+  assert.ok(setup.entry>105);
+  assert.equal(setup.stop,100);
+  assert.equal(setup.target,setup.entry+2*setup.risk);
+  assert.ok(setup.riskPct>=0.15 && setup.riskPct<=4);
+});
+
+test("buildSignalSetup creates a short setup and rejects excessive structural risk", () => {
+  const setup=buildSignalSetup({status:"WATCH_SHORT",swingHigh:105,swingLow:100});
+  assert.equal(setup.direction,"SHORT");
+  assert.ok(setup.entry<100);
+  assert.equal(setup.stop,105);
+  assert.equal(setup.target,setup.entry-2*setup.risk);
+  assert.equal(buildSignalSetup({status:"WATCH_LONG",swingHigh:110,swingLow:100}),null);
+  assert.equal(buildSignalSetup({status:"NO_CONFLUENCE",swingHigh:105,swingLow:100}),null);
+});
+
+test("pending long signal waits for entry and then starts", () => {
+  const signal={direction:"LONG",status:"PENDING",entry_price:101,stop_loss:99,take_profit_1:105};
+  assert.equal(evaluateSignalTransition(signal,{high:100.9,low:100.1}).status,"PENDING");
+  assert.equal(evaluateSignalTransition(signal,{high:102,low:100.5}).status,"STARTED");
+});
+
+test("same-candle stop and target ambiguity resolves conservatively as a loss", () => {
+  const signal={direction:"LONG",status:"STARTED",entry_price:101,stop_loss:99,take_profit_1:105};
+  const result=evaluateSignalTransition(signal,{high:106,low:98});
+  assert.equal(result.status,"FINISHED");
+  assert.equal(result.outcome,"FAILED");
+  assert.equal(result.realizedR,-1);
+});
+
+test("take profit and short stop update the signal lifecycle with fixed R outcomes", () => {
+  const long={direction:"LONG",status:"STARTED",entry_price:101,stop_loss:99,take_profit_1:105};
+  const win=evaluateSignalTransition(long,{high:105,low:102});
+  assert.equal(win.outcome,"SUCCESS");
+  assert.equal(win.realizedR,2);
+  const short={direction:"SHORT",status:"STARTED",entry_price:99,stop_loss:101,take_profit_1:95};
+  const loss=evaluateSignalTransition(short,{high:102,low:97});
+  assert.equal(loss.outcome,"FAILED");
+  assert.equal(loss.realizedR,-1);
 });
