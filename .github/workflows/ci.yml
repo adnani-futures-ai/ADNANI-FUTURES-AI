@@ -56,7 +56,7 @@ jobs:
           for path in sorted(Path("cloudflare/migrations").glob("*.sql")):
               db.executescript(path.read_text(encoding="utf-8"))
               print(f"Applied {path}")
-          expected = {"bot_users", "subscription_plans", "membership_requests", "user_subscriptions", "admin_broadcasts", "broadcast_deliveries", "admin_audit_log", "telegram_ui_state", "signal_events", "scan_runs", "scan_locks", "scan_cursor", "news_risk_state", "ops_alert_state"}
+          expected = {"bot_users", "subscription_plans", "membership_requests", "user_subscriptions", "admin_broadcasts", "broadcast_deliveries", "admin_audit_log", "telegram_ui_state", "signal_events", "scan_runs", "scan_locks", "scan_cursor", "news_risk_state", "news_risk_cache", "ops_alert_state"}
           actual = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
           missing = expected - actual
           if missing:
