@@ -6,10 +6,10 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 - Public KuCoin Futures API only: `https://api-futures.kucoin.com`.
 - Active contracts, candles, mark/index price, current funding, historical funding, partial order-book snapshots and recent public trades.
 - Symbols use KuCoin contract notation such as `XBTUSDTM` and `ETHUSDTM`.
-- KuCoin Kline request bounds use milliseconds. The current Futures REST response uses second-based candle start timestamps; the adapter normalizes them to epoch milliseconds internally.
+- KuCoin Kline request bounds use milliseconds. The adapter normalizes returned candle timestamps whether KuCoin responds in seconds or milliseconds, pages the recent history window and excludes incomplete candles.
 - Legacy Toobit adapter has been removed from this branch.
 - Order-book imbalance is based on a single REST snapshot; recent-trade delta covers at most 100 trades. Neither is cumulative CVD or a real-time order-flow stream.
-- USDT-M compatibility of the order-book endpoint still requires live verification.
+- Live public connectivity was verified on 2026-12-12 by GitHub Actions run #339, including the XBTUSDTM USDT-M order-book depth20 response.
 
 ## Multi-timeframe scanner
 - Ranks active USDT-M contracts by reported 24-hour turnover.
@@ -38,7 +38,7 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 - If stop and target are both touched within one candle, the simulation assumes the stop was hit first.
 - Funding events inside the exit candle are excluded because candle data cannot establish intrabar event ordering.
 - Requires at least 300 completed 15M candles and 500 completed 1H/4H candles. Reports a fixed-parameter chronological 70/30 in-sample/out-of-sample holdout for all three strategies. The later segment receives 60 prior 15M candles only for warmup; trades begin after the split.
-- Fewer than 100 trades is marked INSUFFICIENT_SAMPLE. This is a holdout, not a walk-forward optimization; further walk-forward and parameter robustness work remain outstanding.
+- Fewer than 100 trades is marked INSUFFICIENT_SAMPLE. The separate rolling walk-forward script runs three recent out-of-sample folds and 12 pivot/reward-risk parameter combinations. On run #339 the data pull succeeded but the baseline produced 0 out-of-sample trades, so the research verdict was NOT_VALIDATED. The available 500 15M / 200 1H / 100 4H candle window is too short for multi-regime or independent validation.
 
 ## KuCoin live connectivity check
 After installing the project, run:
@@ -147,4 +147,4 @@ Restore validates the source, creates a verified pre-restore safety copy when a 
 - Research timeframes: 4H, 1H and 15M; planned risk is capped at 1%.
 - Signal-only: no order placement, account access, leverage changes, transfers or withdrawals.
 - No confidence percentage until statistical calibration and independent validation.
-- GitHub Actions checks now include Python tests/lint, a live public KuCoin endpoint probe, Docker image build and Compose configuration validation. Treat each gate as pending until its run on the current commit is green. Telegram token delivery and Android Termux runtime remain device-local checks. Do not deploy until all checks, multi-regime strategy validation, security, backup and rollback procedures are complete.
+- GitHub Actions run #339 passed on commit `b5ebc1a`: 101 tests, Ruff, live KuCoin public endpoints and Docker image/Compose/health smoke checks. The live KuCoin walk-forward data run completed but returned `NOT_VALIDATED` with zero baseline out-of-sample trades. Telegram token delivery and Android Termux execution remain device-local checks. The webhook validates its secret with constant-time comparison and deduplicates Telegram update IDs. No exchange credentials are required or stored. Do not deploy or enable live signals as validated until broader multi-regime data, independent replication, device-local Telegram/Termux checks and restore/rollback drills are complete.
