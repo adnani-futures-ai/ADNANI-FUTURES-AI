@@ -130,15 +130,18 @@ jobs:
           scan = data.get("lastScan")
           if not isinstance(scan, dict) or scan.get("status") not in {"COMPLETED", "COMPLETED_WITH_GAPS"}:
               raise SystemExit("Health check failed: no recent scheduled scan batch is recorded")
-          if int(scan.get("scanned_count", 0)) < 1 or int(scan.get("eligible_count", 0)) < 61:
-              raise SystemExit("Health check failed: scan batch or eligible KuCoin universe is too small")
+          batch_size = int(scan.get("scanned_count", 0))
+          if batch_size < 8 or batch_size > 12:
+              raise SystemExit(f"Health check failed: unexpected rotating batch size {batch_size}")
+          if int(scan.get("universe_count", 0)) < 61 or int(scan.get("eligible_count", 0)) < 61:
+              raise SystemExit(f"Health check failed: selected/eligible KuCoin universe is too small: {scan}")
 
           completed = datetime.fromisoformat(scan["completed_at"].replace("Z", "+00:00"))
           age_seconds = (datetime.now(timezone.utc) - completed).total_seconds()
           if age_seconds < -120 or age_seconds > 1200:
               raise SystemExit(f"Health check failed: last scan age is {age_seconds:.0f}s")
 
-          print(f"Cloudflare staging healthy; latest scan age={age_seconds:.0f}s; scanned={scan.get('scanned_count')}")
+          print(f"Cloudflare staging healthy; batch age={age_seconds:.0f}s; batch={batch_size}; universe={scan.get('universe_count')}; eligible={scan.get('eligible_count')}")
           PY
 
   docker_build:
