@@ -136,7 +136,7 @@ export function scoreSignalQuality(input = {}) {
   if (Number.isFinite(age) && age > 120) hardBlockers.push("STALE_DATA");
   if (Number.isFinite(spread) && spread > 0.15) hardBlockers.push("WIDE_SPREAD");
   if (Number.isFinite(rr) && rr < 2) hardBlockers.push("LOW_RISK_REWARD");
-  return { score: clamp(score,0,100), eligible: score >= 80 && hardBlockers.length === 0,
+  return { score: clamp(score,0,100), eligible: score >= 80 && hardBlockers.length === 0 && reasons.length === 0,
     complete: reasons.length === 0, reasons, hardBlockers };
 }
 
