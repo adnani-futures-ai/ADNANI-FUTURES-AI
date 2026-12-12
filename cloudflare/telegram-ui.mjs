@@ -70,6 +70,9 @@ async function status(env,chat,keyboard) {
   const next=Number.isFinite(ts)?new Date(Math.ceil((Date.now()+1)/60000)*60000).toISOString():"پس از اولین اسکن";
   const universe=Number(r?.universe_count||100),batch=Number(r?.scanned_count||0);
   const active=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events WHERE status IN ('MONITORING','PENDING','STARTED')").first();
+  const ops=await env.DB.prepare("SELECT COUNT(*) AS n FROM ops_alert_state WHERE active=1").first();
+  const news=await env.DB.prepare("SELECT state,expires_at FROM news_risk_state WHERE id=1").first();
+  const newsState=news?.expires_at&&Date.parse(news.expires_at)>Date.now()?news.state:"UNKNOWN";
   const rotatingPerBatch=Math.max(1,batch-Math.min(4,Number(active?.n||0)));
   const minutes=Math.ceil(universe/rotatingPerBatch);
   await send(env,chat,"📡 وضعیت رصد KuCoin Futures\n"+(!r?"⚪ هنوز اسکن ثبت نشده":r.status==="COMPLETED_WITH_GAPS"&&age!==null&&age<=8?"🟠 رصد فعال، اما بعضی نمادها خطای داده داشتند":fresh?"🟢 رصد فعال و داده تازه":"🟠 بسته اخیر دارای خطا یا داده قدیمی")+
@@ -78,6 +81,8 @@ async function status(env,chat,keyboard) {
     "\nبررسی‌شده در آخرین بسته: "+batch+"\nموارد WATCH فعلی: "+(w?.n??0)+
     "\nچرخش کامل یونیورس: حدود "+minutes+" دقیقه"+
     "\nبسته بعدی مورد انتظار: "+next+
+    "\nهشدارهای عملیاتی فعال: "+Number(ops?.n||0)+
+    "\nوضعیت ریسک اخبار: "+newsState+
     "\nهر دقیقه یک بسته بررسی می‌شود؛ حداکثر ۴ سیگنال فعال برای پیگیری اولویت‌دار. یک دور کامل یونیورس معمولاً حدود ۹ تا ۱۳ دقیقه طول می‌کشد. این سامانه استریم لحظه‌ای دائمی نیست.",keyboard);
 }
 async function plans(env,chat,userId) {
