@@ -24,9 +24,9 @@ Correlation is computed from aligned 1H returns against active signals and earli
 
 News risk is not inferred from price data. An administrator-reviewed state is available in Telegram with audit logging and expiry: LOW expires after 30 minutes; HIGH/CRITICAL after 60 minutes; UNKNOWN blocks new signal issuance. This is a safe interim control, not an automated news feed. A trusted calendar/news provider remains a later integration requirement.
 
-The signal dashboard now includes win rate (excluding neutral outcomes), expectancy, realized R, Profit Factor, maximum drawdown in R, average recorded quality score, and regime breakdown. It clearly states that R results exclude fees, funding and slippage.
+The signal dashboard now includes win rate (excluding neutral outcomes), expectancy, realized R, Profit Factor, maximum drawdown in R, average recorded quality score, regime breakdown and the latest batch's top quality-rejection reasons. Separate read-only reports group closed outcomes by symbol and strategy; rate/Profit Factor are labelled insufficient below 30 closed outcomes. It clearly states that R results exclude fees, funding and slippage.
 
-The WATCH notification helper now counts successful deliveries separately from attempts, fixing the previous overcount when Telegram delivery failed.
+The WATCH notification helper now counts successful deliveries separately from attempts, fixing the previous overcount when Telegram delivery failed. A persisted operational-alert ledger now deduplicates scheduled-scan failures, cron delays and stale-scan warnings with a 15-minute repeat-notification cooldown and recovery notices. The health endpoint reports scan age, freshness and active operational-alert count.
 
 ## Remaining integration phases
 
@@ -43,4 +43,4 @@ The WATCH notification helper now counts successful deliveries separately from a
 - CI runs the new test file alongside existing Worker lifecycle tests and replays all migrations against a clean SQLite database.
 - A passing unit test proves code behavior only. It does not prove that the strategy is profitable.
 - No signal win-rate claim is permitted until an adequate out-of-sample and forward sample exists.
-- No automatic exchange execution, trade API credentials or copy trading are in scope.
+- No automatic exchange execution, trade API credentials or copy trading are in scope. Migrations 0009-0011 are branch-only until a separately verified staging rollout.
