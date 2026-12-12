@@ -15,7 +15,15 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 - Scans a bounded number of contracts (default 15, configurable up to 50).
 - Requires 4H, 1H and 15M candle histories for a complete watchlist result.
 - Produces only WATCH_LONG / WATCH_SHORT / NO_CONFLUENCE watchlist classifications.
-- Does not produce entry, stop-loss, take-profit or win-probability values. It is not a trading signal engine.
+- Does not produce entry, stop-loss, take-profit or win-probability values.
+
+## Prototype backtest
+- API: `GET /api/v1/backtest/run?symbol=XBTUSDTM&interval=1h&limit=500`.
+- Uses KuCoin contract taker-fee metadata and configurable assumed slippage.
+- Reports trade count, win rate, profit factor, expectancy in R, net return and maximum drawdown.
+- If stop and target are both touched within one candle, the simulation assumes the stop was hit first.
+- Historical funding cashflows are not yet included. The engine is a baseline research harness, not proof of strategy profitability.
+- Fewer than 100 trades is marked INSUFFICIENT_SAMPLE. Walk-forward and out-of-sample validation remain outstanding.
 
 ## Telegram control plane
 - Webhook: `POST /api/v1/telegram/webhook`.
@@ -24,7 +32,7 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 - Commands: `/start`, `/help`, `/status`, `/signals`, `/scan`, `/users`, `/adduser ID`, `/removeuser ID`, `/subscribe ID`, `/unsubscribe ID`, `/settings`.
 - Unknown users are recorded as inactive. Administrators explicitly activate users and subscriptions.
 - User access and admin actions are persisted in SQLite. Admin changes are written to an audit table.
-- Scan output is a watchlist only; signal publishing remains disabled until the strategy is validated.
+- Admin-only callbacks are checked server-side.
 
 ## Safety
 - Research timeframes: 4H, 1H and 15M.
@@ -46,4 +54,4 @@ uvicorn adnani.main:app --host 0.0.0.0 --port 8000
 Configure `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `ADMIN_TELEGRAM_IDS`, `DATABASE_URL` and optional `SCAN_MAX_SYMBOLS` in deployment secrets or a private local `.env`. Never commit credentials.
 
 ## Release gates
-Do not deploy until CI executes successfully, live KuCoin endpoints are verified, the order-book endpoint is confirmed for USDT-M symbols, strategy backtests include fees/funding/slippage, walk-forward and out-of-sample tests pass, and monitoring/security/backup/rollback procedures are ready.
+Do not deploy until CI executes successfully, live KuCoin endpoints are verified, the order-book endpoint is confirmed for USDT-M symbols, backtests include historical funding, walk-forward and out-of-sample tests pass, and monitoring/security/backup/rollback procedures are ready.

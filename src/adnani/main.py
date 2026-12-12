@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from adnani.database import Database
-from adnani.routes import health, market, signals, telegram
+from adnani.routes import backtest, health, market, signals, telegram
 
 
 @asynccontextmanager
@@ -21,4 +21,5 @@ app = FastAPI(
 app.include_router(health.router)
 app.include_router(market.router, prefix="/api/v1")
 app.include_router(signals.router, prefix="/api/v1")
+app.include_router(backtest.router, prefix="/api/v1")
 app.include_router(telegram.router, prefix="/api/v1")
