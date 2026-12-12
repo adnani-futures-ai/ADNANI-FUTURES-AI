@@ -8,8 +8,8 @@ from adnani.engine.backtest import run_backtest
 from adnani.services.kucoin import KuCoinPublicMarketData
 from adnani.engine.statistics import bootstrap_mean_interval
 
-FOLD_TEST_BARS = 120
-WARMUP_BARS = 60
+FOLD_TEST_BARS = 960  # ten days of 15-minute bars per out-of-sample fold
+WARMUP_BARS = 120
 PIVOT_WINDOWS = (1, 2, 3, 4)
 REWARD_RISK_MULTIPLES = (1.5, 1.8, 2.1)
 
@@ -56,17 +56,24 @@ async def main(symbol: str) -> int:
                 f"KuCoin {interval} candle check failed: {type(exc).__name__}: {exc}"
             ) from exc
 
-    contracts, candles, one_hour, four_hour = await asyncio.gather(
-        provider.active_contracts(),
-        checked_candles("15m", 500),
-        checked_candles("1h", 200),
-        checked_candles("4h", 100),
+    contracts = await provider.active_contracts()
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    end_15m = now_ms // 900_000 * 900_000
+    end_1h = now_ms // 3_600_000 * 3_600_000
+    end_4h = now_ms // 14_400_000 * 14_400_000
+    history_start_15m = end_15m - 32 * 24 * 60 * 60 * 1000
+    history_start_1h = end_1h - 32 * 24 * 60 * 60 * 1000
+    history_start_4h = end_4h - 32 * 24 * 60 * 60 * 1000
+    candles, one_hour, four_hour = await asyncio.gather(
+        provider.candles_range(symbol, "15m", history_start_15m, end_15m, max_bars=3_200),
+        provider.candles_range(symbol, "1h", history_start_1h, end_1h, max_bars=900),
+        provider.candles_range(symbol, "4h", history_start_4h, end_4h, max_bars=300),
     )
     contract = next((item for item in contracts if item.get("symbol") == symbol), None)
     if contract is None:
         raise RuntimeError(f"{symbol} is not an active KuCoin USDT-M contract.")
-    if len(candles) < 420:
-        raise RuntimeError("At least 420 completed 15M candles are required for three folds.")
+    if len(candles) < FOLD_TEST_BARS * 3 + WARMUP_BARS:
+        raise RuntimeError("At least 32 days of completed 15M candles are required for three ten-day folds.")
     funding = await provider.funding_history(
         symbol, candles[0]["timestamp"], candles[-1]["timestamp"]
     )
