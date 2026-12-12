@@ -1,4 +1,4 @@
-import { handleTelegramUpdate, notifyWatchSubscribers } from "./telegram-ui.mjs";
+import { handleTelegramUpdate, notifyWatchSubscribers, notifySignalSubscribers } from "./telegram-ui.mjs";
 
 const KUCOIN = "https://api-futures.kucoin.com";
 const TIMEFRAMES = [
@@ -58,6 +58,8 @@ export function analyzeStructure(candles, intervalMinutes = 15) {
   return {
     trend: bullish ? "BULLISH" : bearish ? "BEARISH" : "MIXED",
     close: rows.at(-1).close,
+    lastHigh: rows.at(-1).high,
+    lastLow: rows.at(-1).low,
     swingHigh: lastTwoHighs[1].price,
     swingLow: lastTwoLows[1].price,
   };
@@ -138,10 +140,60 @@ async function candles(symbol, timeframe) {
   return unique.slice(-80);
 }
 
-const PREFERRED_SYMBOLS = [
-  "XBTUSDTM", "ETHUSDTM", "SOLUSDTM", "BNBUSDTM", "XRPUSDTM",
-  "ADAUSDTM", "DOGEUSDTM", "AVAXUSDTM", "LINKUSDTM", "DOTUSDTM",
-];
+export function buildSignalSetup(item, leverage = 3) {
+  if (!item || !["WATCH_LONG","WATCH_SHORT"].includes(item.status)) return null;
+  const entry = item.status === "WATCH_LONG"
+    ? Number(item.swingHigh) * 1.001
+    : Number(item.swingLow) * 0.999;
+  const stop = item.status === "WATCH_LONG" ? Number(item.swingLow) : Number(item.swingHigh);
+  const risk = Math.abs(entry - stop);
+  const riskPct = risk / entry * 100;
+  if (![entry,stop,risk,riskPct].every(Number.isFinite) || entry <= 0 || stop <= 0 ||
+      risk <= 0 || riskPct < 0.15 || riskPct > 4) return null;
+  const direction = item.status === "WATCH_LONG" ? "LONG" : "SHORT";
+  const target = direction === "LONG" ? entry + 2 * risk : entry - 2 * risk;
+  if (target <= 0) return null;
+  const safeLeverage = Math.min(20, Math.max(1, Number.isFinite(Number(leverage)) ? Number(leverage) : 3));
+  return { direction, entry, stop, target, risk, riskPct, leverage: safeLeverage };
+}
+
+export function evaluateSignalTransition(signal, candle, market = {}) {
+  const high = Number(candle?.high), low = Number(candle?.low);
+  if (!Number.isFinite(high) || !Number.isFinite(low) || high < low) return { status: signal.status };
+  const long = signal.direction === "LONG";
+  if (signal.status === "PENDING") {
+    const entered = long ? high >= signal.entry_price : low <= signal.entry_price;
+    if (!entered) {
+      const expected = long ? "WATCH_LONG" : "WATCH_SHORT";
+      if (market.status && market.status !== expected) {
+        return { status: "FINISHED", outcome: "NEUTRAL", realizedR: null, exitPrice: null, reason: "invalidated_before_entry" };
+      }
+      return { status: "PENDING" };
+    }
+    const stopHit = long ? low <= signal.stop_loss : high >= signal.stop_loss;
+    const targetHit = long ? high >= signal.take_profit_1 : low <= signal.take_profit_1;
+    if (stopHit) return { status: "FINISHED", outcome: "FAILED", realizedR: -1, exitPrice: signal.stop_loss, reason: targetHit ? "entry_stop_and_target_same_candle_stop_assumed" : "entry_and_stop_same_candle" };
+    if (targetHit) return { status: "FINISHED", outcome: "SUCCESS", realizedR: 2, exitPrice: signal.take_profit_1, reason: "entry_and_target_same_candle" };
+    return { status: "STARTED", started: true };
+  }
+  if (signal.status === "STARTED") {
+    const stopHit = long ? low <= signal.stop_loss : high >= signal.stop_loss;
+    const targetHit = long ? high >= signal.take_profit_1 : low <= signal.take_profit_1;
+    if (stopHit) return { status: "FINISHED", outcome: "FAILED", realizedR: -1, exitPrice: signal.stop_loss, reason: targetHit ? "stop_and_target_same_candle_stop_assumed" : "stop_loss_hit" };
+    if (targetHit) return { status: "FINISHED", outcome: "SUCCESS", realizedR: 2, exitPrice: signal.take_profit_1, reason: "take_profit_1_hit" };
+    const opposite = long ? "WATCH_SHORT" : "WATCH_LONG";
+    const trends = market.trends || {};
+    const confirmedReversal = trends["1h"] === (long ? "BEARISH" : "BULLISH") &&
+      trends["15m"] === (long ? "BEARISH" : "BULLISH");
+    if (market.status === opposite || confirmedReversal) {
+      return { status: "FINISHED", outcome: "NEUTRAL", realizedR: null, exitPrice: Number(candle?.close) || null, reason: "market_reversal_after_entry" };
+    }
+    if (market.status && market.status !== (long ? "WATCH_LONG" : "WATCH_SHORT") && market.status !== "NO_CONFLUENCE") {
+      return { status: "FINISHED", outcome: "NEUTRAL", realizedR: null, exitPrice: Number(candle?.close) || null, reason: "market_structure_invalidated_after_entry" };
+    }
+  }
+  return { status: signal.status };
+}
 
 export function validateCandleFreshness(rows, intervalMinutes, now = Date.now()) {
   if (!Array.isArray(rows) || !rows.length) throw new Error("Empty candle history");
@@ -153,32 +205,64 @@ export function validateCandleFreshness(rows, intervalMinutes, now = Date.now())
   return rows;
 }
 
-export function selectContracts(contracts) {
+export function selectContracts(contracts, limit = 100) {
   if (!Array.isArray(contracts)) throw new Error("Malformed active-contract response");
-  const rank = new Map(PREFERRED_SYMBOLS.map((symbol, index) => [symbol, index]));
-  return contracts.filter((c) =>
+  const eligible = contracts.filter((c) =>
     c && typeof c.symbol === "string" && /^[A-Z0-9]+USDTM$/.test(c.symbol) &&
     c.quoteCurrency === "USDT" && c.settleCurrency === "USDT" && (c.status ?? "Open") === "Open"
-  ).sort((a, b) => {
-    const ar = rank.get(a.symbol) ?? 999;
-    const br = rank.get(b.symbol) ?? 999;
-    if (ar !== br) return ar - br;
-    return Number(b.turnoverOf24h || 0) - Number(a.turnoverOf24h || 0) ||
-      a.symbol.localeCompare(b.symbol);
-  }).slice(0, 10);
+  ).sort((a, b) =>
+    Number(b.turnoverOf24h || 0) - Number(a.turnoverOf24h || 0) ||
+    a.symbol.localeCompare(b.symbol)
+  );
+  const safeLimit = Math.min(300, Math.max(61, Number.isInteger(Number(limit)) ? Number(limit) : 100));
+  return eligible.slice(0, safeLimit);
 }
 
-async function scanMarket() {
+export function selectContractBatch(universe, offset = 0, batchSize = 12, skipSymbols = []) {
+  if (!Array.isArray(universe) || universe.length === 0) return { items: [], offset: 0, nextOffset: 0, examined: 0 };
+  const requested=Number(batchSize);
+  const size=Math.min(12,Math.max(0,Number.isFinite(requested)?Math.floor(requested):12),universe.length);
+  const start=((Math.floor(Number(offset)||0)%universe.length)+universe.length)%universe.length;
+  const skip=new Set(Array.from(skipSymbols,String));
+  const items=[];
+  let examined=0;
+  while(examined<universe.length&&items.length<size){
+    const item=universe[(start+examined)%universe.length];
+    examined++;
+    const symbol=typeof item==="string"?item:item?.symbol;
+    if(!skip.has(String(symbol)))items.push(item);
+  }
+  return {items,offset:start,nextOffset:(start+examined)%universe.length,examined};
+}
+
+async function scanMarket(env = {}, offset = 0) {
   const contracts = await kucoin("/api/v1/contracts/active");
-  const universe = selectContracts(contracts);
-  if (!universe.length) throw new Error("KuCoin returned no eligible USDT-M contracts");
-  const results = new Array(universe.length);
+  const eligibleCount = contracts.filter((c) =>
+    c && typeof c.symbol === "string" && /^[A-Z0-9]+USDTM$/.test(c.symbol) &&
+    c.quoteCurrency === "USDT" && c.settleCurrency === "USDT" && (c.status ?? "Open") === "Open"
+  ).length;
+  const configuredLimit = Number(env.SCAN_UNIVERSE_LIMIT || 100);
+  const universe = selectContracts(contracts, Number.isFinite(configuredLimit) ? configuredLimit : 100);
+  if (universe.length < 61) throw new Error("KuCoin returned fewer than 61 eligible USDT-M contracts");
+  const activeRows=await env.DB.prepare(
+    "SELECT DISTINCT symbol FROM signal_events WHERE status IN ('MONITORING','PENDING','STARTED') ORDER BY symbol ASC LIMIT 4"
+  ).all();
+  const activeSymbols=(activeRows.results||[]).map(row=>String(row.symbol));
+  const activeSet=new Set(activeSymbols);
+  const activeContracts=activeSymbols.map(symbol=>contracts.find(c=>c.symbol===symbol)).filter(Boolean);
+  const configuredBatch=Number(env.SCAN_BATCH_SIZE||12);
+  const batchSize=Math.min(12,Math.max(8,Number.isFinite(configuredBatch)?Math.floor(configuredBatch):12));
+  const batch=selectContractBatch(universe,offset,Math.max(0,batchSize-activeContracts.length),activeSet);
+  const selected=[...activeContracts,...batch.items];
+  const results = new Array(selected.length);
   let cursor = 0;
-  const workers = Array.from({ length: Math.min(2, universe.length) }, async () => {
+  const configuredConcurrency = Number(env.SCAN_CONCURRENCY || 4);
+  const concurrency = Math.min(4, Math.max(1, Number.isFinite(configuredConcurrency) ? Math.floor(configuredConcurrency) : 4));
+  const workers = Array.from({ length: Math.min(concurrency, selected.length) }, async () => {
     while (true) {
       const index = cursor++;
-      if (index >= universe.length) return;
-      const contract = universe[index];
+      if (index >= selected.length) return;
+      const contract = selected[index];
       try {
         const structures = [];
         for (const tf of TIMEFRAMES) {
@@ -192,6 +276,10 @@ async function scanMarket() {
           status: aligned,
           trends: Object.fromEntries(TIMEFRAMES.map((tf, i) => [tf.key, trends[i]])),
           lastPrice: structures[2].close,
+          swingHigh: structures[2].swingHigh,
+          swingLow: structures[2].swingLow,
+          lastHigh: structures[2].lastHigh,
+          lastLow: structures[2].lastLow,
           turnover24h: Number(contract.turnoverOf24h),
         };
       } catch (error) {
@@ -200,7 +288,9 @@ async function scanMarket() {
     }
   });
   await Promise.all(workers);
-  return { scanned: universe.length, items: results, completedAt: new Date().toISOString() };
+  return { scanned: selected.length, eligibleCount, universeCount: universe.length, batchOffset: batch.offset,
+    nextOffset: batch.nextOffset, rotatingCount: batch.items.length, activeSignalCount: activeContracts.length,
+    items: results, completedAt: new Date().toISOString() };
 }
 
 function adminIds(env) {
@@ -261,8 +351,8 @@ async function registeredAdmin(env, senderId) {
 
 async function persistScan(env, report, status) {
   const insert = await env.DB.prepare(
-    "INSERT INTO scan_runs (completed_at, scanned_count, status) VALUES (?, ?, ?)"
-  ).bind(report.completedAt, report.scanned, status).run();
+    "INSERT INTO scan_runs (completed_at, scanned_count, status, eligible_count, universe_count, batch_offset) VALUES (?, ?, ?, ?, ?, ?)"
+  ).bind(report.completedAt, report.scanned, status, report.eligibleCount ?? report.scanned, report.universeCount ?? report.scanned, report.batchOffset ?? 0).run();
   const runId = insert.meta.last_row_id;
   if (report.items.length) {
     await env.DB.batch(report.items.map((item) => env.DB.prepare(
@@ -276,49 +366,166 @@ async function persistScan(env, report, status) {
   return runId;
 }
 
+async function updateSignalLedger(env, report, runId) {
+  const changes=[];
+  if(!report.items.length)return changes;
+  const symbols=report.items.map(item=>item.symbol);
+  const placeholders=symbols.map(()=>"?").join(",");
+  const cooldownSince=new Date(Date.now()-4*60*60_000).toISOString();
+  const [activeCountRow,history]=await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events WHERE status IN ('MONITORING','PENDING','STARTED')").first(),
+    env.DB.prepare("SELECT * FROM signal_events WHERE symbol IN ("+placeholders+") AND (status IN ('MONITORING','PENDING','STARTED') OR created_at>?) ORDER BY id DESC")
+      .bind(...symbols,cooldownSince).all()
+  ]);
+  let activeCount=Number(activeCountRow?.n||0);
+  const activeBySymbol=new Map(),recentBySymbol=new Map();
+  for(const row of history.results||[]){
+    if(["MONITORING","PENDING","STARTED"].includes(row.status)&&!activeBySymbol.has(row.symbol))activeBySymbol.set(row.symbol,row);
+    if(row.created_at>cooldownSince&&!recentBySymbol.has(row.symbol))recentBySymbol.set(row.symbol,row);
+  }
+  const statements=[];
+  for(const item of report.items){
+    if(item.status==="DATA_UNAVAILABLE")continue;
+    const active=activeBySymbol.get(item.symbol);
+    const candle={high:item.lastHigh,low:item.lastLow};
+    if(active){
+      if(active.status==="MONITORING"){
+        if(item.status===(active.direction==="LONG"?"WATCH_LONG":"WATCH_SHORT")){
+          const crossedBeforeIssue=active.direction==="LONG"
+            ? Number(item.lastHigh)>=Number(active.entry_price)
+            : Number(item.lastLow)<=Number(active.entry_price);
+          if(crossedBeforeIssue){
+            statements.push(env.DB.prepare("UPDATE signal_events SET status='FINISHED',outcome='NEUTRAL',reason='entry_trigger_crossed_before_signal_issue',finished_at=?,updated_at=? WHERE id=? AND status='MONITORING'")
+              .bind(report.completedAt,report.completedAt,active.id));
+            activeCount=Math.max(0,activeCount-1);
+          }else{
+            statements.push(env.DB.prepare("UPDATE signal_events SET status='PENDING',source_scan_id=?,updated_at=? WHERE id=? AND status='MONITORING'")
+              .bind(runId,report.completedAt,active.id));
+            changes.push({kind:"ISSUED",signal:{...active,status:"PENDING"}});
+          }
+        }else{
+          statements.push(env.DB.prepare("UPDATE signal_events SET status='FINISHED',outcome='NEUTRAL',reason='confluence_lost_before_issue',finished_at=?,updated_at=? WHERE id=? AND status='MONITORING'")
+            .bind(report.completedAt,report.completedAt,active.id));
+          activeCount=Math.max(0,activeCount-1);
+        }
+      }else if(active.status==="PENDING"||active.status==="STARTED"){
+        const transition=evaluateSignalTransition(active,candle,item);
+        if(active.status==="PENDING"&&transition.status==="STARTED"){
+          statements.push(env.DB.prepare("UPDATE signal_events SET status='STARTED',started_at=?,source_scan_id=?,updated_at=? WHERE id=? AND status='PENDING'")
+            .bind(report.completedAt,runId,report.completedAt,active.id));
+          changes.push({kind:"STARTED",signal:active});
+        }else if(transition.status==="FINISHED"){
+          statements.push(env.DB.prepare("UPDATE signal_events SET status='FINISHED',outcome=?,exit_price=?,realized_r=?,reason=?,finished_at=?,updated_at=? WHERE id=? AND status IN ('PENDING','STARTED')")
+            .bind(transition.outcome,transition.exitPrice,transition.realizedR,transition.reason,report.completedAt,report.completedAt,active.id));
+          activeCount=Math.max(0,activeCount-1);
+          changes.push({kind:transition.outcome==="NEUTRAL"?"INVALIDATED":transition.outcome,signal:active,result:transition});
+        }else{
+          statements.push(env.DB.prepare("UPDATE signal_events SET source_scan_id=?,updated_at=? WHERE id=? AND status=?")
+            .bind(runId,report.completedAt,active.id,active.status));
+        }
+      }
+      continue;
+    }
+    if(activeCount>=4||recentBySymbol.has(item.symbol))continue;
+    const configuredLeverage=Number(env.SIGNAL_LEVERAGE||3);
+    const setup=buildSignalSetup(item,configuredLeverage);
+    if(!setup)continue;
+    statements.push(env.DB.prepare(
+      "INSERT INTO signal_events (symbol,direction,status,entry_price,stop_loss,take_profit_1,leverage,reason,strategy_version,source_scan_id,created_at,updated_at) VALUES (?,?, 'PENDING',?,?,?,?,?, 'structure-breakout-2R-v2',?,?,?)"
+    ).bind(item.symbol,setup.direction,setup.entry,setup.stop,setup.target,setup.leverage,
+      "هم‌جهتی ساختار ۴ساعته، ۱ساعته و ۱۵دقیقه؛ در انتظار لمس نقطه ورود",runId,report.completedAt,report.completedAt));
+    changes.push({kind:"ISSUED",signal:{symbol:item.symbol,direction:setup.direction,status:"PENDING",entry_price:setup.entry,stop_loss:setup.stop,take_profit_1:setup.target,leverage:setup.leverage}});
+    activeCount++;
+  }
+  if(statements.length)await env.DB.batch(statements);
+  return changes;
+}
 async function scheduledScan(env) {
+  const startedAt = new Date().toISOString();
+  const leaseUntil = new Date(Date.now()+20*60_000).toISOString();
+  const ownerToken=crypto.randomUUID();
+  const lock = await env.DB.prepare("UPDATE scan_locks SET locked_until=?,owner_token=? WHERE id=1 AND locked_until<?")
+    .bind(leaseUntil,ownerToken,startedAt).run();
+  if (Number(lock.meta?.changes||0)===0) {
+    return {scanned:0,eligibleCount:0,items:[],completedAt:startedAt,skipped:true};
+  }
+  try {
   try { await ensureTelegramWebhook(env); } catch (error) { console.error('Telegram webhook setup failed:', error.message); }
-  const report = await scanMarket();
+  const cursorRow = await env.DB.prepare("SELECT next_offset FROM scan_cursor WHERE id=1").first();
+  const report = await scanMarket(env,Number(cursorRow?.next_offset||0));
   const incomplete = report.items.some((i) => i.status === "DATA_UNAVAILABLE");
   const previousRun = await env.DB.prepare("SELECT status FROM scan_runs ORDER BY id DESC LIMIT 1").first();
-  await persistScan(env, report, incomplete ? "COMPLETED_WITH_GAPS" : "COMPLETED");
-  if (incomplete) {
-    if (previousRun?.status !== "COMPLETED_WITH_GAPS") {
-      try { await sendAdmin(env, "⚠️ ADNANI FUTURES: اسکن با نقص داده انجام شد. هشدارهای WATCH برای این چرخه منتشر نشدند."); } catch {}
+  const runId = await persistScan(env, report, incomplete ? "COMPLETED_WITH_GAPS" : "COMPLETED");
+  await env.DB.prepare("UPDATE scan_cursor SET next_offset=?,updated_at=? WHERE id=1")
+    .bind(report.nextOffset,report.completedAt).run();
+  if (incomplete && previousRun?.status !== "COMPLETED_WITH_GAPS") {
+    try { await sendAdmin(env, "⚠️ ADNANI FUTURES: در بخشی از بسته فعلی خطای دریافت داده رخ داد؛ نمادهای سالم همچنان پردازش شدند."); } catch {}
+  }
+  if (!incomplete && previousRun?.status === "COMPLETED_WITH_GAPS") {
+    try { await sendAdmin(env, "✅ بسته جدید اسکن بدون نقص داده تکمیل شد."); } catch {}
+  }
+  const validItems=report.items.filter(i=>i.status!=="DATA_UNAVAILABLE");
+  const signalChanges = await updateSignalLedger(env,{...report,items:validItems},runId);
+  for (const change of signalChanges) {
+    const s=change.signal;
+    const directionLine=s.direction==="LONG"?"🟢 ▲ LONG":"🔴 ▼ SHORT";
+    const setupText=directionLine+" | "+s.symbol+"\nEnter: "+s.entry_price+"\nStop: "+s.stop_loss+"\nTake profit: "+s.take_profit_1+"\nLeverage: "+(s.leverage||3)+"x";
+    const reasonLabels={
+      invalidated_before_entry:"شرایط ورود پیش از فعال‌شدن از بین رفت",
+      market_reversal_after_entry:"پس از ورود، بازگشت تأییدشده ساختار بازار",
+      market_structure_invalidated_after_entry:"ساختار بازار پس از ورود بی‌اعتبار شد",
+      stop_loss_hit:"حد ضرر فعال شد",
+      take_profit_1_hit:"حد سود فعال شد",
+      stop_and_target_same_candle_stop_assumed:"حد سود و ضرر در یک کندل لمس شدند؛ طبق قاعده محافظه‌کارانه حد ضرر ثبت شد",
+      entry_stop_and_target_same_candle_stop_assumed:"ورود، حد سود و حد ضرر در یک کندل؛ حد ضرر مبنا قرار گرفت",
+      entry_and_stop_same_candle:"ورود و حد ضرر در یک کندل لمس شدند",
+      entry_and_target_same_candle:"ورود و حد سود در یک کندل لمس شدند"
+    };
+    const text=change.kind==="ISSUED"
+      ? "📣 سیگنال جدید ADNANI FUTURES | KuCoin\n"+setupText+"\nوضعیت: 🟡 منتظر ورود\nتا زمان فعال‌شدن ورود، اعتبار سیگنال پایش می‌شود. هیچ سفارشی خودکار اجرا نمی‌شود."
+      : change.kind==="STARTED"
+        ? "🟢 سیگنال وارد معامله شد\n"+setupText+"\nوضعیت: در حال رصد پس از ورود"
+        : change.kind==="INVALIDATED"
+          ? "⚠️ سیگنال "+s.symbol+" دیگر اعتبار ندارد\n"+directionLine+"\nعلت: "+(reasonLabels[change.result?.reason]||change.result?.reason||"تغییر شرایط بازار")+"\nاز چرخه سیگنال‌های فعال خارج شد."
+          : "🏁 پایان سیگنال "+s.symbol+"\n"+directionLine+"\nنتیجه: "+(change.kind==="SUCCESS"?"🎯 حد سود، +2R":change.kind==="FAILED"?"🛑 حد ضرر، -1R":"⚠️ بی‌اعتبار/خنثی")+"\nعلت: "+(reasonLabels[change.result?.reason]||change.result?.reason||"پایان چرخه");
+    try { await sendAdmin(env,text); } catch {}
+    try { await notifySignalSubscribers(env,text); } catch {}
+  }
+  const symbols=validItems.map(item=>item.symbol);
+  const placeholders=symbols.map(()=>"?").join(",");
+  const previous=await env.DB.prepare("SELECT symbol,status FROM latest_watchlist WHERE symbol IN ("+placeholders+")").bind(...symbols).all();
+  const oldBySymbol=new Map((previous.results||[]).map(row=>[row.symbol,row.status]));
+  const changes=[];
+  const watchStatements=validItems.map(item=>{
+    if(item.status==="WATCH_LONG"||item.status==="WATCH_SHORT"){
+      if(oldBySymbol.get(item.symbol)!==item.status)changes.push(item);
+      return env.DB.prepare("INSERT INTO latest_watchlist (symbol,status,updated_at) VALUES (?,?,?) ON CONFLICT(symbol) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at")
+        .bind(item.symbol,item.status,report.completedAt);
     }
-    return report;
-  }
-  if (previousRun?.status === "COMPLETED_WITH_GAPS") {
-    try { await sendAdmin(env, "✅ ADNANI FUTURES: اسکن بازار دوباره بدون نقص داده تکمیل شد."); } catch {}
-  }
-  const watch = report.items.filter((i) => i.status === "WATCH_LONG" || i.status === "WATCH_SHORT");
-  const previous = await env.DB.prepare(
-    "SELECT symbol, status FROM latest_watchlist ORDER BY symbol"
-  ).all();
-  const oldSet = new Set((previous.results || []).map((r) => `${r.symbol}:${r.status}`));
-  const newSet = new Set(watch.map((r) => `${r.symbol}:${r.status}`));
-  const changes = [...newSet].filter((x) => !oldSet.has(x));
-  const watchlistStatements = [
-    env.DB.prepare("DELETE FROM latest_watchlist"),
-    ...watch.map((item) => env.DB.prepare(
-      "INSERT INTO latest_watchlist (symbol, status, updated_at) VALUES (?, ?, ?)"
-    ).bind(item.symbol, item.status, report.completedAt)),
-  ];
-  await env.DB.batch(watchlistStatements);
+    if(item.status==="NO_CONFLUENCE")return env.DB.prepare("DELETE FROM latest_watchlist WHERE symbol=?").bind(item.symbol);
+    return null;
+  }).filter(Boolean);
+  if(watchStatements.length)await env.DB.batch(watchStatements);
   if (changes.length) {
-    const lines = watch.filter((i) => changes.includes(`${i.symbol}:${i.status}`))
-      .map((i) => `${i.symbol}: ${i.status}`).join("\n");
+    const lines = changes.map((i) => `${i.symbol}: ${i.status}`).join("\n");
     const alertText = "ADNANI FUTURES | KuCoin\nتغییر فهرست پایش\n" + lines + "\n\nصرفاً WATCH، بدون ورود یا اجرای معامله.";
-    await sendAdmin(env, alertText);
-    await notifyWatchSubscribers(env, alertText);
+    try { await sendAdmin(env, alertText); } catch {}
+    try { await notifyWatchSubscribers(env, alertText); } catch {}
   }
   return report;
+  } finally {
+    await env.DB.prepare("UPDATE scan_locks SET locked_until='1970-01-01T00:00:00.000Z',owner_token=NULL WHERE id=1 AND owner_token=?").bind(ownerToken).run();
+  }
 }
 
 export function enqueueManualScan(env, chatId, ctx, scan = scheduledScan, send = telegram) {
   ctx.waitUntil((async () => {
     try {
       const report = await scan(env);
+      if (report.skipped) {
+        await send(env,"sendMessage",{chat_id:chatId,text:"یک چرخه اسکن دیگر در حال اجراست؛ برای جلوگیری از هم‌پوشانی، درخواست شما در صف اجرا قرار نگرفت."});
+        return;
+      }
       if (report.items.some((item) => item.status === "DATA_UNAVAILABLE")) {
         await send(env, "sendMessage", {
           chat_id: chatId,
@@ -356,9 +563,27 @@ async function command(update, env, ctx) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === "/telegram-health") {
+      try {
+        const [me,webhook]=await Promise.all([telegram(env,"getMe"),telegram(env,"getWebhookInfo")]);
+        const base=String(env.PUBLIC_BASE_URL||"").replace(/\/$/,"");
+        const expected=base+"/telegram";
+        const allowed=Array.isArray(webhook.allowed_updates)?webhook.allowed_updates:[];
+        return Response.json({
+          ok:true,
+          botUsername:me.username||null,
+          botName:me.first_name||null,
+          webhookConfigured:webhook.url===expected&&allowed.includes("callback_query"),
+          pendingUpdates:Number(webhook.pending_update_count||0),
+          lastWebhookError:Boolean(webhook.last_error_message)
+        });
+      } catch {
+        return Response.json({ok:false,telegramApi:"unavailable"},{status:503});
+      }
+    }
     if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
       const latest = await env.DB.prepare(
-        "SELECT completed_at, scanned_count, status FROM scan_runs ORDER BY id DESC LIMIT 1"
+        "SELECT completed_at, scanned_count, status, eligible_count, universe_count, batch_offset FROM scan_runs ORDER BY id DESC LIMIT 1"
       ).first();
       const watch = await env.DB.prepare(
         "SELECT COUNT(*) AS count FROM latest_watchlist"
@@ -393,6 +618,10 @@ export default {
         const report = await scheduledScan(env);
         console.log("ADNANI_KUCOIN_CRON_COMPLETED", JSON.stringify({
           scanned: report.scanned,
+          universeCount: report.universeCount,
+          rotatingCount: report.rotatingCount,
+          activeSignalCount: report.activeSignalCount,
+          skipped: Boolean(report.skipped),
           incomplete: report.items.some((item) => item.status === "DATA_UNAVAILABLE"),
           watchCount: report.items.filter((item) => item.status.startsWith("WATCH_")).length,
           completedAt: report.completedAt,

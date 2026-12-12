@@ -10,6 +10,7 @@ const ADMIN = {
   keyboard: [
     [{ text: "📡 وضعیت رصد" }, { text: "🔎 اسکن اکنون" }],
     [{ text: "🎯 فهرست پایش" }, { text: "🕘 تاریخچه" }],
+    [{ text: "📊 بررسی سیگنال‌ها" }],
     [{ text: "👥 کاربران" }, { text: "🛂 درخواست‌ها" }],
     [{ text: "💎 تعرفه‌ها" }, { text: "📣 ارسال پیام" }],
     [{ text: "🆘 راهنما" }]
@@ -60,15 +61,23 @@ async function register(env,m) {
   if (adminSet(env).has(id)) await env.DB.prepare("INSERT OR IGNORE INTO bot_admins (telegram_user_id,chat_id,claimed_at) VALUES (?,?,?)").bind(id,chat,t).run();
 }
 async function status(env,chat,keyboard) {
-  const r=await env.DB.prepare("SELECT completed_at,scanned_count,status FROM scan_runs ORDER BY id DESC LIMIT 1").first();
+  const r=await env.DB.prepare("SELECT completed_at,scanned_count,eligible_count,universe_count,batch_offset,status FROM scan_runs ORDER BY id DESC LIMIT 1").first();
   const w=await env.DB.prepare("SELECT COUNT(*) AS n FROM latest_watchlist").first();
-  const ts=r ? Date.parse(r.completed_at) : NaN, age=Number.isFinite(ts) ? Math.max(0,Math.floor((Date.now()-ts)/60000)) : null;
-  const fresh=!!r && r.status==="COMPLETED" && age!==null && age<=8;
-  const next=Number.isFinite(ts) ? new Date(Math.ceil((Date.now()+1)/300000)*300000).toISOString() : "پس از اولین اسکن";
-  await send(env,chat,"📡 وضعیت رصد KuCoin Futures\n"+(!r ? "⚪ هنوز اسکن ثبت نشده" : fresh ? "🟢 فعال و به‌روز" : "🟠 داده قدیمی یا دارای وقفه")+
-    "\nآخرین اسکن: "+(r?.completed_at || "نامشخص")+"\nسن داده: "+(age===null ? "نامشخص" : age+" دقیقه")+
-    "\nنمادهای بررسی‌شده: "+(r?.scanned_count ?? 0)+"\nموارد WATCH: "+(w?.n ?? 0)+
-    "\nبررسی بعدی مورد انتظار: "+next+"\nبرنامه اسکن هر ۵ دقیقه است؛ این سامانه استریم لحظه‌ای دائمی نیست.",keyboard);
+  const ts=r?Date.parse(r.completed_at):NaN;
+  const age=Number.isFinite(ts)?Math.max(0,Math.floor((Date.now()-ts)/60000)):null;
+  const fresh=!!r&&(r.status==="COMPLETED"||r.status==="COMPLETED_WITH_GAPS")&&age!==null&&age<=3;
+  const next=Number.isFinite(ts)?new Date(Math.ceil((Date.now()+1)/60000)*60000).toISOString():"پس از اولین اسکن";
+  const universe=Number(r?.universe_count||100),batch=Number(r?.scanned_count||0);
+  const active=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events WHERE status IN ('MONITORING','PENDING','STARTED')").first();
+  const rotatingPerBatch=Math.max(1,batch-Math.min(4,Number(active?.n||0)));
+  const minutes=Math.ceil(universe/rotatingPerBatch);
+  await send(env,chat,"📡 وضعیت رصد KuCoin Futures\n"+(!r?"⚪ هنوز اسکن ثبت نشده":r.status==="COMPLETED_WITH_GAPS"&&age!==null&&age<=8?"🟠 رصد فعال، اما بعضی نمادها خطای داده داشتند":fresh?"🟢 رصد فعال و داده تازه":"🟠 بسته اخیر دارای خطا یا داده قدیمی")+
+    "\nآخرین بسته: "+(r?.completed_at||"نامشخص")+"\nسن داده: "+(age===null?"نامشخص":age+" دقیقه")+
+    "\nقراردادهای واجد شرایط KuCoin: "+(r?.eligible_count??0)+"\nیونیورس منتخب در صف: "+universe+
+    "\nبررسی‌شده در آخرین بسته: "+batch+"\nموارد WATCH فعلی: "+(w?.n??0)+
+    "\nچرخش کامل یونیورس: حدود "+minutes+" دقیقه"+
+    "\nبسته بعدی مورد انتظار: "+next+
+    "\nهر دقیقه یک بسته بررسی می‌شود؛ حداکثر ۴ سیگنال فعال برای پیگیری اولویت‌دار. یک دور کامل یونیورس معمولاً حدود ۹ تا ۱۳ دقیقه طول می‌کشد. این سامانه استریم لحظه‌ای دائمی نیست.",keyboard);
 }
 async function plans(env,chat,userId) {
   const r=await env.DB.prepare("SELECT id,title,description,price_minor,currency,duration_days FROM subscription_plans WHERE is_active=1 ORDER BY price_minor,id").all();
@@ -87,6 +96,7 @@ function userKeyboard(features) {
   const rows=[
     [{text:"📡 وضعیت رصد"},{text:"🔎 اسکن اکنون"}],
     [{text:"🎯 فهرست پایش"},{text:"🕘 تاریخچه"}],
+    [{text:"📊 بررسی سیگنال‌ها"}],
     [{text:"👤 اشتراک من"},{text:"💎 طرح‌ها"}],
     [{text:"🆘 راهنما"}]
   ];
@@ -94,7 +104,17 @@ function userKeyboard(features) {
   if(!features.has("status")) rows[0]=rows[0].filter(x=>x.text!=="📡 وضعیت رصد");
   if(!features.has("watchlist")) rows[1]=rows[1].filter(x=>x.text!=="🎯 فهرست پایش");
   if(!features.has("history")) rows[1]=rows[1].filter(x=>x.text!=="🕘 تاریخچه");
+  if(!features.has("signals")) rows[2]=[];
   return {keyboard:rows.filter(x=>x.length),resize_keyboard:true,is_persistent:true};
+}
+export async function notifySignalSubscribers(env,text) {
+  const r=await env.DB.prepare("SELECT DISTINCT u.chat_id FROM bot_users u JOIN user_subscriptions s ON s.telegram_user_id=u.telegram_user_id JOIN subscription_plans p ON p.id=s.plan_id WHERE u.status='ACTIVE' AND s.status='ACTIVE' AND s.expires_at>? AND p.features_json LIKE '%signals%'").bind(now()).all();
+  let delivered=0;
+  for(const u of r.results||[]) {
+    try { await send(env,u.chat_id,text); delivered++; }
+    catch(error) { console.error("Subscriber signal notification failed"); }
+    if(delivered>0&&delivered%20===0) await new Promise(resolve=>setTimeout(resolve,1000));
+  }
 }
 export async function notifyWatchSubscribers(env,text) {
   const r=await env.DB.prepare("SELECT DISTINCT u.chat_id FROM bot_users u JOIN user_subscriptions s ON s.telegram_user_id=u.telegram_user_id JOIN subscription_plans p ON p.id=s.plan_id WHERE u.status='ACTIVE' AND s.status='ACTIVE' AND s.expires_at>? AND p.features_json LIKE '%watch_alerts%'").bind(now()).all();
@@ -165,6 +185,89 @@ async function decide(env,reqId,admin,chat,approve) {
   if(u?.chat_id) await send(env,u.chat_id,"🎉 عضویت شما فعال شد\nطرح: "+p.title+"\nاعتبار تا: "+exp,userKeyboard(await userFeatures(env,r.telegram_user_id)));
   return send(env,chat,"درخواست #"+reqId+" تأیید شد.",ADMIN);
 }
+async function signalDashboard(env,chat,keyboard,isAdminUser=false) {
+  const rows=await env.DB.prepare("SELECT status,COUNT(*) AS n FROM signal_events GROUP BY status").all();
+  const byStatus=Object.fromEntries((rows.results||[]).map(x=>[x.status,Number(x.n)]));
+  const outcomes=await env.DB.prepare("SELECT outcome,COUNT(*) AS n FROM signal_events WHERE status='FINISHED' AND outcome IS NOT NULL GROUP BY outcome").all();
+  const byOutcome=Object.fromEntries((outcomes.results||[]).map(x=>[x.outcome,Number(x.n)]));
+  const perf=await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN realized_r>0 THEN realized_r ELSE 0 END),0) AS gross_profit,COALESCE(SUM(CASE WHEN realized_r<0 THEN -realized_r ELSE 0 END),0) AS gross_loss,COALESCE(SUM(realized_r),0) AS net_r,COUNT(*) AS closed_count FROM signal_events WHERE status='FINISHED' AND realized_r IS NOT NULL").first();
+  const total=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events WHERE status<>'MONITORING'").first();
+  const pf=Number(perf?.gross_loss||0)>0
+    ? (Number(perf.gross_profit||0)/Number(perf.gross_loss)).toFixed(2)
+    : Number(perf?.gross_profit||0)>0 ? "بدون زیان ثبت‌شده" : "داده کافی نیست";
+  const fmt=n=>new Intl.NumberFormat("fa-IR").format(Number(n||0));
+  const textBody=
+    "📊 بررسی سیگنال‌های ADNANI FUTURES\n\n"+
+    "🔭 در حال رصد: "+fmt(byStatus.MONITORING)+"\n"+
+    "🟡 منتظر شروع: "+fmt(byStatus.PENDING)+"\n"+
+    "🟢 شروع‌شده: "+fmt(byStatus.STARTED)+"\n"+
+    "🏁 پایان‌یافته: "+fmt(byStatus.FINISHED)+"\n"+
+    "✅ موفق: "+fmt(byOutcome.SUCCESS)+"\n"+
+    "❌ ناموفق: "+fmt(byOutcome.FAILED)+"\n"+"⚠️ بی‌اعتبار/خنثی: "+fmt(byOutcome.NEUTRAL)+"\n"+
+    "📨 کل سیگنال‌های صادرشده: "+fmt(total?.n)+"\n\n"+
+    "📈 نسبت سود به ضرر (Profit Factor): "+pf+"\n"+
+    "خالص عملکرد: "+Number(perf?.net_r||0).toFixed(2)+"R"+
+    " | سیگنال‌های بسته‌شده: "+fmt(perf?.closed_count)+"\n\n"+
+    "محاسبه فقط بر اساس سیگنال‌های پایان‌یافته و نتیجه ثبت‌شده است؛ WATCH به‌تنهایی سیگنال معاملاتی محسوب نمی‌شود. عملکرد R فعلاً پیش از کارمزد، فاندینگ و لغزش قیمت است.";
+  return send(env,chat,textBody,{
+    inline_keyboard:[
+      [{text:"🔭 در حال رصد",callback_data:"sig:MONITORING"},{text:"🟡 منتظر شروع",callback_data:"sig:PENDING"}],
+      [{text:"🟢 شروع‌شده",callback_data:"sig:STARTED"},{text:"🏁 پایان‌یافته",callback_data:"sig:FINISHED"}],
+      [{text:"📨 همه سیگنال‌های صادرشده",callback_data:"sig:ALL"}],
+      [{text:"✅ موفق‌ها",callback_data:"sig:SUCCESS"},{text:"❌ ناموفق‌ها",callback_data:"sig:FAILED"}],
+      ...(isAdminUser ? [[{text:"♻️ ریست همه اطلاعات سیگنال",callback_data:"sigreset:ask"}]] : []),
+      [{text:"↩️ بازگشت",callback_data:"sig:BACK"}]
+    ]
+  });
+}
+async function signalList(env,chat,filter,page=0) {
+  const labels={MONITORING:"در حال رصد",PENDING:"منتظر شروع",STARTED:"شروع‌شده",FINISHED:"پایان‌یافته",SUCCESS:"موفق",FAILED:"ناموفق",ALL:"همه سیگنال‌های صادرشده"};
+  const where=filter==="ALL"?" WHERE status<>'MONITORING'":
+    ["MONITORING","PENDING","STARTED","FINISHED"].includes(filter)?" WHERE status=?":
+    ["SUCCESS","FAILED"].includes(filter)?" WHERE status='FINISHED' AND outcome=?":" WHERE 1=0";
+  let sql="SELECT id,symbol,direction,status,outcome,entry_price,stop_loss,take_profit_1,leverage,exit_price,realized_r,reason,created_at,updated_at FROM signal_events"+where;
+  const binds=[];
+  if(["MONITORING","PENDING","STARTED","FINISHED"].includes(filter)) binds.push(filter);
+  else if(filter==="SUCCESS"||filter==="FAILED") binds.push(filter);
+  const count=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events"+where).bind(...binds).first();
+  const total=Number(count?.n||0),pageSize=8,maxPage=Math.max(0,Math.ceil(total/pageSize)-1);
+  const current=Math.min(Math.max(0,Number(page)||0),maxPage);
+  sql+=" ORDER BY created_at DESC LIMIT ? OFFSET ?";
+  const r=await env.DB.prepare(sql).bind(...binds,pageSize,current*pageSize).all();
+  const items=r.results||[];
+  const reasonLabels={
+    invalidated_before_entry:"شرایط ورود پیش از فعال‌شدن از بین رفت",
+    market_reversal_after_entry:"بازگشت تأییدشده ساختار بازار پس از ورود",
+    market_structure_invalidated_after_entry:"ساختار بازار پس از ورود بی‌اعتبار شد",
+    stop_loss_hit:"حد ضرر فعال شد",
+    take_profit_1_hit:"حد سود فعال شد",
+    stop_and_target_same_candle_stop_assumed:"حد سود و ضرر در یک کندل لمس شدند؛ حد ضرر مبنا قرار گرفت",
+    entry_stop_and_target_same_candle_stop_assumed:"ورود، حد سود و حد ضرر در یک کندل؛ حد ضرر مبنا قرار گرفت",
+    entry_and_stop_same_candle:"ورود و حد ضرر در یک کندل لمس شدند",
+    entry_and_target_same_candle:"ورود و حد سود در یک کندل لمس شدند",
+    entry_trigger_crossed_before_signal_issue:"قیمت پیش از صدور سیگنال از نقطه ورود عبور کرده بود",
+    confluence_lost_before_issue:"هم‌جهتی تایم‌فریم‌ها پیش از صدور از بین رفت"
+  };
+  const lines=items.map(x=>{
+    const direction=x.direction==="LONG"?"🟢 ▲ LONG":"🔴 ▼ SHORT";
+    return "#"+x.id+" | "+x.symbol+
+      "\n"+direction+" | "+(labels[x.status]||x.status)+
+      (x.outcome?" | "+(x.outcome==="SUCCESS"?"موفق":x.outcome==="FAILED"?"ناموفق":"بی‌اعتبار/خنثی"):"")+
+      "\nEnter: "+(x.entry_price??"—")+
+      "\nStop: "+(x.stop_loss??"—")+
+      "\nTake profit: "+(x.take_profit_1??"—")+
+      "\nLeverage: "+(x.leverage??3)+"x"+
+      (x.exit_price!=null?"\nقیمت خروج/ابطال: "+x.exit_price:"")+
+      (x.realized_r!=null?" | نتیجه: "+Number(x.realized_r).toFixed(2)+"R":"")+
+      (x.status==="FINISHED"?"\nعلت پایان: "+(reasonLabels[x.reason]||x.reason||"ثبت نشده"):"")+
+      "\nثبت: "+x.created_at+"\nآخرین بررسی قیمت: "+x.updated_at;
+  });
+  const nav=[];
+  if(current>0)nav.push({text:"⬅️ قبلی",callback_data:"sigpage:"+filter+":"+(current-1)});
+  if(current<maxPage)nav.push({text:"بعدی ➡️",callback_data:"sigpage:"+filter+":"+(current+1)});
+  const keyboard=nav.length?[nav,[{text:"↩️ بازگشت به آمار",callback_data:"sig:BACK"}]]:[[{text:"↩️ بازگشت به آمار",callback_data:"sig:BACK"}]];
+  return send(env,chat,"📋 "+(labels[filter]||filter)+"\nصفحه "+(current+1)+" از "+Math.max(1,maxPage+1)+" | کل: "+total+"\n\n"+(lines.join("\n\n")||"موردی ثبت نشده است."),{inline_keyboard:keyboard});
+}
 async function callback(env,q) {
   const id=String(q.from.id),chat=String(q.message?.chat?.id||""); await answer(env,q.id);
   const data=String(q.data||"");
@@ -179,8 +282,32 @@ async function callback(env,q) {
     try { await sendAdmin(env,"درخواست عضویت جدید\nکاربر: "+id+"\nطرح: "+p.title); } catch {}
     return;
   }
-  if(!(await isAdmin(env,id))) return send(env,chat,"این عملیات فقط در دسترس مدیر است.");
   const a=data.split(":"),action=a[0],value=a[1];
+  if(action==="sig"||action==="sigpage"){
+    const admin=await isAdmin(env,id);
+    const features=admin?new Set(["signals"]):await userFeatures(env,id);
+    if(!features.has("signals")) return send(env,chat,"این بخش در طرح فعلی شما فعال نیست.");
+    if(action==="sig"&&value==="BACK") return send(env,chat,"منوی اصلی ADNANI FUTURES",admin?ADMIN:userKeyboard(features));
+    if(action==="sig"&&["MONITORING","PENDING","STARTED","FINISHED","SUCCESS","FAILED","ALL"].includes(value)) return signalList(env,chat,value);
+    if(action==="sigpage"&&["MONITORING","PENDING","STARTED","FINISHED","SUCCESS","FAILED","ALL"].includes(a[1])) return signalList(env,chat,a[1],Number(a[2]||0));
+  }
+  if(!(await isAdmin(env,id))) return send(env,chat,"این عملیات فقط در دسترس مدیر است.");
+  if(action==="sig"){
+    if(value==="BACK") return send(env,chat,"منوی مدیریت ADNANI FUTURES",ADMIN);
+    if(["MONITORING","PENDING","STARTED","FINISHED","SUCCESS","FAILED","ALL"].includes(value)) return signalList(env,chat,value);
+  }
+  if(action==="sigreset"&&value==="ask"){
+    return send(env,chat,"⚠️ تأیید نهایی ریست اطلاعات سیگنال‌ها\n\nتمام سیگنال‌های ثبت‌شده، وضعیت‌ها و آمار سود و ضرر حذف می‌شوند. تاریخچه اسکن بازار، فهرست ارزها، کاربران و اشتراک‌ها حذف نخواهند شد.",{
+      inline_keyboard:[[{text:"🗑 بله، همه سیگنال‌ها پاک شوند",callback_data:"sigreset:confirm"},{text:"لغو",callback_data:"sigreset:cancel"}]]
+    });
+  }
+  if(action==="sigreset"&&value==="cancel") return signalDashboard(env,chat,ADMIN,true);
+  if(action==="sigreset"&&value==="confirm"){
+    const before=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events").first();
+    await env.DB.prepare("DELETE FROM signal_events").run();
+    await audit(env,id,"SIGNALS_RESET",null,{deleted_count:Number(before?.n||0)});
+    return send(env,chat,"♻️ اطلاعات سیگنال‌ها پاک شد. تاریخچه اسکن بازار و اطلاعات اعضا دست‌نخورده باقی ماند.",ADMIN);
+  }
   if(action==="approve"||action==="reject") return decide(env,value,id,chat,action==="approve");
   if(action==="toggle"){
     await env.DB.prepare("UPDATE subscription_plans SET is_active=1-is_active,updated_at=? WHERE id=?").bind(now(),Number(value)).run();
@@ -311,7 +438,7 @@ export async function handleTelegramUpdate(update,env,ctx,manualScan) {
   const id=String(m.from.id),chat=String(m.chat.id),text=String(m.text||"").trim();
   await register(env,m);
   const admin=await isAdmin(env,id);
-  const features=admin?new Set(["status","watchlist","history","manual_scan","watch_alerts","priority","vip"]):await userFeatures(env,id);
+  const features=admin?new Set(["status","watchlist","history","manual_scan","watch_alerts","priority","vip","signals"]):await userFeatures(env,id);
   const keyboard=admin?ADMIN:userKeyboard(features);
   if(await textState(env,id,chat,text))return;
   const cmd=text.split(/\s+/)[0].split("@")[0].toLowerCase();
@@ -320,7 +447,7 @@ export async function handleTelegramUpdate(update,env,ctx,manualScan) {
       return send(env,chat,
         "🌟 خوش آمدید، مدیر ADNANI FUTURES AI\n\n"+
         "این پنل برای مدیریت سامانه پایش قراردادهای KuCoin Classic Futures با تسویه USDT طراحی شده است. از اینجا می‌توانید وضعیت رصد و تاریخچه را ببینید، اسکن دستی را اجرا کنید، درخواست‌های عضویت را بررسی کنید، طرح‌ها و تعرفه‌ها را مدیریت کنید و فقط از پنل مدیر پیام همگانی بفرستید.\n\n"+
-        "⏱️ زمان‌بندی پایش: هر ۵ دقیقه؛ نه استریم لحظه‌ای و نه تضمین دریافت داده در تمام شرایط.\n"+
+        "⏱️ زمان‌بندی پایش: هر ۱ دقیقه؛ نه استریم لحظه‌ای و نه تضمین دریافت داده در تمام شرایط.\n"+
         "📊 خروجی فعلی: وضعیت‌های WATCH بر پایه هم‌جهتی ساختار قیمت در تایم‌فریم‌های ۴ساعته، ۱ساعته و ۱۵دقیقه. WATCH به معنی دستور ورود نیست.\n"+
         "🛡️ این ربات سفارش صرافی ثبت نمی‌کند، دارایی را جابه‌جا نمی‌کند و پرداخت اشتراک را پردازش نمی‌کند. تأیید عضویت و دریافت هزینه خارج از ربات و با تصمیم مدیر انجام می‌شود.\n\n"+
         "لطفاً پیش از فعال‌سازی اعضا، تعرفه و توضیحات هر طرح را بررسی کنید. تمام عملیات مدیریتی باید از دکمه‌های همین پنل انجام شود.",
@@ -331,7 +458,7 @@ export async function handleTelegramUpdate(update,env,ctx,manualScan) {
       "🌟 به ADNANI FUTURES AI خوش آمدید!\n"+
       "اینجا یک سامانه پایش و اطلاع‌رسانی بازار قراردادهای آتی KuCoin هست، نه دستگاه پیش‌گویی قیمت.\n\n"+
       "🔍 ربات داده‌های عمومی قراردادهای فعال USDT-M را بررسی می‌کند و ساختار حرکت قیمت را در سه بازه ۴ساعته، ۱ساعته و ۱۵دقیقه‌ای می‌سنجد. اگر جهت ساختارها هم‌سو باشد، نماد در فهرست WATCH قرار می‌گیرد.\n"+
-      "⏱️ اسکن خودکار طبق برنامه تقریباً هر ۵ دقیقه اجرا می‌شود. این اتصال، استریم لحظه‌ای نیست؛ اختلال اینترنت، محدودیت API یا کمبود داده می‌تواند اسکن را به تأخیر بیندازد یا ناقص کند.\n"+
+      "⏱️ اسکن خودکار طبق برنامه تقریباً هر ۱ دقیقه اجرا می‌شود. این اتصال، استریم لحظه‌ای نیست؛ اختلال اینترنت، محدودیت API یا کمبود داده می‌تواند اسکن را به تأخیر بیندازد یا ناقص کند.\n"+
       "📩 بسته به طرح فعال، امکاناتی مانند مشاهده وضعیت رصد، فهرست WATCH، تاریخچه، اسکن دستی و هشدار تغییر وضعیت در دسترس است.\n\n"+
       "⚠️ نکات مهم و صادقانه:\n"+
       "• WATCH فقط یک وضعیت پایش است، نه توصیه قطعی خرید یا فروش و نه سیگنال تضمینی ورود.\n"+
@@ -359,6 +486,10 @@ export async function handleTelegramUpdate(update,env,ctx,manualScan) {
     const limit=admin||features.has("extended_history")?20:5;
     const r=await env.DB.prepare("SELECT completed_at,scanned_count,status FROM scan_runs ORDER BY id DESC LIMIT ?").bind(limit).all();
     return send(env,chat,(r.results||[]).map(x=>x.completed_at+" | "+x.scanned_count+" | "+x.status).join("\n")||"تاریخچه خالی است.",keyboard);
+  }
+  if(text==="📊 بررسی سیگنال‌ها"||cmd==="/signals"){
+    if(!admin&&!features.has("signals"))return send(env,chat,"این قابلیت در طرح فعلی شما فعال نیست.",keyboard);
+    return signalDashboard(env,chat,keyboard,admin);
   }
   if(text==="👤 اشتراک من"||cmd==="/mysub")return mySubscription(env,id,chat);
   if(text==="💎 طرح‌ها"||cmd==="/plans")return plans(env,chat,id);

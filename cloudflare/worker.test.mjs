@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analyzeStructure, enqueueManualScan, selectContracts, validateCandleFreshness } from "./worker.mjs";
+import worker, { analyzeStructure, buildSignalSetup, enqueueManualScan, evaluateSignalTransition, selectContractBatch, selectContracts, validateCandleFreshness } from "./worker.mjs";
 
 function series(direction = "up") {
   const out = [];
@@ -47,19 +47,20 @@ test("analyzeStructure rejects timeframe-specific candle gaps", () => {
   assert.throws(() => analyzeStructure(rows, 15), /discontinuous/);
 });
 
-test("selectContracts keeps only open USDT-settled contracts and caps the universe", () => {
-  const contracts = Array.from({ length: 12 }, (_, i) => ({
+test("selectContracts selects a broad dynamic universe of liquid open USDT-M contracts", () => {
+  const contracts = Array.from({ length: 125 }, (_, i) => ({
     symbol: `COIN${i}USDTM`, quoteCurrency: "USDT", settleCurrency: "USDT",
-    status: "Open", turnoverOf24h: String(100 - i),
+    status: "Open", turnoverOf24h: String(1000 - i),
   }));
-  contracts.push({ symbol: "BTCUSDTM", quoteCurrency: "USDT", settleCurrency: "USDT", status: "Closed", turnoverOf24h: "999" });
-  contracts.push({ symbol: "XBTUSDTM", quoteCurrency: "USDT", settleCurrency: "USDT", turnoverOf24h: "500" });
-  contracts.push({ symbol: "ETHUSDT", quoteCurrency: "USDT", settleCurrency: "USDT", status: "Open", turnoverOf24h: "999" });
+  contracts.push({ symbol: "BTCUSDTM", quoteCurrency: "USDT", settleCurrency: "USDT", status: "Closed", turnoverOf24h: "9999" });
+  contracts.push({ symbol: "ETHUSDT", quoteCurrency: "USDT", settleCurrency: "USDT", status: "Open", turnoverOf24h: "9999" });
   const selected = selectContracts(contracts);
-  assert.equal(selected.length, 10);
-  assert.equal(selected[0].symbol, "XBTUSDTM");
+  assert.equal(selected.length, 100);
+  assert.equal(selected[0].symbol, "COIN0USDTM");
   assert.ok(selected.every((item) => (item.status ?? "Open") === "Open" && item.settleCurrency === "USDT"));
-  assert.ok(selected.some((item) => item.symbol === "COIN0USDTM"));
+  assert.ok(!selected.some((item) => item.symbol === "BTCUSDTM" || item.symbol === "ETHUSDT"));
+  assert.equal(selectContracts(contracts, 75).length, 75);
+  assert.equal(selectContracts(contracts, 10).length, 61);
 });
 
 test("selectContracts rejects malformed contract responses", () => {
@@ -118,4 +119,112 @@ test("manual Telegram scan reports unexpected scan errors", async () => {
   await background;
   assert.equal(sent.length, 1);
   assert.match(sent[0].text, /خطای موقت/);
+});
+
+test("buildSignalSetup creates a bounded 2R long setup from aligned structure", () => {
+  const setup=buildSignalSetup({status:"WATCH_LONG",swingHigh:103,swingLow:100});
+  assert.equal(setup.direction,"LONG");
+  assert.ok(setup.entry>103);
+  assert.equal(setup.stop,100);
+  assert.equal(setup.target,setup.entry+2*setup.risk);
+  assert.ok(setup.riskPct>=0.15 && setup.riskPct<=4);
+});
+
+test("buildSignalSetup creates a short setup and rejects excessive structural risk", () => {
+  const setup=buildSignalSetup({status:"WATCH_SHORT",swingHigh:103,swingLow:100});
+  assert.equal(setup.direction,"SHORT");
+  assert.ok(setup.entry<100);
+  assert.equal(setup.stop,103);
+  assert.equal(setup.target,setup.entry-2*setup.risk);
+  assert.equal(buildSignalSetup({status:"WATCH_LONG",swingHigh:110,swingLow:100}),null);
+  assert.equal(buildSignalSetup({status:"NO_CONFLUENCE",swingHigh:103,swingLow:100}),null);
+});
+
+test("pending long signal waits for entry and then starts", () => {
+  const signal={direction:"LONG",status:"PENDING",entry_price:101,stop_loss:99,take_profit_1:105};
+  assert.equal(evaluateSignalTransition(signal,{high:100.9,low:100.1}).status,"PENDING");
+  assert.equal(evaluateSignalTransition(signal,{high:102,low:100.5}).status,"STARTED");
+});
+
+test("pending signals are invalidated when their setup loses confluence before entry", () => {
+  const signal={direction:"LONG",status:"PENDING",entry_price:101,stop_loss:99,take_profit_1:105};
+  const result=evaluateSignalTransition(signal,{high:100.8,low:100.1},{status:"NO_CONFLUENCE"});
+  assert.equal(result.status,"FINISHED");
+  assert.equal(result.outcome,"NEUTRAL");
+  assert.equal(result.reason,"invalidated_before_entry");
+  assert.equal(result.realizedR,null);
+});
+
+test("an already-started signal remains active without creating another entry transition", () => {
+  const signal={direction:"SHORT",status:"STARTED",entry_price:99,stop_loss:101,take_profit_1:95};
+  const result=evaluateSignalTransition(signal,{high:99.5,low:98,close:98.7},{status:"WATCH_SHORT",trends:{"1h":"BEARISH","15m":"BEARISH"}});
+  assert.equal(result.status,"STARTED");
+  assert.equal(result.started,undefined);
+});
+
+test("started signals are invalidated only after a confirmed 1h and 15m reversal", () => {
+  const signal={direction:"LONG",status:"STARTED",entry_price:101,stop_loss:99,take_profit_1:105};
+  const stillActive=evaluateSignalTransition(signal,{high:103,low:100.5},{status:"NO_CONFLUENCE",trends:{"1h":"BEARISH","15m":"BULLISH"}});
+  assert.equal(stillActive.status,"STARTED");
+  const invalid=evaluateSignalTransition(signal,{high:103,low:100.5,close:100.8},{status:"NO_CONFLUENCE",trends:{"1h":"BEARISH","15m":"BEARISH"}});
+  assert.equal(invalid.status,"FINISHED");
+  assert.equal(invalid.outcome,"NEUTRAL");
+  assert.equal(invalid.reason,"market_reversal_after_entry");
+});
+
+test("signal setup snapshots a bounded informational leverage value", () => {
+  const setup=buildSignalSetup({status:"WATCH_LONG",swingHigh:103,swingLow:100},7);
+  assert.equal(setup.leverage,7);
+  assert.equal(buildSignalSetup({status:"WATCH_LONG",swingHigh:103,swingLow:100},99).leverage,20);
+});
+
+test("same-candle stop and target ambiguity resolves conservatively as a loss", () => {
+  const signal={direction:"LONG",status:"STARTED",entry_price:101,stop_loss:99,take_profit_1:105};
+  const result=evaluateSignalTransition(signal,{high:106,low:98});
+  assert.equal(result.status,"FINISHED");
+  assert.equal(result.outcome,"FAILED");
+  assert.equal(result.realizedR,-1);
+});
+
+test("take profit and short stop update the signal lifecycle with fixed R outcomes", () => {
+  const long={direction:"LONG",status:"STARTED",entry_price:101,stop_loss:99,take_profit_1:105};
+  const win=evaluateSignalTransition(long,{high:105,low:102});
+  assert.equal(win.outcome,"SUCCESS");
+  assert.equal(win.realizedR,2);
+  const short={direction:"SHORT",status:"STARTED",entry_price:99,stop_loss:101,take_profit_1:95};
+  const loss=evaluateSignalTransition(short,{high:102,low:97});
+  assert.equal(loss.outcome,"FAILED");
+  assert.equal(loss.realizedR,-1);
+});
+
+test("rotating contract batches cover the selected universe exactly once", () => {
+  const universe=Array.from({length:100},(_,i)=>"C"+i);
+  const seen=[];
+  let offset=0;
+  for(let i=0;i<10;i++){
+    const batch=selectContractBatch(universe,offset,10);
+    assert.equal(batch.items.length,10);
+    seen.push(...batch.items);
+    offset=batch.nextOffset;
+  }
+  assert.equal(offset,0);
+  assert.equal(new Set(seen).size,100);
+  assert.equal(selectContractBatch(universe,95,10).items[0],"C95");
+  assert.equal(selectContractBatch(universe,95,10).items[5],"C0");
+  assert.equal(selectContractBatch(universe,0,100).items.length,12);
+});
+
+test("selectContractBatch skips active symbols while preserving rotation progress", () => {
+  const universe=Array.from({length:20},(_,i)=>({symbol:"C"+i}));
+  const batch=selectContractBatch(universe,0,8,["C2","C3"]);
+  assert.equal(batch.items.length,8);
+  assert.deepEqual(batch.items.map(x=>x.symbol),["C0","C1","C4","C5","C6","C7","C8","C9"]);
+  assert.equal(batch.nextOffset,10);
+  assert.equal(selectContractBatch(universe,0,0).items.length,0);
+});
+
+test("Telegram diagnostics never disclose secrets and fail closed without credentials", async () => {
+  const response=await worker.fetch(new Request("https://example.test/telegram-health"),{}, {waitUntil(){}});
+  assert.equal(response.status,503);
+  assert.deepEqual(await response.json(),{ok:false,telegramApi:"unavailable"});
 });

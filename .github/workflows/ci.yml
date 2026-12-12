@@ -48,6 +48,7 @@ jobs:
       - name: Apply Cloudflare D1 migrations to a clean SQLite database
         run: |
           python - <<'PY'
+          import json
           import sqlite3
           from pathlib import Path
           db = sqlite3.connect(":memory:")
@@ -55,11 +56,17 @@ jobs:
           for path in sorted(Path("cloudflare/migrations").glob("*.sql")):
               db.executescript(path.read_text(encoding="utf-8"))
               print(f"Applied {path}")
-          expected = {"bot_users", "subscription_plans", "membership_requests", "user_subscriptions", "admin_broadcasts", "broadcast_deliveries", "admin_audit_log", "telegram_ui_state"}
+          expected = {"bot_users", "subscription_plans", "membership_requests", "user_subscriptions", "admin_broadcasts", "broadcast_deliveries", "admin_audit_log", "telegram_ui_state", "signal_events", "scan_runs", "scan_locks", "scan_cursor"}
           actual = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
           missing = expected - actual
           if missing:
               raise SystemExit(f"Missing migration tables: {sorted(missing)}")
+          signal_columns = {row[1] for row in db.execute("PRAGMA table_info(signal_events)")}
+          if "leverage" not in signal_columns:
+              raise SystemExit("Signal leverage snapshot column missing")
+          plans = {row[0]: json.loads(row[1]) for row in db.execute("SELECT code, features_json FROM subscription_plans")}
+          if "signals" not in plans.get("PRO", []) or "signals" not in plans.get("VIP", []):
+              raise SystemExit("Signal dashboard entitlement missing from PRO/VIP plans")
           print("All D1 migrations applied successfully to clean SQLite database")
           PY
       - name: Test isolated Cloudflare Worker runtime
@@ -104,6 +111,7 @@ jobs:
           curl --fail --silent --show-error --retry 3 --retry-delay 2 --max-time 15 "$HEALTH_URL" -o health.json
           webhook_status="$(curl --silent --output /tmp/webhook-response.txt --write-out '%{http_code}' --max-time 15 -X POST "${HEALTH_URL%/health}/telegram" -H 'Content-Type: application/json' --data '{}')"
           test "$webhook_status" = "401" || { echo "Unauthenticated Telegram webhook returned HTTP $webhook_status, expected 401"; cat /tmp/webhook-response.txt; exit 1; }
+          curl --fail --silent --show-error --retry 2 --retry-delay 2 --max-time 15 "${HEALTH_URL%/health}/telegram-health" -o telegram-health.json
           python - <<'PY'
           import json
           from datetime import datetime, timezone
@@ -123,16 +131,29 @@ jobs:
               if actual != expected:
                   raise SystemExit(f"Health check failed: {key}={actual!r}, expected {expected!r}")
 
+          with open("telegram-health.json", encoding="utf-8") as handle:
+              telegram = json.load(handle)
+          if telegram.get("ok") is not True or telegram.get("botUsername") != "CryptoSignalPersianBot":
+              raise SystemExit("Telegram health check failed: unexpected Bot API identity")
+          if telegram.get("webhookConfigured") is not True or telegram.get("lastWebhookError") is not False:
+              raise SystemExit("Telegram health check failed: webhook is not correctly configured")
+          print(f"Telegram Bot API healthy; @{telegram['botUsername']}; pending updates={telegram.get('pendingUpdates', 0)}; no webhook error")
+
           scan = data.get("lastScan")
-          if not isinstance(scan, dict) or scan.get("status") != "COMPLETED":
-              raise SystemExit("Health check failed: no completed scheduled scan is recorded")
+          if not isinstance(scan, dict) or scan.get("status") not in {"COMPLETED", "COMPLETED_WITH_GAPS"}:
+              raise SystemExit("Health check failed: no recent scheduled scan batch is recorded")
+          batch_size = int(scan.get("scanned_count", 0))
+          if batch_size < 8 or batch_size > 12:
+              raise SystemExit(f"Health check failed: unexpected rotating batch size {batch_size}")
+          if int(scan.get("universe_count", 0)) < 61 or int(scan.get("eligible_count", 0)) < 61:
+              raise SystemExit(f"Health check failed: selected/eligible KuCoin universe is too small: {scan}")
 
           completed = datetime.fromisoformat(scan["completed_at"].replace("Z", "+00:00"))
           age_seconds = (datetime.now(timezone.utc) - completed).total_seconds()
           if age_seconds < -120 or age_seconds > 1200:
               raise SystemExit(f"Health check failed: last scan age is {age_seconds:.0f}s")
 
-          print(f"Cloudflare staging healthy; latest scan age={age_seconds:.0f}s; scanned={scan.get('scanned_count')}")
+          print(f"Cloudflare staging healthy; batch age={age_seconds:.0f}s; batch={batch_size}; universe={scan.get('universe_count')}; eligible={scan.get('eligible_count')}")
           PY
 
   docker_build:
