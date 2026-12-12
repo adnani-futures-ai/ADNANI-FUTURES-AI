@@ -319,7 +319,7 @@ export function enqueueManualScan(env, chatId, ctx, scan = scheduledScan, send =
       await send(env, "sendMessage", {
         chat_id: chatId,
         text: lines.length
-          ? lines.join("\\n") + "\\n\\nصرفاً پایش، نه سیگنال ورود."
+          ? lines.join("\n") + "\n\nصرفاً پایش، نه سیگنال ورود."
           : "مورد واجد شرایطی برای WATCH پیدا نشد.",
       });
     } catch (error) {
