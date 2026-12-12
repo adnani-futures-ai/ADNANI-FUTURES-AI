@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analyzeStructure, buildSignalSetup, enqueueManualScan, evaluateSignalTransition, selectContractBatch, selectContracts, validateCandleFreshness } from "./worker.mjs";
+import worker, { analyzeStructure, buildSignalSetup, enqueueManualScan, evaluateSignalTransition, selectContractBatch, selectContracts, validateCandleFreshness } from "./worker.mjs";
 
 function series(direction = "up") {
   const out = [];
@@ -189,4 +189,10 @@ test("selectContractBatch skips active symbols while preserving rotation progres
   assert.deepEqual(batch.items.map(x=>x.symbol),["C0","C1","C4","C5","C6","C7","C8","C9"]);
   assert.equal(batch.nextOffset,10);
   assert.equal(selectContractBatch(universe,0,0).items.length,0);
+});
+
+test("Telegram diagnostics never disclose secrets and fail closed without credentials", async () => {
+  const response=await worker.fetch(new Request("https://example.test/telegram-health"),{}, {waitUntil(){}});
+  assert.equal(response.status,503);
+  assert.deepEqual(await response.json(),{ok:false,telegramApi:"unavailable"});
 });
