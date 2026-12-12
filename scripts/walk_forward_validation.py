@@ -48,14 +48,6 @@ def summarize(result: dict) -> dict:
 
 async def main(symbol: str) -> int:
     provider = KuCoinPublicMarketData()
-    async def checked_candles(interval: str, limit: int) -> list[dict]:
-        try:
-            return await provider.candles(symbol, interval, limit)
-        except Exception as exc:
-            raise RuntimeError(
-                f"KuCoin {interval} candle check failed: {type(exc).__name__}: {exc}"
-            ) from exc
-
     contracts = await provider.active_contracts()
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     end_15m = now_ms // 900_000 * 900_000
@@ -64,10 +56,14 @@ async def main(symbol: str) -> int:
     history_start_15m = end_15m - 32 * 24 * 60 * 60 * 1000
     history_start_1h = end_1h - 32 * 24 * 60 * 60 * 1000
     history_start_4h = end_4h - 32 * 24 * 60 * 60 * 1000
-    candles, one_hour, four_hour = await asyncio.gather(
-        provider.candles_range(symbol, "15m", history_start_15m, end_15m, max_bars=3_200),
-        provider.candles_range(symbol, "1h", history_start_1h, end_1h, max_bars=900),
-        provider.candles_range(symbol, "4h", history_start_4h, end_4h, max_bars=300),
+    candles = await provider.candles_range(
+        symbol, "15m", history_start_15m, end_15m, max_bars=3_200
+    )
+    one_hour = await provider.candles_range(
+        symbol, "1h", history_start_1h, end_1h, max_bars=900
+    )
+    four_hour = await provider.candles_range(
+        symbol, "4h", history_start_4h, end_4h, max_bars=300
     )
     contract = next((item for item in contracts if item.get("symbol") == symbol), None)
     if contract is None:
