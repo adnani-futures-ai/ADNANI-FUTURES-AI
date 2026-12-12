@@ -16,12 +16,13 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 - Requires 4H, 1H and 15M candle histories for a complete watchlist result.
 - Uses confirmed 2-left/2-right price pivots, HH/HL and LH/LL structure, break-of-structure and liquidity-sweep flags. No EMA/RSI/MACD is used by the scanner.
 - Produces only WATCH_LONG / WATCH_SHORT / NO_CONFLUENCE watchlist classifications.
+- A scheduled worker runs every 5 minutes by default (60–3600 seconds configurable), persists each scan and alerts admins only when WATCH_LONG/WATCH_SHORT membership changes. Incomplete scans do not trigger watchlist-change alerts.
 - Does not produce entry, stop-loss, take-profit or win-probability values.
 
 ## Structure-based signal candidates
 - The single-timeframe candidate endpoint uses confirmed swing structure and a break-of-structure or liquidity-sweep trigger.
 - Candidate levels are derived from the latest confirmed swing and a fixed 1.8R target. Every result remains CANDIDATE_NOT_LIVE until higher-timeframe confluence and validation gates are complete.
-- The backtest now simulates the same structure trigger as its primary strategy and retains EMA 8/34 only as a comparison baseline.
+- The primary backtest simulates 15M structure triggers filtered by confirmed 1H and 4H trend alignment. Single-timeframe structure and EMA 8/34 are comparison baselines.
 
 ## Prototype backtest
 - API: `GET /api/v1/backtest/run?symbol=XBTUSDTM&limit=500`.
@@ -32,7 +33,7 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 - Reports win rate, profit factor, expectancy in R, net return and maximum drawdown.
 - If stop and target are both touched within one candle, the simulation assumes the stop was hit first.
 - Funding events inside the exit candle are excluded because candle data cannot establish intrabar event ordering.
-- Requires at least 300 candles and reports a fixed-parameter chronological 70/30 in-sample/out-of-sample holdout. The later segment receives 60 prior candles only for indicator warmup; trades begin after the split.
+- Requires at least 300 completed 15M candles and 500 completed 1H/4H candles. Reports a fixed-parameter chronological 70/30 in-sample/out-of-sample holdout for all three strategies. The later segment receives 60 prior 15M candles only for warmup; trades begin after the split.
 - Fewer than 100 trades is marked INSUFFICIENT_SAMPLE. This is a holdout, not a walk-forward optimization; further walk-forward and parameter robustness work remain outstanding.
 
 ## KuCoin live connectivity check
@@ -47,10 +48,10 @@ This read-only script checks active contracts, 15M/1H/4H candles, mark price, cu
 - Polling mode: long polling with `getUpdates`; no public HTTPS hostname is required.
 - Choose exactly one mode. Telegram does not permit webhook and polling to run simultaneously.
 - Numeric admin allowlist is configured in `ADMIN_TELEGRAM_IDS`.
-- Commands: `/start`, `/help`, `/status`, `/signals`, `/scan`, `/users`, `/adduser ID`, `/removeuser ID`, `/subscribe ID DAYS`, `/unsubscribe ID`, `/mysub`, `/settings`.
+- Commands: `/start`, `/help`, `/status`, `/signals`, `/scan`, `/users`, `/adduser ID`, `/removeuser ID`, `/subscribe ID DAYS`, `/unsubscribe ID`, `/mysub`, `/history`, `/settings`.
 - Unknown users are recorded inactive. Administrators explicitly activate accounts and subscriptions.
 - Subscriptions default to 30 days and can be set from 1 to 3650 days; expired subscriptions are denied automatically.
-- SQLite stores user records and admin audit events. Telegram update IDs are deduplicated; failed updates can be retried.
+- SQLite stores user records, admin audit events and complete scan-run payloads with a 10-run Telegram history view. Telegram update IDs are deduplicated; failed updates can be retried.
 
 ## Android / Termux setup
 This mode uses Telegram long polling, so it does not need a domain or public HTTPS URL. The phone must remain powered and Termux must stay alive; Android battery management can still stop background processes.
@@ -69,7 +70,7 @@ This mode uses Telegram long polling, so it does not need a domain or public HTT
    cp .env.example .env
    nano .env
    ```
-4. In `.env`, set `TELEGRAM_BOT_TOKEN`, your numeric `ADMIN_TELEGRAM_IDS`, and optional `MAX_BACKTEST_LEVERAGE=20`. Leave the webhook secret blank when using polling mode.
+4. In `.env`, set `TELEGRAM_BOT_TOKEN`, your numeric `ADMIN_TELEGRAM_IDS`, `SCAN_INTERVAL_SECONDS=300` and optional `MAX_BACKTEST_LEVERAGE=20`. Leave the webhook secret blank when using polling mode.
 5. Start the service:
    ```bash
    tmux new -s adnani
@@ -84,9 +85,11 @@ For reliable 24/7 operation, use an always-on Docker host. Android may suspend T
 ## Docker deployment
 1. Copy `.env.example` to `.env`, then set the Telegram token, webhook secret (webhook mode only) and numeric admin ID.
 2. Build and start the API: `docker compose up -d --build adnani`.
-3. For polling mode, start the additional worker: `docker compose --profile polling up -d telegram-poller`. Do not register a webhook while polling.
-4. For webhook mode, provide a public HTTPS reverse proxy or Cloudflare Tunnel, set `PUBLIC_BASE_URL`, then run `docker compose exec adnani python scripts/register_webhook.py`.
-5. Check `docker compose ps` and `docker compose logs -f adnani`. Back up the named `adnani_data` volume before upgrades.
+3. Start recurring market scans: `docker compose --profile scanner up -d scanner-worker`.
+4. For polling mode, start the Telegram worker: `docker compose --profile polling up -d telegram-poller`. Do not register a webhook while polling.
+5. For webhook mode, provide a public HTTPS reverse proxy or Cloudflare Tunnel, set `PUBLIC_BASE_URL`, then run `docker compose exec adnani python scripts/register_webhook.py`.
+6. For both background workers, enable both profiles: `docker compose --profile scanner --profile polling up -d scanner-worker telegram-poller`.
+7. Check `docker compose ps` and `docker compose logs -f adnani scanner-worker`. Back up the named `adnani_data` volume before upgrades.
 
 Compose binds port 8000 to localhost only. Do not expose it directly to the public internet.
 
@@ -100,7 +103,7 @@ cp .env.example .env
 uvicorn adnani.main:app --host 0.0.0.0 --port 8000
 ```
 
-Configure `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (webhook mode), `ADMIN_TELEGRAM_IDS`, `PUBLIC_BASE_URL`, `DATABASE_URL`, `MAX_BACKTEST_LEVERAGE` and optional `SCAN_MAX_SYMBOLS` in deployment secrets or a private local `.env`. Never commit credentials.
+Configure `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (webhook mode), `ADMIN_TELEGRAM_IDS`, `PUBLIC_BASE_URL`, `DATABASE_URL`, `MAX_BACKTEST_LEVERAGE`, `SCAN_MAX_SYMBOLS` and `SCAN_INTERVAL_SECONDS` in deployment secrets or a private local `.env`. Never commit credentials.
 
 ## Safety and release gates
 - Research timeframes: 4H, 1H and 15M; planned risk is capped at 1%.
