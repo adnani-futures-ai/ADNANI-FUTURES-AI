@@ -1,4 +1,6 @@
+import hashlib
 import json
+import math
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -123,6 +125,70 @@ class Database:
                     updated_at TEXT NOT NULL
                 )
             """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS signal_candidates (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    fingerprint TEXT NOT NULL UNIQUE,
+                    source_scan_id INTEGER NOT NULL REFERENCES scan_runs(id),
+                    symbol TEXT NOT NULL,
+                    timeframe TEXT NOT NULL,
+                    side TEXT NOT NULL CHECK (side IN ('LONG', 'SHORT')),
+                    entry REAL NOT NULL CHECK (entry > 0),
+                    stop_loss REAL NOT NULL CHECK (stop_loss > 0),
+                    take_profit REAL NOT NULL CHECK (take_profit > 0),
+                    risk_reward REAL NOT NULL CHECK (risk_reward > 0),
+                    trigger TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'CANDIDATE_NOT_LIVE',
+                    created_at TEXT NOT NULL
+                )
+            """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS signal_candidate_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    candidate_id INTEGER NOT NULL REFERENCES signal_candidates(id),
+                    event_type TEXT NOT NULL,
+                    details_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL
+                )
+            """)
+            connection.execute("""
+                CREATE TRIGGER IF NOT EXISTS protect_signal_candidate_decision
+                BEFORE UPDATE OF fingerprint, source_scan_id, symbol, timeframe, side,
+                    entry, stop_loss, take_profit, risk_reward, trigger, created_at
+                ON signal_candidates
+                BEGIN
+                    SELECT RAISE(ABORT, 'signal decision fields are immutable');
+                END
+            """)
+            connection.execute("""
+                CREATE TRIGGER IF NOT EXISTS prevent_signal_candidate_delete
+                BEFORE DELETE ON signal_candidates
+                BEGIN
+                    SELECT RAISE(ABORT, 'signal candidates cannot be deleted');
+                END
+            """)
+            connection.execute("""
+                CREATE TRIGGER IF NOT EXISTS prevent_signal_event_update
+                BEFORE UPDATE ON signal_candidate_events
+                BEGIN
+                    SELECT RAISE(ABORT, 'signal events are append-only');
+                END
+            """)
+            connection.execute("""
+                CREATE TRIGGER IF NOT EXISTS prevent_signal_event_delete
+                BEFORE DELETE ON signal_candidate_events
+                BEGIN
+                    SELECT RAISE(ABORT, 'signal events are append-only');
+                END
+            """)
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_signal_candidates_created "
+                "ON signal_candidates(created_at DESC)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_signal_events_candidate "
+                "ON signal_candidate_events(candidate_id, id)"
+            )
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_users_active_subscribed "
                 "ON users(active, subscribed)"
@@ -333,7 +399,111 @@ class Database:
                     now,
                 ),
             )
-            return int(cursor.lastrowid)
+            scan_id = int(cursor.lastrowid)
+            for item in watchlist:
+                if not isinstance(item, dict):
+                    continue
+                candidate = item.get("research_candidate")
+                if not isinstance(candidate, dict):
+                    continue
+                self._insert_signal_candidate(
+                    connection, scan_id, item.get("symbol"), candidate, now
+                )
+            return scan_id
+
+    @staticmethod
+    def _insert_signal_candidate(connection, scan_id, watch_symbol, candidate, now):
+        symbol = candidate.get("symbol") or watch_symbol
+        side = candidate.get("side")
+        timeframe = candidate.get("timeframe", "15m")
+        trigger = candidate.get("trigger", "UNKNOWN")
+        if (
+            not isinstance(symbol, str) or not symbol
+            or side not in ("LONG", "SHORT")
+            or not isinstance(timeframe, str) or not isinstance(trigger, str)
+            or candidate.get("status") != "CANDIDATE_NOT_LIVE"
+        ):
+            return
+        try:
+            entry = float(candidate["entry"])
+            stop = float(candidate["stop_loss"])
+            target = float(candidate["take_profit"])
+            reward_risk = float(candidate["risk_reward"])
+        except (KeyError, TypeError, ValueError):
+            return
+        if not all(math.isfinite(value) and value > 0 for value in
+                   (entry, stop, target, reward_risk)):
+            return
+        if (side == "LONG" and not stop < entry < target) or (
+            side == "SHORT" and not target < entry < stop
+        ):
+            return
+        decision = {
+            "symbol": symbol, "timeframe": timeframe, "side": side,
+            "entry": entry, "stop_loss": stop, "take_profit": target,
+            "risk_reward": reward_risk, "trigger": trigger,
+        }
+        fingerprint = hashlib.sha256(
+            json.dumps(decision, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        cursor = connection.execute(
+            """
+            INSERT OR IGNORE INTO signal_candidates(
+                fingerprint, source_scan_id, symbol, timeframe, side, entry,
+                stop_loss, take_profit, risk_reward, trigger, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CANDIDATE_NOT_LIVE', ?)
+            """,
+            (
+                fingerprint, scan_id, symbol, timeframe, side, entry, stop,
+                target, reward_risk, trigger, now,
+            ),
+        )
+        if cursor.rowcount == 1:
+            candidate_id = int(cursor.lastrowid)
+            connection.execute(
+                """
+                INSERT INTO signal_candidate_events(
+                    candidate_id, event_type, details_json, created_at
+                ) VALUES (?, 'ISSUED', ?, ?)
+                """,
+                (
+                    candidate_id,
+                    json.dumps({"source_scan_id": scan_id}, separators=(",", ":")),
+                    now,
+                ),
+            )
+
+    def get_recent_signal_candidates(self, limit: int = 10) -> list[dict]:
+        if not 1 <= limit <= 100:
+            raise ValueError("Signal candidate history limit must be between 1 and 100")
+        with self.session() as connection:
+            rows = connection.execute(
+                """
+                SELECT c.*, (
+                    SELECT COUNT(*) FROM signal_candidate_events e
+                    WHERE e.candidate_id = c.id
+                ) AS event_count
+                FROM signal_candidates c
+                ORDER BY c.id DESC LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_signal_candidate_events(self, candidate_id: int) -> list[dict]:
+        with self.session() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, candidate_id, event_type, details_json, created_at
+                FROM signal_candidate_events
+                WHERE candidate_id = ? ORDER BY id
+                """,
+                (candidate_id,),
+            ).fetchall()
+        events = [dict(row) for row in rows]
+        for event in events:
+            event["details"] = json.loads(event.pop("details_json"))
+        return events
 
     def get_latest_scan(self) -> dict | None:
         with self.session() as connection:
