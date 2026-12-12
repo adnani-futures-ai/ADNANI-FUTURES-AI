@@ -94,3 +94,14 @@ test("order-book spread validates top-of-book and timestamp freshness",()=>{
   assert.equal(calculateOrderBookSpread({ts:(now-120_000)*1_000_000,bids:[["100","5"]],asks:[["101","4"]]},now).valid,false);
   assert.equal(calculateOrderBookSpread({ts:now*1_000_000,bids:[["101","5"]],asks:[["100","4"]]},now).valid,false);
 });
+
+test("quality gate blocks a highly correlated same-direction exposure",()=>{
+  const result=scoreSignalQuality({
+    direction:"LONG",trends:{"4h":"BULLISH","1h":"BULLISH","15m":"BULLISH"},
+    independentVote:{direction:"LONG"},regime:{regime:"TRENDING"},
+    falseBreakout:{detected:false},relativeVolume:{ratio:2},turnover24h:2_000_000,
+    spreadPct:0.03,riskReward:2,dataAgeSeconds:10,newsRisk:"LOW",correlationRisk:"HIGH"
+  });
+  assert.equal(result.eligible,false);
+  assert.ok(result.hardBlockers.includes("HIGH_CORRELATION"));
+});
