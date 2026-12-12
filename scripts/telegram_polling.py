@@ -9,7 +9,11 @@ from adnani.database import Database
 from adnani.services.telegram import TelegramControlPlane
 
 
-async def process_update(update: dict, bot: TelegramControlPlane, database: Database) -> int | None:
+async def process_update(
+    update: dict,
+    bot: TelegramControlPlane,
+    database: Database,
+) -> int | None:
     if not isinstance(update, dict) or not isinstance(update.get("update_id"), int):
         return None
     update_id = update["update_id"]
@@ -68,7 +72,7 @@ async def run_polling() -> None:
                     next_offset = await process_update(update, bot, database)
                     if next_offset is not None:
                         offset = max(offset or 0, next_offset)
-            except (httpx.HTTPError, RuntimeError, ValueError, sqlite3.Error) as exc:
+            except Exception as exc:
                 print(f"Telegram polling error: {type(exc).__name__}")
                 await asyncio.sleep(5)
 
