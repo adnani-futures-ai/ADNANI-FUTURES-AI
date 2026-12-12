@@ -7,7 +7,7 @@
   "triggers": { "crons": ["*/5 * * * *"] },
   "vars": {
     "ADMIN_TELEGRAM_IDS": "SET_NUMERIC_ADMIN_ID",
-    "TELEGRAM_CHAT_ID": "SET_ADMIN_CHAT_ID"
+    "PUBLIC_BASE_URL": "https://adnani-kucoin-staging.tir140412.workers.dev"
   },
   "d1_databases": [
     {
