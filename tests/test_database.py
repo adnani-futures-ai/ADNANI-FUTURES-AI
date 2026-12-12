@@ -165,3 +165,24 @@ def test_scanner_notification_state_rejects_invalid_status(tmp_path):
     db.initialize()
     with pytest.raises(ValueError):
         db.set_scanner_notification_state({"XBTUSDTM": "NO_CONFLUENCE"})
+
+def test_runtime_scan_settings_use_defaults_and_persist_updates(tmp_path):
+    db = Database(tmp_path / "runtime-settings.sqlite3")
+    db.initialize()
+    assert db.get_runtime_setting("scan_interval_seconds", 300) == 300
+    assert db.get_runtime_setting("scan_max_symbols", 15) == 15
+    db.set_runtime_setting("scan_interval_seconds", 600)
+    db.set_runtime_setting("scan_max_symbols", 25)
+    assert db.get_runtime_setting("scan_interval_seconds", 300) == 600
+    assert db.get_runtime_setting("scan_max_symbols", 15) == 25
+
+
+def test_runtime_scan_settings_enforce_safe_bounds(tmp_path):
+    db = Database(tmp_path / "runtime-bounds.sqlite3")
+    db.initialize()
+    with pytest.raises(ValueError):
+        db.set_runtime_setting("scan_interval_seconds", 10)
+    with pytest.raises(ValueError):
+        db.set_runtime_setting("scan_max_symbols", 100)
+    with pytest.raises(ValueError):
+        db.set_runtime_setting("risk_per_trade_percent", 10)
