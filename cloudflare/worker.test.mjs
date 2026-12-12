@@ -47,19 +47,20 @@ test("analyzeStructure rejects timeframe-specific candle gaps", () => {
   assert.throws(() => analyzeStructure(rows, 15), /discontinuous/);
 });
 
-test("selectContracts keeps only open USDT-settled contracts and caps the universe", () => {
-  const contracts = Array.from({ length: 12 }, (_, i) => ({
+test("selectContracts selects a broad dynamic universe of liquid open USDT-M contracts", () => {
+  const contracts = Array.from({ length: 125 }, (_, i) => ({
     symbol: `COIN${i}USDTM`, quoteCurrency: "USDT", settleCurrency: "USDT",
-    status: "Open", turnoverOf24h: String(100 - i),
+    status: "Open", turnoverOf24h: String(1000 - i),
   }));
-  contracts.push({ symbol: "BTCUSDTM", quoteCurrency: "USDT", settleCurrency: "USDT", status: "Closed", turnoverOf24h: "999" });
-  contracts.push({ symbol: "XBTUSDTM", quoteCurrency: "USDT", settleCurrency: "USDT", turnoverOf24h: "500" });
-  contracts.push({ symbol: "ETHUSDT", quoteCurrency: "USDT", settleCurrency: "USDT", status: "Open", turnoverOf24h: "999" });
+  contracts.push({ symbol: "BTCUSDTM", quoteCurrency: "USDT", settleCurrency: "USDT", status: "Closed", turnoverOf24h: "9999" });
+  contracts.push({ symbol: "ETHUSDT", quoteCurrency: "USDT", settleCurrency: "USDT", status: "Open", turnoverOf24h: "9999" });
   const selected = selectContracts(contracts);
-  assert.equal(selected.length, 10);
-  assert.equal(selected[0].symbol, "XBTUSDTM");
+  assert.equal(selected.length, 100);
+  assert.equal(selected[0].symbol, "COIN0USDTM");
   assert.ok(selected.every((item) => (item.status ?? "Open") === "Open" && item.settleCurrency === "USDT"));
-  assert.ok(selected.some((item) => item.symbol === "COIN0USDTM"));
+  assert.ok(!selected.some((item) => item.symbol === "BTCUSDTM" || item.symbol === "ETHUSDT"));
+  assert.equal(selectContracts(contracts, 75).length, 75);
+  assert.equal(selectContracts(contracts, 10).length, 61);
 });
 
 test("selectContracts rejects malformed contract responses", () => {
