@@ -8,6 +8,12 @@ const TIMEFRAMES = [
   { key: "15m", minutes: 15, granularity: 15 },
 ];
 
+export function shouldNotifyOperationalAlert(row, nowMs = Date.now(), cooldownMs = 15 * 60_000) {
+  if (!row || Number(row.active) !== 1) return true;
+  const last = Date.parse(row.last_notified_at || "");
+  return !Number.isFinite(last) || nowMs - last >= cooldownMs;
+}
+
 function finitePositive(value) {
   const number = Number(value);
   return Number.isFinite(number) && number > 0 ? number : null;
@@ -415,6 +421,26 @@ async function sendAdmin(env, message) {
   }
 }
 
+async function setOperationalAlert(env,key,active,message) {
+  const row=await env.DB.prepare("SELECT active,first_seen_at,last_notified_at FROM ops_alert_state WHERE alert_key=?").bind(key).first();
+  const t=new Date().toISOString();
+  if(active){
+    let notified=false;
+    if(shouldNotifyOperationalAlert(row,Date.now())){
+      try{await sendAdmin(env,message);notified=true;}catch(error){console.error("Operational alert delivery failed",key);}
+    }
+    await env.DB.prepare("INSERT INTO ops_alert_state (alert_key,active,first_seen_at,last_notified_at,resolved_at,updated_at) VALUES (?,1,?,?,NULL,?) ON CONFLICT(alert_key) DO UPDATE SET active=1,first_seen_at=COALESCE(ops_alert_state.first_seen_at,excluded.first_seen_at),last_notified_at=CASE WHEN ?=1 THEN excluded.last_notified_at ELSE ops_alert_state.last_notified_at END,resolved_at=NULL,updated_at=excluded.updated_at")
+      .bind(key,row?.first_seen_at||t,notified?t:(row?.last_notified_at||null),t,notified?1:0).run();
+    return;
+  }
+  if(row?.active){
+    try{
+      await sendAdmin(env,message);
+      await env.DB.prepare("UPDATE ops_alert_state SET active=0,resolved_at=?,updated_at=? WHERE alert_key=? AND active=1").bind(t,t,key).run();
+    }catch(error){console.error("Operational recovery notification failed",key);}
+  }
+}
+
 async function ensureTelegramWebhook(env) {
   if (!env.TELEGRAM_BOT_TOKEN || !env.WEBHOOK_SECRET || !env.PUBLIC_BASE_URL) return;
   const base = String(env.PUBLIC_BASE_URL);
@@ -553,6 +579,10 @@ async function scheduledScan(env) {
   }
   try {
   try { await ensureTelegramWebhook(env); } catch (error) { console.error('Telegram webhook setup failed:', error.message); }
+  const previousCompleted = await env.DB.prepare("SELECT completed_at FROM scan_runs ORDER BY id DESC LIMIT 1").first();
+  if(previousCompleted?.completed_at && Date.now()-Date.parse(previousCompleted.completed_at)>180_000){
+    await setOperationalAlert(env,"stale_market_scan",true,"🚨 هشدار رصد: آخرین بسته اسکن بیش از ۳ دقیقه قدیمی شده است؛ اتصال KuCoin و زمان‌بندی Worker بررسی شود.");
+  }
   const cursorRow = await env.DB.prepare("SELECT next_offset FROM scan_cursor WHERE id=1").first();
   const report = await scanMarket(env,Number(cursorRow?.next_offset||0));
   const incomplete = report.items.some((i) => i.status === "DATA_UNAVAILABLE");
@@ -614,6 +644,8 @@ async function scheduledScan(env) {
     try { await sendAdmin(env, alertText); } catch {}
     try { await notifyWatchSubscribers(env, alertText); } catch {}
   }
+  await setOperationalAlert(env,"scheduled_scan_failure",false,"✅ بازیابی سامانه: اجرای اسکن زمان‌بندی‌شده دوباره موفق شد.");
+  await setOperationalAlert(env,"stale_market_scan",false,"✅ بازیابی رصد: بسته جدید بازار با موفقیت تکمیل شد و داده‌ها تازه هستند.");
   return report;
   } finally {
     await env.DB.prepare("UPDATE scan_locks SET locked_until='1970-01-01T00:00:00.000Z',owner_token=NULL WHERE id=1 AND owner_token=?").bind(ownerToken).run();
@@ -690,6 +722,8 @@ export default {
       const watch = await env.DB.prepare(
         "SELECT COUNT(*) AS count FROM latest_watchlist"
       ).first();
+      const ops = await env.DB.prepare("SELECT COUNT(*) AS count FROM ops_alert_state WHERE active=1").first();
+      const scanAgeSeconds = latest?.completed_at ? Math.max(0,Math.floor((Date.now()-Date.parse(latest.completed_at))/1000)) : null;
       return Response.json({
         ok: true,
         service: "adnani-kucoin-staging",
@@ -698,6 +732,9 @@ export default {
         database: "connected",
         lastScan: latest || null,
         watchlistCount: Number(watch?.count || 0),
+        scanAgeSeconds,
+        scanFresh: scanAgeSeconds !== null && scanAgeSeconds <= 180,
+        activeOperationalAlerts: Number(ops?.count || 0),
       });
     }
     if (request.method === "POST" && url.pathname === "/telegram") {
@@ -716,6 +753,10 @@ export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil((async () => {
       console.log("ADNANI_KUCOIN_CRON_STARTED", event.cron, event.scheduledTime);
+      const scheduledDelayMs=Date.now()-Number(event.scheduledTime||Date.now());
+      if(scheduledDelayMs>90_000){
+        try{await setOperationalAlert(env,"cron_delay",true,"⚠️ تأخیر زمان‌بندی: اجرای Cron بیش از ۹۰ ثانیه دیرتر از زمان برنامه‌ریزی آغاز شد.");}catch{}
+      }
       try {
         const report = await scheduledScan(env);
         console.log("ADNANI_KUCOIN_CRON_COMPLETED", JSON.stringify({
@@ -730,7 +771,7 @@ export default {
         }));
       } catch (error) {
         console.error("ADNANI_KUCOIN_CRON_FAILED", error?.message || String(error));
-        try { await sendAdmin(env, "🚨 ADNANI FUTURES: اجرای اسکن زمان‌بندی‌شده ناموفق بود. وضعیت رصد را بررسی کنید."); } catch {}
+        try { await setOperationalAlert(env,"scheduled_scan_failure",true,"🚨 ADNANI FUTURES: اجرای اسکن زمان‌بندی‌شده ناموفق بود. وضعیت رصد و اتصال KuCoin را بررسی کنید."); } catch {}
       }
     })());
   },
