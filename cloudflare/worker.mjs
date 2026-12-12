@@ -58,6 +58,8 @@ export function analyzeStructure(candles, intervalMinutes = 15) {
   return {
     trend: bullish ? "BULLISH" : bearish ? "BEARISH" : "MIXED",
     close: rows.at(-1).close,
+    lastHigh: rows.at(-1).high,
+    lastLow: rows.at(-1).low,
     swingHigh: lastTwoHighs[1].price,
     swingLow: lastTwoLows[1].price,
   };
@@ -138,6 +140,44 @@ async function candles(symbol, timeframe) {
   return unique.slice(-80);
 }
 
+export function buildSignalSetup(item) {
+  if (!item || !["WATCH_LONG","WATCH_SHORT"].includes(item.status)) return null;
+  const entry = item.status === "WATCH_LONG"
+    ? Number(item.swingHigh) * 1.001
+    : Number(item.swingLow) * 0.999;
+  const stop = item.status === "WATCH_LONG" ? Number(item.swingLow) : Number(item.swingHigh);
+  const risk = Math.abs(entry - stop);
+  const riskPct = risk / entry * 100;
+  if (![entry,stop,risk,riskPct].every(Number.isFinite) || entry <= 0 || stop <= 0 ||
+      risk <= 0 || riskPct < 0.15 || riskPct > 4) return null;
+  const direction = item.status === "WATCH_LONG" ? "LONG" : "SHORT";
+  const target = direction === "LONG" ? entry + 2 * risk : entry - 2 * risk;
+  if (target <= 0) return null;
+  return { direction, entry, stop, target, risk, riskPct };
+}
+
+export function evaluateSignalTransition(signal, candle) {
+  const high = Number(candle?.high), low = Number(candle?.low);
+  if (!Number.isFinite(high) || !Number.isFinite(low) || high < low) return { status: signal.status };
+  const long = signal.direction === "LONG";
+  if (signal.status === "PENDING") {
+    const entered = long ? high >= signal.entry_price : low <= signal.entry_price;
+    if (!entered) return { status: "PENDING" };
+    const stopHit = long ? low <= signal.stop_loss : high >= signal.stop_loss;
+    const targetHit = long ? high >= signal.take_profit_1 : low <= signal.take_profit_1;
+    if (stopHit) return { status: "FINISHED", outcome: "FAILED", realizedR: -1, exitPrice: signal.stop_loss, reason: targetHit ? "entry_stop_and_target_same_candle_stop_assumed" : "entry_and_stop_same_candle" };
+    if (targetHit) return { status: "FINISHED", outcome: "SUCCESS", realizedR: 2, exitPrice: signal.take_profit_1, reason: "entry_and_target_same_candle" };
+    return { status: "STARTED", started: true };
+  }
+  if (signal.status === "STARTED") {
+    const stopHit = long ? low <= signal.stop_loss : high >= signal.stop_loss;
+    const targetHit = long ? high >= signal.take_profit_1 : low <= signal.take_profit_1;
+    if (stopHit) return { status: "FINISHED", outcome: "FAILED", realizedR: -1, exitPrice: signal.stop_loss, reason: targetHit ? "stop_and_target_same_candle_stop_assumed" : "stop_loss_hit" };
+    if (targetHit) return { status: "FINISHED", outcome: "SUCCESS", realizedR: 2, exitPrice: signal.take_profit_1, reason: "take_profit_1_hit" };
+  }
+  return { status: signal.status };
+}
+
 export function validateCandleFreshness(rows, intervalMinutes, now = Date.now()) {
   if (!Array.isArray(rows) || !rows.length) throw new Error("Empty candle history");
   const latest = Number(rows.at(-1)?.timestamp);
@@ -192,6 +232,10 @@ async function scanMarket(env = {}) {
           status: aligned,
           trends: Object.fromEntries(TIMEFRAMES.map((tf, i) => [tf.key, trends[i]])),
           lastPrice: structures[2].close,
+          swingHigh: structures[2].swingHigh,
+          swingLow: structures[2].swingLow,
+          lastHigh: structures[2].lastHigh,
+          lastLow: structures[2].lastLow,
           turnover24h: Number(contract.turnoverOf24h),
         };
       } catch (error) {
@@ -276,12 +320,60 @@ async function persistScan(env, report, status) {
   return runId;
 }
 
+async function updateSignalLedger(env, report, runId) {
+  const changes = [];
+  for (const item of report.items) {
+    if (item.status === "DATA_UNAVAILABLE") continue;
+    const active = await env.DB.prepare(
+      "SELECT * FROM signal_events WHERE symbol=? AND status IN ('MONITORING','PENDING','STARTED') ORDER BY id DESC LIMIT 1"
+    ).bind(item.symbol).first();
+    const candle = { high: item.lastHigh, low: item.lastLow };
+    if (active) {
+      if (active.status === "MONITORING") {
+        if (item.status === (active.direction === "LONG" ? "WATCH_LONG" : "WATCH_SHORT")) {
+          await env.DB.prepare(
+            "UPDATE signal_events SET status='PENDING',source_scan_id=?,updated_at=? WHERE id=? AND status='MONITORING'"
+          ).bind(runId,report.completedAt,active.id).run();
+          changes.push({kind:"ISSUED",signal:{...active,status:"PENDING"}});
+        } else {
+          await env.DB.prepare(
+            "UPDATE signal_events SET status='FINISHED',outcome='NEUTRAL',reason='confluence_lost_before_issue',finished_at=?,updated_at=? WHERE id=? AND status='MONITORING'"
+          ).bind(report.completedAt,report.completedAt,active.id).run();
+        }
+      } else if (active.status === "PENDING" || active.status === "STARTED") {
+        const transition = evaluateSignalTransition(active,candle);
+        if (transition.status !== active.status) {
+          if (transition.status === "STARTED") {
+            await env.DB.prepare(
+              "UPDATE signal_events SET status='STARTED',started_at=?,source_scan_id=?,updated_at=? WHERE id=? AND status='PENDING'"
+            ).bind(report.completedAt,runId,report.completedAt,active.id).run();
+            changes.push({kind:"STARTED",signal:active});
+          } else if (transition.status === "FINISHED") {
+            await env.DB.prepare(
+              "UPDATE signal_events SET status='FINISHED',outcome=?,exit_price=?,realized_r=?,reason=?,finished_at=?,updated_at=? WHERE id=? AND status IN ('PENDING','STARTED')"
+            ).bind(transition.outcome,transition.exitPrice,transition.realizedR,transition.reason,report.completedAt,report.completedAt,active.id).run();
+            changes.push({kind:transition.outcome,signal:active,result:transition});
+          }
+        }
+      }
+      continue;
+    }
+    const setup = buildSignalSetup(item);
+    if (!setup) continue;
+    await env.DB.prepare(
+      "INSERT INTO signal_events (symbol,direction,status,entry_price,stop_loss,take_profit_1,reason,strategy_version,source_scan_id,created_at,updated_at) VALUES (?,?, 'MONITORING',?,?,?,?, 'structure-breakout-2R-v1',?,?,?)"
+    ).bind(item.symbol,setup.direction,setup.entry,setup.stop,setup.target,
+      "سه تایم‌فریم هم‌جهت؛ تأیید اولیه ساختار و انتظار برای تکرار تأیید",runId,report.completedAt,report.completedAt).run();
+  }
+  return changes;
+}
+
 async function scheduledScan(env) {
   try { await ensureTelegramWebhook(env); } catch (error) { console.error('Telegram webhook setup failed:', error.message); }
   const report = await scanMarket(env);
   const incomplete = report.items.some((i) => i.status === "DATA_UNAVAILABLE");
   const previousRun = await env.DB.prepare("SELECT status FROM scan_runs ORDER BY id DESC LIMIT 1").first();
-  await persistScan(env, report, incomplete ? "COMPLETED_WITH_GAPS" : "COMPLETED");
+  const runId = await persistScan(env, report, incomplete ? "COMPLETED_WITH_GAPS" : "COMPLETED");
   if (incomplete) {
     if (previousRun?.status !== "COMPLETED_WITH_GAPS") {
       try { await sendAdmin(env, "⚠️ ADNANI FUTURES: اسکن با نقص داده انجام شد. هشدارهای WATCH برای این چرخه منتشر نشدند."); } catch {}
@@ -290,6 +382,17 @@ async function scheduledScan(env) {
   }
   if (previousRun?.status === "COMPLETED_WITH_GAPS") {
     try { await sendAdmin(env, "✅ ADNANI FUTURES: اسکن بازار دوباره بدون نقص داده تکمیل شد."); } catch {}
+  }
+  const signalChanges = await updateSignalLedger(env,report,runId);
+  for (const change of signalChanges) {
+    const s=change.signal;
+    const text=change.kind==="ISSUED"
+      ? "📣 سیگنال جدید ADNANI FUTURES | KuCoin\n"+s.symbol+" | "+s.direction+"\nورود: "+s.entry_price+"\nحدضرر: "+s.stop_loss+"\nهدف ۲R: "+s.take_profit_1+"\nوضعیت: منتظر فعال‌شدن ورود\nاین هشدار صرفاً تحلیلی است؛ سفارش خودکار اجرا نمی‌شود."
+      : change.kind==="STARTED"
+        ? "🟢 ورود سیگنال فعال شد: "+s.symbol+" | "+s.direction+"\nورود برنامه‌ریزی‌شده: "+s.entry_price+"\nحدضرر: "+s.stop_loss+" | هدف: "+s.take_profit_1
+        : "🏁 نتیجه سیگنال "+s.symbol+": "+(change.kind==="SUCCESS"?"موفق، +2R":change.kind==="FAILED"?"ناموفق، -1R":"خنثی");
+    try { await sendAdmin(env,text); } catch {}
+    if(change.kind==="ISSUED") { try { await notifyWatchSubscribers(env,text); } catch {} }
   }
   const watch = report.items.filter((i) => i.status === "WATCH_LONG" || i.status === "WATCH_SHORT");
   const previous = await env.DB.prepare(
