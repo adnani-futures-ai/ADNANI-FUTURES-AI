@@ -169,8 +169,8 @@ async def main(symbol: str) -> int:
     report = {
         "symbol": symbol,
         "method": (
-            "Three chronological rolling out-of-sample folds; "
-            "60 prior candles are warmup only."
+            "Three chronological ten-day rolling out-of-sample folds; "
+            "120 prior candles are warmup only."
         ),
         "data": {
             "15m_completed_candles": len(candles),
@@ -193,8 +193,8 @@ async def main(symbol: str) -> int:
             else "REQUIRES_INDEPENDENT_REPLICATION"
         ),
         "limitations": [
-            "At most 500 recent candles are available per timeframe in this script.",
-            "Three folds over a short recent window do not cover multiple market regimes.",
+            "The 32-day recent sample may not include multiple independent market regimes.",
+            "Three ten-day folds are still a limited research sample, not a long-term validation window.",
             "Funding uses completed-candle-close proxy prices, not exact historical mark prices.",
             "Parameter grid is sensitivity analysis, not a fitted or "
             "optimized parameter selection.",
