@@ -1,4 +1,4 @@
-from __future__ import annotations
+import asyncio
 
 from adnani.database import Database
 from adnani.services.kucoin import KuCoinPublicMarketData
@@ -7,7 +7,7 @@ from adnani.services.kucoin import KuCoinPublicMarketData
 class PaperTradeMonitor:
     """Read-only KuCoin observer for the SQLite paper-candidate lifecycle.
 
-    This service never submits orders. A deployment scheduler must call run_once()
+    This service never submits orders. The scanner worker calls run_once()
     periodically; constructing the service does not start background work.
     """
 
@@ -15,9 +15,24 @@ class PaperTradeMonitor:
         self,
         database: Database,
         provider: KuCoinPublicMarketData | None = None,
+        concurrency: int = 4,
     ):
+        if concurrency < 1:
+            raise ValueError("Paper monitor concurrency must be positive")
         self.database = database
         self.provider = provider or KuCoinPublicMarketData()
+        self.semaphore = asyncio.Semaphore(concurrency)
+
+    async def _mark_price(self, symbol: str) -> dict:
+        async with self.semaphore:
+            quote = await self.provider.mark_price(symbol)
+        if not isinstance(quote, dict) or quote.get("symbol") != symbol:
+            raise ValueError("KuCoin mark-price symbol mismatch")
+        return quote
+
+    async def _candles(self, symbol: str, timeframe: str) -> list[dict]:
+        async with self.semaphore:
+            return await self.provider.candles(symbol, timeframe, 80)
 
     async def run_once(self, limit: int = 100) -> dict:
         if not 1 <= limit <= 100:
@@ -29,50 +44,74 @@ class PaperTradeMonitor:
         ambiguous = 0
         unavailable = []
 
-        # Only candidates without a paper entry need a fresh mark-price check.
-        for candidate in candidates:
-            if candidate["status"] != "CANDIDATE_NOT_LIVE":
+        # A single mark-price request per symbol can update every pending
+        # candidate for that symbol. Bound concurrency to protect public API limits.
+        pending_symbols = sorted({
+            item["symbol"] for item in candidates
+            if item["status"] == "CANDIDATE_NOT_LIVE"
+        })
+        mark_results = await asyncio.gather(
+            *(self._mark_price(symbol) for symbol in pending_symbols),
+            return_exceptions=True,
+        )
+        for symbol, result in zip(pending_symbols, mark_results):
+            if isinstance(result, Exception):
+                unavailable.append({
+                    "symbol": symbol,
+                    "reason": type(result).__name__,
+                })
                 continue
-            symbol = candidate["symbol"]
             try:
-                quote = await self.provider.mark_price(symbol)
-                if quote.get("symbol") != symbol:
-                    raise ValueError("KuCoin mark-price symbol mismatch")
                 entry_touches += self.database.record_candidate_entry_touch(
-                    symbol, quote["mark_price"]
+                    symbol, result["mark_price"]
                 )
             except Exception as exc:
                 unavailable.append({
-                    "candidate_id": candidate["id"],
                     "symbol": symbol,
                     "reason": type(exc).__name__,
                 })
 
-        # Refresh after entry-touch updates, then inspect completed candles only.
+        # Refresh statuses after entry checks. Fetch each symbol/timeframe
+        # candle set once, then apply it independently to all matching candidates.
         candidates = self.database.get_recent_signal_candidates(limit)
+        groups: dict[tuple[str, str], list[dict]] = {}
         for candidate in candidates:
-            if candidate["status"] != "PAPER_ENTRY_TOUCHED":
-                continue
-            try:
-                candles = await self.provider.candles(
-                    candidate["symbol"], candidate["timeframe"], 80
-                )
-                for candle in candles:
-                    status = self.database.evaluate_paper_candidate_candle(
-                        candidate["id"], candle
-                    )
-                    if status in ("PAPER_TP_HIT", "PAPER_SL_HIT"):
-                        terminal += 1
-                        break
-                    if status == "PAPER_AMBIGUOUS":
-                        ambiguous += 1
-                        break
-            except Exception as exc:
+            if candidate["status"] == "PAPER_ENTRY_TOUCHED":
+                key = (candidate["symbol"], candidate["timeframe"])
+                groups.setdefault(key, []).append(candidate)
+
+        group_keys = sorted(groups)
+        candle_results = await asyncio.gather(
+            *(self._candles(symbol, timeframe) for symbol, timeframe in group_keys),
+            return_exceptions=True,
+        )
+        for key, result in zip(group_keys, candle_results):
+            symbol, timeframe = key
+            if isinstance(result, Exception):
                 unavailable.append({
-                    "candidate_id": candidate["id"],
-                    "symbol": candidate["symbol"],
-                    "reason": type(exc).__name__,
+                    "symbol": symbol,
+                    "timeframe": timeframe,
+                    "reason": type(result).__name__,
                 })
+                continue
+            for candidate in groups[key]:
+                try:
+                    for candle in result:
+                        status = self.database.evaluate_paper_candidate_candle(
+                            candidate["id"], candle
+                        )
+                        if status in ("PAPER_TP_HIT", "PAPER_SL_HIT"):
+                            terminal += 1
+                            break
+                        if status == "PAPER_AMBIGUOUS":
+                            ambiguous += 1
+                            break
+                except Exception as exc:
+                    unavailable.append({
+                        "candidate_id": candidate["id"],
+                        "symbol": symbol,
+                        "reason": type(exc).__name__,
+                    })
 
         return {
             "observed_candidates": len(candidates),
