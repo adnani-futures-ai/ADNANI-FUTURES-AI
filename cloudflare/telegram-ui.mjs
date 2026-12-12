@@ -203,7 +203,7 @@ async function signalDashboard(env,chat,keyboard,isAdminUser=false) {
     "🟢 شروع‌شده: "+fmt(byStatus.STARTED)+"\n"+
     "🏁 پایان‌یافته: "+fmt(byStatus.FINISHED)+"\n"+
     "✅ موفق: "+fmt(byOutcome.SUCCESS)+"\n"+
-    "❌ ناموفق: "+fmt(byOutcome.FAILED)+"\n"+
+    "❌ ناموفق: "+fmt(byOutcome.FAILED)+"\n"+"⚠️ بی‌اعتبار/خنثی: "+fmt(byOutcome.NEUTRAL)+"\n"+
     "📨 کل سیگنال‌های صادرشده: "+fmt(total?.n)+"\n\n"+
     "📈 نسبت سود به ضرر (Profit Factor): "+pf+"\n"+
     "خالص عملکرد: "+Number(perf?.net_r||0).toFixed(2)+"R"+
