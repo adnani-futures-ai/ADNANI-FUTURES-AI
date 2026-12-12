@@ -268,6 +268,7 @@ async def test_admin_can_verify_public_kucoin_endpoints(tmp_path):
     })
     report = bot.send_message.await_args.args[1]
     assert "کندل 15M" in report
+    assert "فاندینگ جاری: 0.0001" in report
     assert "سوابق فاندینگ 24h" in report
     assert "دفتر سفارش" in report
     assert "معاملات اخیر" in report
