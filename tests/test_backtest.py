@@ -213,6 +213,7 @@ def test_price_structure_backtest_uses_confirmed_swing_breaks():
     assert all(trade["side"] == "LONG" for trade in result["trade_history"])
     assert all(trade["signal_trigger"] for trade in result["trade_history"])
 
+
 def _timeframe_wave(
     count: int,
     interval_ms: int,
@@ -291,6 +292,7 @@ def test_multi_timeframe_backtest_fails_without_higher_timeframes():
             expected_interval_ms=900_000,
             strategy="multi_timeframe_structure",
         )
+
 
 def test_multi_timeframe_backtest_does_not_use_future_higher_timeframe_bars():
     base_start = 1_700_000_000_000
