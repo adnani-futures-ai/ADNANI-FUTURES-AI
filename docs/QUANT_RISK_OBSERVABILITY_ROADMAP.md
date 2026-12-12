@@ -24,6 +24,15 @@ Correlation is computed from aligned 1H returns against active signals and earli
 
 News risk is not inferred from price data. An optional FinanceCalendar economic-calendar adapter is implemented: it requests high-impact US/EU/GB macro events, validates the complete response and UTC timestamps, caches events in D1, and re-evaluates the 30-minute pre/post-event window on every scan. Cache refresh is every 8 hours (three requests/day, about 90/month) to stay within the documented Free Developer allowance. The provider covers scheduled macro/central-bank releases, not unplanned crypto-specific incidents. Its API key is read only from the Cloudflare Secret `FINANCE_CALENDAR_API_KEY`; no key has been created or configured in this repository. Until that secret is configured, the system falls back to the audited administrator-reviewed state: LOW expires after 30 minutes, HIGH/CRITICAL after 60 minutes, and UNKNOWN blocks new signal issuance. The provider's event source fields are retained for attribution.
 
+### Configure the optional economic calendar secret
+
+1. Create/verify a FinanceCalendar account and request a Free Developer API key using the provider's [API guide](https://www.financecalendar.com/api/) and [quickstart](https://www.financecalendar.com/api/cli/).
+2. In Cloudflare, open Workers & Pages → `adnani-kucoin-staging` → Settings → Variables and Secrets.
+3. Add a **Secret** named `FINANCE_CALENDAR_API_KEY` and paste the key directly into Cloudflare. Do not send it in Telegram/ChatGPT and do not commit it to Git.
+4. The Worker reads the secret at runtime. If it is absent or invalid, news risk remains UNKNOWN or uses a still-valid manual administrator override; it never silently assumes LOW.
+5. The Free Developer schedule allowance is documented as up to 10 successful responses/day and 100/month, with up to 20 events over the next seven UTC days. The 8-hour cache is designed for roughly 3 refreshes/day (about 90/month). Confirm the provider's current allowance and terms in its account before enabling.
+
+
 The backtest walk-forward report now includes deterministic circular moving-block bootstrap confidence intervals for expectancy and win rate when at least 30 trades are available; smaller samples deliberately return no interval. The signal dashboard includes win rate (excluding neutral outcomes), expectancy, realized R, Profit Factor, maximum drawdown in R, average recorded quality score, regime breakdown and the latest batch's top quality-rejection reasons. Separate read-only reports group closed outcomes by symbol and strategy; rate/Profit Factor are labelled insufficient below 30 closed outcomes. It clearly states that R results exclude fees, funding and slippage.
 
 The WATCH notification helper now counts successful deliveries separately from attempts, fixing the previous overcount when Telegram delivery failed. A persisted operational-alert ledger now deduplicates scheduled-scan failures, cron delays, stale-scan warnings and strategy-performance degradation with a 15-minute repeat-notification cooldown and recovery notices. The health endpoint reports scan age, freshness and active operational-alert count.
