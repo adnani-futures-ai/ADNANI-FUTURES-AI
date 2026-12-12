@@ -15,9 +15,9 @@ This work is isolated on `feature/quant-risk-observability`, based on the curren
 - A signal-quality score with explicit reasons and hard blockers.
 - News-risk window evaluation over a supplied event feed. Missing feed is UNKNOWN, never silently treated as safe.
 - Position-risk sizing as a calculation only. It reports risk budget, notional, margin estimate and quantity; it cannot place an order.
-- Return-series correlation to identify potentially duplicated exposures.
+- Return-series correlation to identify potentially duplicated exposures.\n- A validated top-of-book spread calculator that rejects stale, crossed or malformed snapshots.
 
-The quality gate requires complete evidence. Missing spread, news, freshness or other required evidence cannot be interpreted as a positive score. The engine is not yet connected to production signal issuance because the current Worker does not yet supply a verified order-book spread or a trusted economic-news feed. Wiring an incomplete data source into a live decision would create false confidence.
+The quality gate requires complete evidence. Missing spread, news, freshness or other required evidence cannot be interpreted as a positive score. The staging branch now fetches a depth-20 KuCoin order-book snapshot only for candidates whose three timeframe structures align, validates snapshot freshness and spread, and stores quality/context fields in the scan ledger. Signal issuance is gated on the complete quality result. News risk is deliberately not inferred from price data: it is an administrator-reviewed state with expiry (LOW expires after 30 minutes; HIGH/CRITICAL after 60 minutes; UNKNOWN blocks new signal issuance). The Telegram administrator panel exposes this state and audits changes. This is a safe interim control, not an automated news feed. A trusted calendar/news provider remains a later integration requirement.
 
 ## Next integration phases
 
