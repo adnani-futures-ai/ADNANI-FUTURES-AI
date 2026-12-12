@@ -9,6 +9,19 @@ class Settings(BaseSettings):
     admin_telegram_ids: str = ""
     risk_per_trade_percent: float = 1.0
 
+    @property
+    def admin_ids(self) -> set[int]:
+        values = set()
+        for raw in self.admin_telegram_ids.split(","):
+            item = raw.strip()
+            if not item:
+                continue
+            try:
+                values.add(int(item))
+            except ValueError as exc:
+                raise ValueError("ADMIN_TELEGRAM_IDS must contain comma-separated integers") from exc
+        return values
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 

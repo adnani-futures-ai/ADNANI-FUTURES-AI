@@ -13,6 +13,14 @@ Clean-room, signal-only cryptocurrency futures research platform.
 - Recent public trades: `GET /api/v1/trade/history` (latest 100).
 - KuCoin contract symbols use forms such as `XBTUSDTM` and `ETHUSDTM`. Do not use spot-market symbols or symbols from other exchanges.
 
+## Telegram control plane
+- Webhook endpoint: `POST /api/v1/telegram/webhook`.
+- Verify Telegram's `X-Telegram-Bot-Api-Secret-Token` header using `TELEGRAM_WEBHOOK_SECRET`.
+- Only numeric IDs in `ADMIN_TELEGRAM_IDS` are authorized.
+- Initial commands: `/start`, `/help`, `/status`, `/scan`, `/signals`, `/settings`.
+- The initial menu is read-only. Scan execution and runtime setting changes are intentionally disabled until their services and audit controls are implemented.
+- Configure `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` and comma-separated `ADMIN_TELEGRAM_IDS` as deployment secrets. Never commit real values.
+
 ## Market-data interpretation
 - Order-book imbalance is calculated from the returned snapshot's visible contract sizes only.
 - Recent-trade delta is calculated from the returned sample of up to 100 public trades only.
