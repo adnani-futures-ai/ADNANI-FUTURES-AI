@@ -1,0 +1,262 @@
+const KUCOIN = "https://api-futures.kucoin.com";
+const TIMEFRAMES = [
+  { key: "4h", minutes: 240, granularity: 240 },
+  { key: "1h", minutes: 60, granularity: 60 },
+  { key: "15m", minutes: 15, granularity: 15 },
+];
+
+function finitePositive(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : null;
+}
+
+export function analyzeStructure(candles) {
+  if (!Array.isArray(candles) || candles.length < 30) {
+    throw new Error("At least 30 completed candles are required");
+  }
+  const rows = candles.map((c) => ({
+    timestamp: Number(c.timestamp),
+    high: finitePositive(c.high),
+    low: finitePositive(c.low),
+    close: finitePositive(c.close),
+  }));
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (!Number.isFinite(row.timestamp) || !row.high || !row.low || !row.close ||
+        row.high < Math.max(row.low, row.close) || row.low > Math.min(row.high, row.close)) {
+      throw new Error("Malformed candle data");
+    }
+    if (i && (row.timestamp <= rows[i - 1].timestamp ||
+        row.timestamp - rows[i - 1].timestamp > 1.5 * 60 * 60 * 1000 * 4)) {
+      throw new Error("Unordered or discontinuous candle history");
+    }
+  }
+
+  const highs = [];
+  const lows = [];
+  for (let i = 2; i < rows.length - 2; i += 1) {
+    const high = rows[i].high;
+    const low = rows[i].low;
+    if ([rows[i - 2], rows[i - 1], rows[i + 1], rows[i + 2]].every((r) => high > r.high)) {
+      highs.push({ index: i, price: high });
+    }
+    if ([rows[i - 2], rows[i - 1], rows[i + 1], rows[i + 2]].every((r) => low < r.low)) {
+      lows.push({ index: i, price: low });
+    }
+  }
+  const lastTwoHighs = highs.slice(-2);
+  const lastTwoLows = lows.slice(-2);
+  if (lastTwoHighs.length < 2 || lastTwoLows.length < 2) {
+    return { trend: "MIXED", close: rows.at(-1).close, swingHigh: null, swingLow: null };
+  }
+  const bullish = lastTwoHighs[1].price > lastTwoHighs[0].price &&
+    lastTwoLows[1].price > lastTwoLows[0].price;
+  const bearish = lastTwoHighs[1].price < lastTwoHighs[0].price &&
+    lastTwoLows[1].price < lastTwoLows[0].price;
+  return {
+    trend: bullish ? "BULLISH" : bearish ? "BEARISH" : "MIXED",
+    close: rows.at(-1).close,
+    swingHigh: lastTwoHighs[1].price,
+    swingLow: lastTwoLows[1].price,
+  };
+}
+
+async function kucoin(path, params = {}) {
+  const url = new URL(KUCOIN + path);
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, String(value));
+  const response = await fetch(url, { signal: AbortSignal.timeout(12000) });
+  if (!response.ok) throw new Error(`KuCoin HTTP ${response.status}`);
+  const payload = await response.json();
+  if (payload?.code !== "200000") throw new Error("KuCoin API returned an unsuccessful response");
+  return payload.data;
+}
+
+async function candles(symbol, timeframe) {
+  const now = Date.now();
+  const intervalMs = timeframe.minutes * 60_000;
+  const end = Math.floor(now / intervalMs) * intervalMs;
+  const start = end - intervalMs * 90;
+  const data = await kucoin("/api/v1/kline/query", {
+    symbol,
+    granularity: timeframe.granularity,
+    from: start,
+    to: end - 1,
+  });
+  if (!Array.isArray(data) || data.length < 30) throw new Error("Insufficient candle history");
+  const parsed = data.map((r) => {
+    if (!Array.isArray(r) || r.length < 6) throw new Error("Malformed candle row");
+    let timestamp = Number(r[0]);
+    if (timestamp < 100_000_000_000) timestamp *= 1000;
+    return { timestamp, open: Number(r[1]), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]), volume: Number(r[5]) };
+  }).filter((r) => r.timestamp + intervalMs <= now)
+    .sort((a, b) => a.timestamp - b.timestamp);
+  const unique = [];
+  for (const row of parsed) {
+    if (unique.length && row.timestamp === unique.at(-1).timestamp) {
+      if (JSON.stringify(row) !== JSON.stringify(unique.at(-1))) throw new Error("Conflicting duplicate candles");
+      continue;
+    }
+    unique.push(row);
+  }
+  if (unique.length < 30) throw new Error("Insufficient completed candles");
+  for (let i = 1; i < unique.length; i += 1) {
+    if (unique[i].timestamp - unique[i - 1].timestamp > intervalMs * 1.5) {
+      throw new Error("Candle history contains gaps");
+    }
+  }
+  return unique.slice(-80);
+}
+
+async function scanMarket() {
+  const contracts = await kucoin("/api/v1/contracts/active");
+  if (!Array.isArray(contracts)) throw new Error("Malformed active-contract response");
+  const universe = contracts.filter((c) =>
+    c && typeof c.symbol === "string" && /^[A-Z0-9]+USDTM$/.test(c.symbol) &&
+    c.quoteCurrency === "USDT" && c.settleCurrency === "USDT" && c.status === "Open" &&
+    finitePositive(c.turnoverOf24h)
+  ).sort((a, b) => Number(b.turnoverOf24h) - Number(a.turnoverOf24h)).slice(0, 12);
+
+  const results = await Promise.all(universe.map(async (contract) => {
+    try {
+      const structures = await Promise.all(TIMEFRAMES.map(async (tf) =>
+        analyzeStructure(await candles(contract.symbol, tf))
+      ));
+      const trends = structures.map((s) => s.trend);
+      const aligned = trends.every((v) => v === "BULLISH") ? "WATCH_LONG" :
+        trends.every((v) => v === "BEARISH") ? "WATCH_SHORT" : "NO_CONFLUENCE";
+      return {
+        symbol: contract.symbol,
+        status: aligned,
+        trends: Object.fromEntries(TIMEFRAMES.map((tf, i) => [tf.key, trends[i]])),
+        lastPrice: structures[2].close,
+        turnover24h: Number(contract.turnoverOf24h),
+      };
+    } catch (error) {
+      return { symbol: contract.symbol, status: "DATA_UNAVAILABLE", reason: error.message };
+    }
+  }));
+  return { scanned: universe.length, items: results, completedAt: new Date().toISOString() };
+}
+
+function adminIds(env) {
+  return new Set(String(env.ADMIN_TELEGRAM_IDS || "").split(",").map((v) => v.trim()).filter(Boolean));
+}
+
+async function telegram(env, method, payload = {}) {
+  if (!env.TELEGRAM_BOT_TOKEN) throw new Error("Telegram bot token is not configured");
+  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(12000),
+  });
+  const result = await response.json();
+  if (!response.ok || !result.ok) throw new Error("Telegram API request failed");
+  return result.result;
+}
+
+async function sendAdmin(env, message) {
+  if (!env.TELEGRAM_CHAT_ID) return;
+  await telegram(env, "sendMessage", {
+    chat_id: env.TELEGRAM_CHAT_ID,
+    text: message,
+    disable_web_page_preview: true,
+  });
+}
+
+async function persistScan(env, report) {
+  const insert = await env.DB.prepare(
+    "INSERT INTO scan_runs (completed_at, scanned_count, status) VALUES (?, ?, ?)"
+  ).bind(report.completedAt, report.scanned, "COMPLETED").run();
+  const runId = insert.meta.last_row_id;
+  for (const item of report.items) {
+    await env.DB.prepare(
+      "INSERT INTO scan_items (run_id, symbol, status, trends_json, last_price, turnover_24h, reason) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    ).bind(runId, item.symbol, item.status, JSON.stringify(item.trends || {}),
+      item.lastPrice ?? null, item.turnover24h ?? null, item.reason ?? null).run();
+  }
+  return runId;
+}
+
+async function scheduledScan(env) {
+  const report = await scanMarket();
+  await persistScan(env, report);
+  const watch = report.items.filter((i) => i.status === "WATCH_LONG" || i.status === "WATCH_SHORT");
+  const previous = await env.DB.prepare(
+    "SELECT symbol, status FROM latest_watchlist ORDER BY symbol"
+  ).all();
+  const oldSet = new Set((previous.results || []).map((r) => `${r.symbol}:${r.status}`));
+  const newSet = new Set(watch.map((r) => `${r.symbol}:${r.status}`));
+  const changes = [...newSet].filter((x) => !oldSet.has(x));
+  await env.DB.prepare("DELETE FROM latest_watchlist").run();
+  for (const item of watch) {
+    await env.DB.prepare("INSERT INTO latest_watchlist (symbol, status, updated_at) VALUES (?, ?, ?)")
+      .bind(item.symbol, item.status, report.completedAt).run();
+  }
+  if (changes.length) {
+    const lines = watch.filter((i) => changes.includes(`${i.symbol}:${i.status}`))
+      .map((i) => `${i.symbol}: ${i.status}`).join("\n");
+    await sendAdmin(env, `ADNANI FUTURES | KuCoin\nتغییر فهرست پایش\n${lines}\n\nصرفاً WATCH، بدون ورود یا اجرای معامله.`);
+  }
+  return report;
+}
+
+async function command(update, env) {
+  const message = update?.message;
+  if (!message?.text || !message.from?.id) return;
+  const chatId = String(message.chat?.id ?? "");
+  const senderId = String(message.from.id);
+  if (!adminIds(env).has(senderId)) {
+    await telegram(env, "sendMessage", { chat_id: chatId, text: "دسترسی مجاز نیست." });
+    return;
+  }
+  const cmd = message.text.trim().split(/\s+/)[0].split("@")[0].toLowerCase();
+  if (cmd === "/start" || cmd === "/help") {
+    await telegram(env, "sendMessage", {
+      chat_id: chatId,
+      text: "مرکز فرماندهی ADNANI FUTURES\n/status وضعیت سامانه\n/scan اجرای اسکن\n/history آخرین اسکن‌ها\n\nفقط داده عمومی KuCoin و هشدار WATCH؛ هیچ معامله‌ای اجرا نمی‌شود.",
+    });
+  } else if (cmd === "/status") {
+    const row = await env.DB.prepare("SELECT completed_at, scanned_count FROM scan_runs ORDER BY id DESC LIMIT 1").first();
+    await telegram(env, "sendMessage", { chat_id: chatId, text: row ?
+      `آخرین اسکن: ${row.completed_at}\nتعداد نمادها: ${row.scanned_count}` :
+      "هنوز اسکن ذخیره‌شده‌ای وجود ندارد." });
+  } else if (cmd === "/scan") {
+    await telegram(env, "sendMessage", { chat_id: chatId, text: "اسکن KuCoin شروع شد؛ نتیجه پس از تکمیل ارسال می‌شود." });
+    const report = await scheduledScan(env);
+    const lines = report.items.filter((i) => i.status.startsWith("WATCH_"))
+      .map((i) => `${i.symbol}: ${i.status}`);
+    await telegram(env, "sendMessage", { chat_id: chatId, text: lines.length ?
+      lines.join("\n") + "\n\nصرفاً پایش، نه سیگنال ورود." : "مورد واجد شرایطی برای WATCH پیدا نشد." });
+  } else if (cmd === "/history") {
+    const rows = await env.DB.prepare("SELECT completed_at, scanned_count, status FROM scan_runs ORDER BY id DESC LIMIT 5").all();
+    const lines = (rows.results || []).map((r) => `${r.completed_at} | ${r.scanned_count} | ${r.status}`);
+    await telegram(env, "sendMessage", { chat_id: chatId, text: lines.join("\n") || "تاریخچه‌ای ثبت نشده است." });
+  } else {
+    await telegram(env, "sendMessage", { chat_id: chatId, text: "فرمان شناخته نشد. /help را بفرست." });
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === "/health") {
+      return Response.json({ ok: true, service: "adnani-kucoin-staging", exchange: "kucoin-classic-futures-usdtm", mode: "signal-only" });
+    }
+    if (request.method === "POST" && url.pathname === "/telegram") {
+      if (!env.WEBHOOK_SECRET || request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.WEBHOOK_SECRET) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+      try {
+        await command(await request.json(), env);
+        return Response.json({ ok: true });
+      } catch {
+        return Response.json({ ok: false }, { status: 500 });
+      }
+    }
+    return new Response("Not found", { status: 404 });
+  },
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(scheduledScan(env));
+  },
+};
