@@ -168,6 +168,26 @@ export function calculatePositionRisk({ equity, riskPct, entry, stop, maxLeverag
     stopDistancePct: stopDistancePct * 100, maxLossAtStop: riskBudget, leverageIsInformational: true };
 }
 
+
+export function calculateOrderBookSpread(snapshot, nowMs = Date.now()) {
+  const bids = snapshot?.bids, asks = snapshot?.asks;
+  const rawTimestamp = Number(snapshot?.ts);
+  const timestampMs = rawTimestamp > 100_000_000_000_000 ? rawTimestamp / 1_000_000 : rawTimestamp;
+  if (!Array.isArray(bids) || !Array.isArray(asks) || !bids.length || !asks.length ||
+      !Number.isFinite(timestampMs) || timestampMs <= 0 ||
+      timestampMs > nowMs + 5_000 || nowMs - timestampMs > 60_000) {
+    return { valid: false, spreadPct: null, reason: "stale_or_malformed_order_book" };
+  }
+  const bid = Number(bids[0]?.[0]), ask = Number(asks[0]?.[0]);
+  if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask <= bid) {
+    return { valid: false, spreadPct: null, reason: "crossed_or_invalid_order_book" };
+  }
+  const mid = (bid + ask) / 2;
+  return { valid: true, bestBid: bid, bestAsk: ask, midPrice: mid,
+    spread: ask - bid, spreadPct: (ask - bid) / mid * 100,
+    timestampMs, ageSeconds: Math.max(0, (nowMs - timestampMs) / 1000) };
+}
+
 export function calculateCorrelation(leftRows, rightRows, lookback = 30) {
   const left = validCandles(leftRows, lookback + 1);
   const right = validCandles(rightRows, lookback + 1);
