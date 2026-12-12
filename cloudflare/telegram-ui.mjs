@@ -61,15 +61,17 @@ async function register(env,m) {
   if (adminSet(env).has(id)) await env.DB.prepare("INSERT OR IGNORE INTO bot_admins (telegram_user_id,chat_id,claimed_at) VALUES (?,?,?)").bind(id,chat,t).run();
 }
 async function status(env,chat,keyboard) {
-  const r=await env.DB.prepare("SELECT completed_at,scanned_count,eligible_count,status FROM scan_runs ORDER BY id DESC LIMIT 1").first();
+  const r=await env.DB.prepare("SELECT completed_at,scanned_count,eligible_count,universe_count,batch_offset,status FROM scan_runs ORDER BY id DESC LIMIT 1").first();
   const w=await env.DB.prepare("SELECT COUNT(*) AS n FROM latest_watchlist").first();
   const ts=r ? Date.parse(r.completed_at) : NaN, age=Number.isFinite(ts) ? Math.max(0,Math.floor((Date.now()-ts)/60000)) : null;
-  const fresh=!!r && r.status==="COMPLETED" && age!==null && age<=8;
-  const next=Number.isFinite(ts) ? new Date(Math.ceil((Date.now()+1)/300000)*300000).toISOString() : "پس از اولین اسکن";
-  await send(env,chat,"📡 وضعیت رصد KuCoin Futures\n"+(!r ? "⚪ هنوز اسکن ثبت نشده" : fresh ? "🟢 فعال و به‌روز" : "🟠 داده قدیمی یا دارای وقفه")+
-    "\nآخرین اسکن: "+(r?.completed_at || "نامشخص")+"\nسن داده: "+(age===null ? "نامشخص" : age+" دقیقه")+
-    "\nکل قراردادهای واجد شرایط: "+(r?.eligible_count ?? r?.scanned_count ?? 0)+"\nنمادهای بررسی‌شده: "+(r?.scanned_count ?? 0)+"\nموارد WATCH: "+(w?.n ?? 0)+
-    "\nبررسی بعدی مورد انتظار: "+next+"\nبرنامه اسکن هر ۵ دقیقه است؛ این سامانه استریم لحظه‌ای دائمی نیست.",keyboard);
+  const fresh=!!r && r.status==="COMPLETED" && age!==null && age<=3;
+  const next=Number.isFinite(ts) ? new Date(Math.ceil((Date.now()+1)/60000)*60000).toISOString() : "پس از اولین اسکن";
+  const universe=Number(r?.universe_count||100),batch=Number(r?.scanned_count||0),minutes=Math.ceil(universe/10);
+  await send(env,chat,"📡 وضعیت رصد KuCoin Futures\n"+(!r ? "⚪ هنوز اسکن ثبت نشده" : fresh ? "🟢 فعال و به‌روز" : "🟠 بسته اخیر دارای خطا یا داده قدیمی")+
+    "\nآخرین بسته: "+(r?.completed_at || "نامشخص")+"\nسن داده: "+(age===null ? "نامشخص" : age+" دقیقه")+
+    "\nقراردادهای واجد شرایط: "+(r?.eligible_count ?? 0)+"\nیونیورس منتخب: "+universe+" قرارداد\nنمادهای این بسته: "+batch+
+    " (شروع از ردیف "+(Number(r?.batch_offset||0)+1)+")\nچرخش کامل یونیورس: حدود "+minutes+" دقیقه\nموارد WATCH فعلی: "+(w?.n ?? 0)+
+    "\nبسته بعدی مورد انتظار: "+next+"\nاسکن بسته‌ای هر دقیقه انجام می‌شود؛ این سامانه استریم لحظه‌ای دائمی نیست.",keyboard);
 }
 async function plans(env,chat,userId) {
   const r=await env.DB.prepare("SELECT id,title,description,price_minor,currency,duration_days FROM subscription_plans WHERE is_active=1 ORDER BY price_minor,id").all();
