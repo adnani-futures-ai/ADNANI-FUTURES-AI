@@ -501,8 +501,16 @@ class TelegramControlPlane:
                     "⚠️ آزمایشی و تأییدنشده؛ هیچ سفارش یا معامله واقعی اجرا نمی‌شود.",
                     "قیمت‌های Enter/Stop/Take پس از ثبت قابل تغییر نیستند.",
                 ]
+                status_labels = {
+                    "CANDIDATE_NOT_LIVE": "در انتظار ورود",
+                    "PAPER_ENTRY_TOUCHED": "معامله فرضی فعال",
+                    "PAPER_TP_HIT": "هدف فرضی ثبت شد",
+                    "PAPER_SL_HIT": "حدضرر فرضی ثبت شد",
+                    "PAPER_AMBIGUOUS": "نتیجه مبهم، بدون امتیازدهی",
+                }
                 for candidate in candidates:
                     arrow = "🟢 ▲ LONG" if candidate["side"] == "LONG" else "🔴 ▼ SHORT"
+                    status_text = status_labels.get(candidate["status"], candidate["status"])
                     rows.extend([
                         "",
                         f"#{candidate['id']} | {arrow} | {candidate['symbol']} | "
@@ -511,7 +519,7 @@ class TelegramControlPlane:
                         f"Stop: {candidate['stop_loss']}",
                         f"Take: {candidate['take_profit']}",
                         f"نسبت سود به ریسک هدف: {candidate['risk_reward']:.2f}",
-                        f"وضعیت: {candidate['status']} | رویدادها: {candidate['event_count']}",
+                        f"وضعیت: {status_text} | رویدادها: {candidate['event_count']}",
                         f"محرک: {candidate['trigger']}",
                     ])
                 reply = "\n".join(rows)
