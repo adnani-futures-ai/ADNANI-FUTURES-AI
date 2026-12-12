@@ -61,6 +61,9 @@ jobs:
           missing = expected - actual
           if missing:
               raise SystemExit(f"Missing migration tables: {sorted(missing)}")
+          signal_columns = {row[1] for row in db.execute("PRAGMA table_info(signal_events)")}
+          if "leverage" not in signal_columns:
+              raise SystemExit("Signal leverage snapshot column missing")
           plans = {row[0]: json.loads(row[1]) for row in db.execute("SELECT code, features_json FROM subscription_plans")}
           if "signals" not in plans.get("PRO", []) or "signals" not in plans.get("VIP", []):
               raise SystemExit("Signal dashboard entitlement missing from PRO/VIP plans")
