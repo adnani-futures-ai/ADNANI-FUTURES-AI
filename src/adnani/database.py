@@ -91,6 +91,17 @@ class Database:
                 )
             """)
             connection.execute("""
+                CREATE TABLE IF NOT EXISTS backtest_runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    symbol TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    trades INTEGER NOT NULL DEFAULT 0,
+                    net_return_pct REAL,
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            connection.execute("""
                 CREATE TABLE IF NOT EXISTS processed_telegram_updates (
                     update_id INTEGER PRIMARY KEY,
                     status TEXT NOT NULL CHECK (status IN ('processing', 'processed')),
@@ -107,6 +118,10 @@ class Database:
             )
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_scan_runs_created_at ON scan_runs(created_at)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_backtest_runs_created_at "
+                "ON backtest_runs(created_at)"
             )
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_telegram_updates_updated "
@@ -325,6 +340,49 @@ class Database:
                 """
                 SELECT id, status, scanned, watch_count, unavailable_count, created_at
                 FROM scan_runs ORDER BY id DESC LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+
+    def save_backtest_run(self, result: dict) -> int:
+        if not isinstance(result, dict) or not isinstance(result.get("symbol"), str):
+            raise ValueError("Backtest result must include a symbol")
+        try:
+            trades = int(result.get("trades", 0))
+            net_return = result.get("net_return_pct")
+            net_return = float(net_return) if net_return is not None else None
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Malformed backtest summary") from exc
+        payload = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+        now = _utc_now().isoformat()
+        with self.session() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO backtest_runs(
+                    symbol, status, trades, net_return_pct, payload_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    result["symbol"][:32],
+                    str(result.get("status", "UNKNOWN"))[:64],
+                    trades,
+                    net_return,
+                    payload,
+                    now,
+                ),
+            )
+            return int(cursor.lastrowid)
+
+    def get_recent_backtests(self, limit: int = 10) -> list[dict]:
+        if not 1 <= limit <= 100:
+            raise ValueError("Backtest history limit must be between 1 and 100")
+        with self.session() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, symbol, status, trades, net_return_pct, created_at
+                FROM backtest_runs ORDER BY id DESC LIMIT ?
                 """,
                 (limit,),
             ).fetchall()
