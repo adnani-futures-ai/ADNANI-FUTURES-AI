@@ -45,6 +45,7 @@ def test_structure_requires_confirmed_pivots():
     with pytest.raises(ValueError):
         analyze_structure(_wave(1, 20))
 
+
 def test_bullish_liquidity_sweep_is_detected():
     candles = _wave(1)
     swing = analyze_structure(candles)["swing_low"]
