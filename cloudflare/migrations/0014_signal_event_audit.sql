@@ -30,3 +30,39 @@ ON signal_event_audit(signal_id, occurred_at, id);
 
 CREATE INDEX IF NOT EXISTS idx_signal_event_audit_type_time
 ON signal_event_audit(event_type, occurred_at DESC);
+
+-- Published trade levels and decision evidence are immutable after creation.
+CREATE TRIGGER IF NOT EXISTS trg_signal_decision_snapshot_immutable
+BEFORE UPDATE OF direction, entry_price, stop_loss, take_profit_1, leverage,
+  quality_score, quality_json, market_regime, independent_vote,
+  correlation_risk, max_correlation, correlated_symbol, strategy_version
+ON signal_events
+WHEN NEW.direction IS NOT OLD.direction
+  OR NEW.entry_price IS NOT OLD.entry_price
+  OR NEW.stop_loss IS NOT OLD.stop_loss
+  OR NEW.take_profit_1 IS NOT OLD.take_profit_1
+  OR NEW.leverage IS NOT OLD.leverage
+  OR NEW.quality_score IS NOT OLD.quality_score
+  OR NEW.quality_json IS NOT OLD.quality_json
+  OR NEW.market_regime IS NOT OLD.market_regime
+  OR NEW.independent_vote IS NOT OLD.independent_vote
+  OR NEW.correlation_risk IS NOT OLD.correlation_risk
+  OR NEW.max_correlation IS NOT OLD.max_correlation
+  OR NEW.correlated_symbol IS NOT OLD.correlated_symbol
+  OR NEW.strategy_version IS NOT OLD.strategy_version
+BEGIN
+  SELECT RAISE(ABORT, 'Published signal decision snapshot is immutable');
+END;
+
+-- Lifecycle evidence is append-only and cannot be silently rewritten or erased.
+CREATE TRIGGER IF NOT EXISTS trg_signal_event_audit_no_update
+BEFORE UPDATE ON signal_event_audit
+BEGIN
+  SELECT RAISE(ABORT, 'Signal lifecycle audit is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_signal_event_audit_no_delete
+BEFORE DELETE ON signal_event_audit
+BEGIN
+  SELECT RAISE(ABORT, 'Signal lifecycle audit is append-only');
+END;
