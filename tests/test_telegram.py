@@ -234,7 +234,7 @@ async def test_admin_can_view_backtest_history(tmp_path):
     assert "XBTUSDTM" in bot.send_message.await_args.args[1]
 
 @pytest.mark.asyncio
-async def test_admin_can_verify_public_kucoin_endpoints():
+async def test_admin_can_verify_public_kucoin_endpoints(tmp_path):
     class VerifyProvider:
         async def active_contracts(self):
             return [{"symbol": "XBTUSDTM"}]
@@ -260,7 +260,7 @@ async def test_admin_can_verify_public_kucoin_endpoints():
     bot = TelegramControlPlane(
         token="test-token",
         admin_ids={123},
-        database=Database(),
+        database=Database(tmp_path / "verify.sqlite3"),
         scanner=MarketScanner(provider=VerifyProvider()),
     )
     bot.database.initialize()
