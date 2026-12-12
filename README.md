@@ -6,6 +6,7 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 - Public KuCoin Futures API only: `https://api-futures.kucoin.com`.
 - Active contracts, candles, mark/index price, current funding, historical funding, partial order-book snapshots and recent public trades.
 - Symbols use KuCoin contract notation such as `XBTUSDTM` and `ETHUSDTM`.
+- KuCoin's seconds-based Kline response timestamps are normalized to milliseconds internally.
 - Legacy Toobit adapter has been removed from this branch.
 - Order-book imbalance is based on a single REST snapshot; recent-trade delta covers at most 100 trades. Neither is cumulative CVD or a real-time order-flow stream.
 - USDT-M compatibility of the order-book endpoint still requires live verification.
@@ -31,6 +32,7 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 - Uses historical public funding rates. Funding cashflows are estimated from the last fully completed candle close before settlement, not exact historical mark prices.
 - Uses configurable slippage and caps planned risk at the configured maximum (1% default).
 - Position size is bounded by both risk budget and a maximum 20x leverage cap.
+- The 1% setting caps planned stop risk, not guaranteed maximum loss. Gaps, liquidity, execution delays and funding-price approximation can increase realized losses.
 - Reports win rate, profit factor, expectancy in R, net return and maximum drawdown.
 - If stop and target are both touched within one candle, the simulation assumes the stop was hit first.
 - Funding events inside the exit candle are excluded because candle data cannot establish intrabar event ordering.
