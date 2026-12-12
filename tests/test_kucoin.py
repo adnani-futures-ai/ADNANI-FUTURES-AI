@@ -19,7 +19,7 @@ async def test_candles_normalize_and_use_kucoin_params():
     provider = KuCoinPublicMarketData()
     with patch.object(provider, "_get", new=AsyncMock(return_value=_rows())) as get:
         result = await provider.candles("XBTUSDTM", "1h", 60)
-    assert len(result) == 120
+    assert len(result) == 60
     assert result[-1]["close"] == 101
     args = get.await_args
     assert args.args[0] == "/api/v1/kline/query"
@@ -277,7 +277,7 @@ async def test_candles_range_fetches_aligned_historical_pages_and_rejects_gaps()
     ]
     with patch.object(provider, "_get", new=AsyncMock(return_value=rows)) as get:
         result = await provider.candles_range("XBTUSDTM", "1h", start, end)
-    assert len(result) == 60
+    assert len(result) == 120
     assert result[0]["timestamp"] == start
     assert result[-1]["timestamp"] == end - interval
     assert get.await_count == 2
