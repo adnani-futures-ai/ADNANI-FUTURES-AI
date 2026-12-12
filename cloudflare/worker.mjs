@@ -367,6 +367,10 @@ async function updateSignalLedger(env, report, runId) {
       }
       continue;
     }
+    const cooldownSince=new Date(Date.now()-4*60*60_000).toISOString();
+    const recent=await env.DB.prepare("SELECT id FROM signal_events WHERE symbol=? AND created_at>? ORDER BY id DESC LIMIT 1")
+      .bind(item.symbol,cooldownSince).first();
+    if(recent) continue;
     const setup = buildSignalSetup(item);
     if (!setup) continue;
     await env.DB.prepare(
@@ -380,8 +384,9 @@ async function updateSignalLedger(env, report, runId) {
 async function scheduledScan(env) {
   const startedAt = new Date().toISOString();
   const leaseUntil = new Date(Date.now()+20*60_000).toISOString();
+  const ownerToken=crypto.randomUUID();
   const lock = await env.DB.prepare("UPDATE scan_locks SET locked_until=?,owner_token=? WHERE id=1 AND locked_until<?")
-    .bind(leaseUntil,crypto.randomUUID(),startedAt).run();
+    .bind(leaseUntil,ownerToken,startedAt).run();
   if (Number(lock.meta?.changes||0)===0) {
     return {scanned:0,eligibleCount:0,items:[],completedAt:startedAt,skipped:true};
   }
@@ -434,7 +439,7 @@ async function scheduledScan(env) {
   }
   return report;
   } finally {
-    await env.DB.prepare("UPDATE scan_locks SET locked_until='1970-01-01T00:00:00.000Z',owner_token=NULL WHERE id=1").run();
+    await env.DB.prepare("UPDATE scan_locks SET locked_until='1970-01-01T00:00:00.000Z',owner_token=NULL WHERE id=1 AND owner_token=?").bind(ownerToken).run();
   }
 }
 
