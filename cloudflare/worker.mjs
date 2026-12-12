@@ -454,17 +454,21 @@ async function scheduledScan(env) {
     try { await sendAdmin(env,text); } catch {}
     if(change.kind==="ISSUED") { try { await notifyWatchSubscribers(env,text); } catch {} }
   }
+  const symbols=validItems.map(item=>item.symbol);
+  const placeholders=symbols.map(()=>"?").join(",");
+  const previous=await env.DB.prepare("SELECT symbol,status FROM latest_watchlist WHERE symbol IN ("+placeholders+")").bind(...symbols).all();
+  const oldBySymbol=new Map((previous.results||[]).map(row=>[row.symbol,row.status]));
   const changes=[];
-  for(const item of validItems){
-    const previous=await env.DB.prepare("SELECT status FROM latest_watchlist WHERE symbol=?").bind(item.symbol).first();
+  const watchStatements=validItems.map(item=>{
     if(item.status==="WATCH_LONG"||item.status==="WATCH_SHORT"){
-      await env.DB.prepare("INSERT INTO latest_watchlist (symbol,status,updated_at) VALUES (?,?,?) ON CONFLICT(symbol) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at")
-        .bind(item.symbol,item.status,report.completedAt).run();
-      if(previous?.status!==item.status) changes.push(item);
-    } else if(item.status==="NO_CONFLUENCE") {
-      await env.DB.prepare("DELETE FROM latest_watchlist WHERE symbol=?").bind(item.symbol).run();
+      if(oldBySymbol.get(item.symbol)!==item.status)changes.push(item);
+      return env.DB.prepare("INSERT INTO latest_watchlist (symbol,status,updated_at) VALUES (?,?,?) ON CONFLICT(symbol) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at")
+        .bind(item.symbol,item.status,report.completedAt);
     }
-  }
+    if(item.status==="NO_CONFLUENCE")return env.DB.prepare("DELETE FROM latest_watchlist WHERE symbol=?").bind(item.symbol);
+    return null;
+  }).filter(Boolean);
+  if(watchStatements.length)await env.DB.batch(watchStatements);
   if (changes.length) {
     const lines = changes.map((i) => `${i.symbol}: ${i.status}`).join("\n");
     const alertText = "ADNANI FUTURES | KuCoin\nتغییر فهرست پایش\n" + lines + "\n\nصرفاً WATCH، بدون ورود یا اجرای معامله.";
