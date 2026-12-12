@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     risk_per_trade_percent: float = Field(default=1.0, gt=0, le=1.0)
     max_backtest_leverage: float = Field(default=20.0, ge=1, le=20)
     scan_max_symbols: int = Field(default=15, ge=1, le=50)
+    scan_interval_seconds: int = Field(default=300, ge=60, le=3600)
 
     @property
     def admin_ids(self) -> set[int]:
