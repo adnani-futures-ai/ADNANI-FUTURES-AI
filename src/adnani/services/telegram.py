@@ -213,7 +213,7 @@ class TelegramControlPlane:
                 help_text = (
                     self._menu_text()
                     + "\n\nفرمان‌های مدیر:\n"
-                    "/scan | /history | /backtest XBTUSDTM | /backtests\n"
+                    "/scan | /history\n"
                     "/users | /adduser ID | /removeuser ID\n"
                     "/subscribe ID DAYS | /unsubscribe ID\n"
                     "/backtest XBTUSDTM | /backtests | /verify XBTUSDTM\n"
