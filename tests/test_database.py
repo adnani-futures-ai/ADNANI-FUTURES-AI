@@ -93,6 +93,7 @@ def test_subscription_defaults_to_thirty_days(tmp_path):
     remaining = expiry - before
     assert timedelta(days=29, hours=23) < remaining <= timedelta(days=30, seconds=1)
 
+
 def test_scan_runs_are_persisted_with_summary_and_payload(tmp_path):
     db = Database(tmp_path / "scans.sqlite3")
     db.initialize()
