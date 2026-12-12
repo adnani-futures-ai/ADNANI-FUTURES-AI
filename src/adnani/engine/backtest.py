@@ -71,6 +71,7 @@ def run_backtest(
     expected_interval_ms: int | None = None,
     max_position_notional: float | None = None,
     max_contracts: float | None = None,
+    start_index: int = 60,
 ) -> dict:
     """Research baseline using linear USDT-M contract multipliers and historical funding."""
     timestamps, highs, lows, closes = _validate_candles(candles)
@@ -101,6 +102,8 @@ def run_backtest(
         raise ValueError("Maximum position notional must be positive")
     if max_contracts is not None and max_contracts <= 0:
         raise ValueError("Maximum contract quantity must be positive")
+    if not 60 <= start_index < len(candles) - 1:
+        raise ValueError("Invalid backtest start index")
 
     intervals = [b - a for a, b in zip(timestamps, timestamps[1:])]
     candle_interval_ms = int(median(intervals))
@@ -119,7 +122,7 @@ def run_backtest(
     peak_equity = initial_equity
     max_drawdown = 0.0
     trades = []
-    index = 60
+    index = start_index
     funding_events_applied = 0
 
     while index < len(candles) - 1 and equity > 0:
