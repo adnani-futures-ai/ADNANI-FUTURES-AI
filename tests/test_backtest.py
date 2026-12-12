@@ -23,6 +23,8 @@ def test_backtest_uses_next_candle_open_and_returns_metrics():
     candles = _uptrend_candles()
     result = run_backtest(candles, fee_bps=6, slippage_bps=2)
     assert result["trades"] > 0
+    assert result["diagnostics"]["entries_opened"] == result["trades"]
+    assert result["diagnostics"]["bars_evaluated"] > 0
     assert result["trade_history"][0]["entry_timestamp"] > candles[60]["timestamp"]
     assert result["funding_included"] is False
     assert result["status"] == "INSUFFICIENT_SAMPLE"
@@ -292,6 +294,8 @@ def test_multi_timeframe_backtest_rejects_conflicting_higher_timeframe():
         higher_timeframes=higher,
     )
     assert result["trades"] == 0
+    assert result["diagnostics"]["higher_timeframe_alignment_rejected"] > 0
+    assert result["diagnostics"]["entries_opened"] == 0
 
 
 def test_multi_timeframe_backtest_fails_without_higher_timeframes():
