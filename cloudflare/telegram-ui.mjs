@@ -203,16 +203,20 @@ async function signalDashboard(env,chat,keyboard) {
     ]
   });
 }
-async function signalList(env,chat,filter) {
+async function signalList(env,chat,filter,page=0) {
   const labels={MONITORING:"در حال رصد",PENDING:"منتظر شروع",STARTED:"شروع‌شده",FINISHED:"پایان‌یافته",SUCCESS:"موفق",FAILED:"ناموفق",ALL:"همه سیگنال‌های صادرشده"};
-  let sql="SELECT id,symbol,direction,status,outcome,entry_price,stop_loss,take_profit_1,exit_price,realized_r,created_at FROM signal_events";
+  const where=filter==="ALL"?" WHERE status<>'MONITORING'":
+    ["MONITORING","PENDING","STARTED","FINISHED"].includes(filter)?" WHERE status=?":
+    ["SUCCESS","FAILED"].includes(filter)?" WHERE status='FINISHED' AND outcome=?":" WHERE 1=0";
+  let sql="SELECT id,symbol,direction,status,outcome,entry_price,stop_loss,take_profit_1,exit_price,realized_r,created_at FROM signal_events"+where;
   const binds=[];
-  if(filter==="ALL") sql+=" WHERE status<>'MONITORING'";
-  if(["MONITORING","PENDING","STARTED","FINISHED"].includes(filter)){sql+=" WHERE status=?";binds.push(filter);}
-  else if(filter==="SUCCESS"||filter==="FAILED"){sql+=" WHERE status='FINISHED' AND outcome=?";binds.push(filter);}
-  sql+=" ORDER BY created_at DESC LIMIT 12";
-  const statement=env.DB.prepare(sql);
-  const r=binds.length ? await statement.bind(...binds).all() : await statement.all();
+  if(["MONITORING","PENDING","STARTED","FINISHED"].includes(filter)) binds.push(filter);
+  else if(filter==="SUCCESS"||filter==="FAILED") binds.push(filter);
+  const count=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events"+where).bind(...binds).first();
+  const total=Number(count?.n||0),pageSize=8,maxPage=Math.max(0,Math.ceil(total/pageSize)-1);
+  const current=Math.min(Math.max(0,Number(page)||0),maxPage);
+  sql+=" ORDER BY created_at DESC LIMIT ? OFFSET ?";
+  const r=await env.DB.prepare(sql).bind(...binds,pageSize,current*pageSize).all();
   const items=r.results||[];
   const lines=items.map(x=>{
     return "#"+x.id+" | "+x.symbol+" | "+x.direction+
@@ -224,8 +228,11 @@ async function signalList(env,chat,filter) {
       (x.realized_r!=null?" | نتیجه: "+Number(x.realized_r).toFixed(2)+"R":"")+
       "\nثبت: "+x.created_at;
   });
-  return send(env,chat,"📋 "+(labels[filter]||filter)+"\n\n"+(lines.join("\n\n")||"موردی ثبت نشده است.")+
-    (items.length===12?"\n\nفقط ۱۲ مورد آخر نمایش داده شد.":""));
+  const nav=[];
+  if(current>0)nav.push({text:"⬅️ قبلی",callback_data:"sigpage:"+filter+":"+(current-1)});
+  if(current<maxPage)nav.push({text:"بعدی ➡️",callback_data:"sigpage:"+filter+":"+(current+1)});
+  const keyboard=nav.length?[nav,[{text:"↩️ بازگشت به آمار",callback_data:"sig:BACK"}]]:[[{text:"↩️ بازگشت به آمار",callback_data:"sig:BACK"}]];
+  return send(env,chat,"📋 "+(labels[filter]||filter)+"\nصفحه "+(current+1)+" از "+Math.max(1,maxPage+1)+" | کل: "+total+"\n\n"+(lines.join("\n\n")||"موردی ثبت نشده است."),{inline_keyboard:keyboard});
 }
 async function callback(env,q) {
   const id=String(q.from.id),chat=String(q.message?.chat?.id||""); await answer(env,q.id);
@@ -242,12 +249,13 @@ async function callback(env,q) {
     return;
   }
   const a=data.split(":"),action=a[0],value=a[1];
-  if(action==="sig"){
+  if(action==="sig"||action==="sigpage"){
     const admin=await isAdmin(env,id);
     const features=admin?new Set(["signals"]):await userFeatures(env,id);
     if(!features.has("signals")) return send(env,chat,"این بخش در طرح فعلی شما فعال نیست.");
-    if(value==="BACK") return send(env,chat,"منوی اصلی ADNANI FUTURES",admin?ADMIN:userKeyboard(features));
-    if(["MONITORING","PENDING","STARTED","FINISHED","SUCCESS","FAILED","ALL"].includes(value)) return signalList(env,chat,value);
+    if(action==="sig"&&value==="BACK") return send(env,chat,"منوی اصلی ADNANI FUTURES",admin?ADMIN:userKeyboard(features));
+    if(action==="sig"&&["MONITORING","PENDING","STARTED","FINISHED","SUCCESS","FAILED","ALL"].includes(value)) return signalList(env,chat,value);
+    if(action==="sigpage"&&["MONITORING","PENDING","STARTED","FINISHED","SUCCESS","FAILED","ALL"].includes(a[1])) return signalList(env,chat,a[1],Number(a[2]||0));
   }
   if(!(await isAdmin(env,id))) return send(env,chat,"این عملیات فقط در دسترس مدیر است.");
   if(action==="sig"){
