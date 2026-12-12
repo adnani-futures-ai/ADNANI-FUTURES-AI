@@ -248,6 +248,9 @@ async def test_admin_can_verify_public_kucoin_endpoints():
         async def funding_rate(self, symbol):
             return {"funding_rate": 0.0001}
 
+        async def funding_history(self, symbol, start_ms, end_ms):
+            return [{"symbol": symbol, "funding_rate": 0.0001, "timestamp": end_ms}]
+
         async def order_book(self, symbol, depth):
             return {"spread": 0.1, "imbalance": 0.25}
 
@@ -267,6 +270,7 @@ async def test_admin_can_verify_public_kucoin_endpoints():
     })
     report = bot.send_message.await_args.args[1]
     assert "کندل 15M" in report
+    assert "سوابق فاندینگ 24h" in report
     assert "دفتر سفارش" in report
     assert "معاملات اخیر" in report
     assert "هیچ سفارشی ثبت نمی‌کند" in report
