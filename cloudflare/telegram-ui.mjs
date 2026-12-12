@@ -218,6 +218,9 @@ async function signalDashboard(env,chat,keyboard,isAdminUser=false) {
   const perf=await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN realized_r>0 THEN realized_r ELSE 0 END),0) AS gross_profit,COALESCE(SUM(CASE WHEN realized_r<0 THEN -realized_r ELSE 0 END),0) AS gross_loss,COALESCE(SUM(realized_r),0) AS net_r,COUNT(*) AS closed_count,AVG(realized_r) AS expectancy_r FROM signal_events WHERE status='FINISHED' AND realized_r IS NOT NULL").first();
   const total=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events WHERE status<>'MONITORING'").first();
   const quality=await env.DB.prepare("SELECT AVG(quality_score) AS avg_score,COUNT(quality_score) AS scored_count FROM signal_events WHERE quality_score IS NOT NULL").first();
+  const latestStrategyQuality=await env.DB.prepare("SELECT quality_json FROM signal_events WHERE strategy_version='quant-structure-breakout-2R-v3' ORDER BY created_at DESC,id DESC LIMIT 1").first();
+  let strategyHealth="WARMUP";
+  try{strategyHealth=JSON.parse(latestStrategyQuality?.quality_json||"{}").strategyHealth||"WARMUP";}catch{strategyHealth="UNKNOWN";}
   const closedRows=await env.DB.prepare("SELECT realized_r FROM signal_events WHERE status='FINISHED' AND realized_r IS NOT NULL ORDER BY finished_at,id").all();
   let curve=0,peak=0,maxDrawdownR=0;
   for(const row of closedRows.results||[]){curve+=Number(row.realized_r||0);peak=Math.max(peak,curve);maxDrawdownR=Math.max(maxDrawdownR,peak-curve);}
@@ -257,6 +260,7 @@ async function signalDashboard(env,chat,keyboard,isAdminUser=false) {
     "خالص عملکرد: "+Number(perf?.net_r||0).toFixed(2)+"R"+
     " | سیگنال‌های بسته‌شده: "+fmt(perf?.closed_count)+"\n"+
     "امتیاز کیفیت میانگین: "+(quality?.avg_score==null?"—":Number(quality.avg_score).toFixed(1)+"/100")+" | دارای امتیاز: "+fmt(quality?.scored_count)+"\n"+
+    "سلامت تطبیقی استراتژی: "+strategyHealth+"\n"+
     "آخرین بسته: کاندیدای تأییدشده "+fmt(eligibleCandidates)+" | ردشده "+fmt(rejectedCandidates)+"\n"+
     "دلایل پرتکرار رد: "+(topRejections.map(([reason,n])=>reason+" ("+fmt(n)+")").join("، ")||"موردی ثبت نشده")+
     "\nتفکیک رژیم بازار: "+(regimeRows.results||[]).map(x=>(x.market_regime||"UNKNOWN")+": "+fmt(x.n)).join(" | ")+"\n\n"+
