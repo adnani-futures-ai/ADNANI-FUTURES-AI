@@ -57,7 +57,7 @@ async function register(env,m) {
     .bind(id,chat,m.from.username || null,m.from.first_name || null,adminSet(env).has(id) ? "ACTIVE" : "PENDING",t,t).run();
   if (adminSet(env).has(id)) await env.DB.prepare("INSERT OR IGNORE INTO bot_admins (telegram_user_id,chat_id,claimed_at) VALUES (?,?,?)").bind(id,chat,t).run();
 }
-async function status(env,chat) {
+async function status(env,chat,keyboard) {
   const r=await env.DB.prepare("SELECT completed_at,scanned_count,status FROM scan_runs ORDER BY id DESC LIMIT 1").first();
   const w=await env.DB.prepare("SELECT COUNT(*) AS n FROM latest_watchlist").first();
   const ts=r ? Date.parse(r.completed_at) : NaN, age=Number.isFinite(ts) ? Math.max(0,Math.floor((Date.now()-ts)/60000)) : null;
@@ -218,7 +218,7 @@ export async function handleTelegramUpdate(update,env,ctx,manualScan) {
     const active=await env.DB.prepare("SELECT 1 FROM user_subscriptions WHERE telegram_user_id=? AND status='ACTIVE' AND expires_at>? LIMIT 1").bind(id,now()).first();
     if(!active)return send(env,chat,"برای دسترسی ابتدا از بخش «طرح‌ها» درخواست عضویت ثبت کنید.",MAIN);
   }
-  if(text==="📡 وضعیت رصد"||cmd==="/status")return status(env,chat);
+  if(text==="📡 وضعیت رصد"||cmd==="/status")return status(env,chat,keyboard);
   if(text==="🔎 اسکن اکنون"||cmd==="/scan"){await send(env,chat,"اسکن شروع شد؛ نتیجه پس از تکمیل ارسال می‌شود.",keyboard);return manualScan(env,chat,ctx);}
   if(text==="🎯 فهرست پایش"||cmd==="/watchlist"){
     const r=await env.DB.prepare("SELECT symbol,status,updated_at FROM latest_watchlist ORDER BY symbol").all();
