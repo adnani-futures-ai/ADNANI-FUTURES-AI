@@ -274,3 +274,54 @@ async def test_admin_can_verify_public_kucoin_endpoints(tmp_path):
     assert "دفتر سفارش" in report
     assert "معاملات اخیر" in report
     assert "هیچ سفارشی ثبت نمی‌کند" in report
+
+@pytest.mark.asyncio
+async def test_admin_can_change_scan_interval_from_telegram(tmp_path):
+    db = Database(tmp_path / "scan-settings.sqlite3")
+    db.initialize()
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
+    bot.send_message = AsyncMock()
+    await bot.handle_update({
+        "message": {
+            "from": {"id": 123},
+            "chat": {"id": 123},
+            "text": "/setscaninterval 600",
+        }
+    })
+    assert db.get_runtime_setting("scan_interval_seconds", 300) == 600
+    assert "تنظیم ذخیره شد" in bot.send_message.await_args.args[1]
+
+
+@pytest.mark.asyncio
+async def test_admin_cannot_set_scan_interval_outside_bounds(tmp_path):
+    db = Database(tmp_path / "scan-settings-bounds.sqlite3")
+    db.initialize()
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
+    bot.send_message = AsyncMock()
+    await bot.handle_update({
+        "message": {
+            "from": {"id": 123},
+            "chat": {"id": 123},
+            "text": "/setscaninterval 5",
+        }
+    })
+    assert db.get_runtime_setting("scan_interval_seconds", 300) == 300
+    assert "مقدار نامعتبر" in bot.send_message.await_args.args[1]
+
+
+@pytest.mark.asyncio
+async def test_subscriber_cannot_change_scan_settings(tmp_path):
+    db = Database(tmp_path / "scan-settings-access.sqlite3")
+    db.initialize()
+    db.set_user_access(123, 999, active=True, subscribed=True)
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
+    bot.send_message = AsyncMock()
+    await bot.handle_update({
+        "message": {
+            "from": {"id": 999},
+            "chat": {"id": 999},
+            "text": "/setscaninterval 600",
+        }
+    })
+    assert db.get_runtime_setting("scan_interval_seconds", 300) == 300
+    assert "مخصوص مدیر" in bot.send_message.await_args.args[1]
