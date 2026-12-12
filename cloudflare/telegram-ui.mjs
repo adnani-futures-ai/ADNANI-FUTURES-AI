@@ -261,11 +261,32 @@ async function signalDashboard(env,chat,keyboard,isAdminUser=false) {
       [{text:"🔭 در حال رصد",callback_data:"sig:MONITORING"},{text:"🟡 منتظر شروع",callback_data:"sig:PENDING"}],
       [{text:"🟢 شروع‌شده",callback_data:"sig:STARTED"},{text:"🏁 پایان‌یافته",callback_data:"sig:FINISHED"}],
       [{text:"📨 همه سیگنال‌های صادرشده",callback_data:"sig:ALL"}],
+      [{text:"📈 عملکرد نمادها",callback_data:"sigperf:symbol"},{text:"🧠 عملکرد استراتژی‌ها",callback_data:"sigperf:strategy"}],
       [{text:"✅ موفق‌ها",callback_data:"sig:SUCCESS"},{text:"❌ ناموفق‌ها",callback_data:"sig:FAILED"}],
       ...(isAdminUser ? [[{text:"♻️ ریست همه اطلاعات سیگنال",callback_data:"sigreset:ask"}]] : []),
       [{text:"↩️ بازگشت",callback_data:"sig:BACK"}]
     ]
   });
+}
+async function signalPerformance(env,chat,groupBy) {
+  const column=groupBy==="strategy"?"strategy_version":"symbol";
+  const title=groupBy==="strategy"?"عملکرد استراتژی‌ها":"عملکرد نمادها";
+  const rows=await env.DB.prepare("SELECT "+column+" AS label,COUNT(*) AS trades,SUM(CASE WHEN realized_r>0 THEN 1 ELSE 0 END) AS wins,SUM(CASE WHEN realized_r<0 THEN 1 ELSE 0 END) AS losses,SUM(realized_r) AS net_r,AVG(realized_r) AS expectancy_r,SUM(CASE WHEN realized_r>0 THEN realized_r ELSE 0 END) AS gross_profit,SUM(CASE WHEN realized_r<0 THEN -realized_r ELSE 0 END) AS gross_loss FROM signal_events WHERE status='FINISHED' AND realized_r IS NOT NULL GROUP BY "+column+" ORDER BY trades DESC LIMIT 10").all();
+  const lines=(rows.results||[]).map(x=>{
+    const trades=Number(x.trades||0),wins=Number(x.wins||0),losses=Number(x.losses||0);
+    const enough=trades>=30;
+    const pf=Number(x.gross_loss||0)>0?(Number(x.gross_profit||0)/Number(x.gross_loss)).toFixed(2):Number(x.gross_profit||0)>0?"∞":"—";
+    return "• "+x.label+" | معاملات قطعی: "+trades+
+      "\n  برد/باخت: "+wins+"/"+losses+
+      " | نرخ برد: "+(enough&&wins+losses>0?(100*wins/(wins+losses)).toFixed(1)+"%":"نمونه ناکافی")+
+      "\n  خالص: "+Number(x.net_r||0).toFixed(2)+"R"+
+      " | امید ریاضی: "+(x.expectancy_r==null?"—":Number(x.expectancy_r).toFixed(3)+"R")+
+      " | PF: "+(enough?pf:"نمونه ناکافی");
+  });
+  return send(env,chat,"📊 "+title+"\n\n"+(lines.join("\n\n")||"هنوز نتیجه بسته‌شده‌ای برای مقایسه ثبت نشده است.")+
+    "\n\nحداقل ۳۰ نتیجه قطعی برای نمایش نرخ برد و Profit Factor به‌عنوان نمونه قابل بررسی در نظر گرفته شده است. این آمار پیش از کارمزد، فاندینگ و لغزش قیمت است.",{
+      inline_keyboard:[[{text:"↩️ بازگشت به آمار سیگنال",callback_data:"sig:BACK"}]]
+    });
 }
 async function signalList(env,chat,filter,page=0) {
   const labels={MONITORING:"در حال رصد",PENDING:"منتظر شروع",STARTED:"شروع‌شده",FINISHED:"پایان‌یافته",SUCCESS:"موفق",FAILED:"ناموفق",ALL:"همه سیگنال‌های صادرشده"};
@@ -343,6 +364,12 @@ async function callback(env,q) {
     if(action==="sig"&&value==="BACK") return send(env,chat,"منوی اصلی ADNANI FUTURES",admin?ADMIN:userKeyboard(features));
     if(action==="sig"&&["MONITORING","PENDING","STARTED","FINISHED","SUCCESS","FAILED","ALL"].includes(value)) return signalList(env,chat,value);
     if(action==="sigpage"&&["MONITORING","PENDING","STARTED","FINISHED","SUCCESS","FAILED","ALL"].includes(a[1])) return signalList(env,chat,a[1],Number(a[2]||0));
+  }
+  if(action==="sigperf"){
+    const admin=await isAdmin(env,id);
+    const features=admin?new Set(["signals"]):await userFeatures(env,id);
+    if(!features.has("signals"))return send(env,chat,"این بخش در طرح فعلی شما فعال نیست.");
+    if(value==="symbol"||value==="strategy")return signalPerformance(env,chat,value);
   }
   if(!(await isAdmin(env,id))) return send(env,chat,"این عملیات فقط در دسترس مدیر است.");
   if(action==="sig"){
