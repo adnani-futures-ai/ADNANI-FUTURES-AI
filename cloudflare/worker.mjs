@@ -348,7 +348,21 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
-      return Response.json({ ok: true, service: "adnani-kucoin-staging", exchange: "kucoin-classic-futures-usdtm", mode: "signal-only" });
+      const latest = await env.DB.prepare(
+        "SELECT completed_at, scanned_count, status FROM scan_runs ORDER BY id DESC LIMIT 1"
+      ).first();
+      const watch = await env.DB.prepare(
+        "SELECT COUNT(*) AS count FROM latest_watchlist"
+      ).first();
+      return Response.json({
+        ok: true,
+        service: "adnani-kucoin-staging",
+        exchange: "kucoin-classic-futures-usdtm",
+        mode: "signal-only",
+        database: "connected",
+        lastScan: latest || null,
+        watchlistCount: Number(watch?.count || 0),
+      });
     }
     if (request.method === "POST" && url.pathname === "/telegram") {
       if (!env.WEBHOOK_SECRET || request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.WEBHOOK_SECRET) {
