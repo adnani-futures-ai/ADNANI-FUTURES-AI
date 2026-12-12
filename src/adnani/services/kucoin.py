@@ -271,7 +271,6 @@ class KuCoinPublicMarketData:
             "warning": "Last 100 public trades only; sample delta is not cumulative CVD.",
         }
 
-
     async def funding_history(
         self, symbol: str, start_ms: int, end_ms: int
     ) -> list[dict]:
