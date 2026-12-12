@@ -18,6 +18,10 @@ const ADMIN = {
   is_persistent: true
 };
 const now = () => new Date().toISOString();
+function formatPrice(value,currency) {
+  const amount=currency==="IRR"?Number(value):Number(value)/100;
+  return new Intl.NumberFormat("fa-IR",{maximumFractionDigits:2}).format(amount)+" "+currency;
+}
 const adminSet = env => new Set(String(env.ADMIN_TELEGRAM_IDS || "").split(",").map(x => x.trim()).filter(Boolean));
 const isAdmin = async (env, id) => adminSet(env).has(String(id)) || Boolean(await env.DB.prepare("SELECT 1 FROM bot_admins WHERE telegram_user_id=?").bind(String(id)).first());
 async function send(env, chat, text, markup) {
