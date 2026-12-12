@@ -526,6 +526,24 @@ async function command(update, env, ctx) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === "/telegram-health") {
+      try {
+        const [me,webhook]=await Promise.all([telegram(env,"getMe"),telegram(env,"getWebhookInfo")]);
+        const base=String(env.PUBLIC_BASE_URL||"").replace(/\/$/,"");
+        const expected=base+"/telegram";
+        const allowed=Array.isArray(webhook.allowed_updates)?webhook.allowed_updates:[];
+        return Response.json({
+          ok:true,
+          botUsername:me.username||null,
+          botName:me.first_name||null,
+          webhookConfigured:webhook.url===expected&&allowed.includes("callback_query"),
+          pendingUpdates:Number(webhook.pending_update_count||0),
+          lastWebhookError:Boolean(webhook.last_error_message)
+        });
+      } catch {
+        return Response.json({ok:false,telegramApi:"unavailable"},{status:503});
+      }
+    }
     if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
       const latest = await env.DB.prepare(
         "SELECT completed_at, scanned_count, status, eligible_count, universe_count, batch_offset FROM scan_runs ORDER BY id DESC LIMIT 1"
