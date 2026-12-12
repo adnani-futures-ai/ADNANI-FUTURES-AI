@@ -1,5 +1,5 @@
 import { handleTelegramUpdate, notifyWatchSubscribers, notifySignalSubscribers } from "./telegram-ui.mjs";
-import { calculateOrderBookSpread, classifyMarketRegime, detectFalseBreakout, independentTrendVote, relativeVolume, scoreSignalQuality } from "./quant-engine.mjs";
+import { calculateCorrelation, calculateOrderBookSpread, classifyMarketRegime, detectFalseBreakout, independentTrendVote, relativeVolume, scoreSignalQuality } from "./quant-engine.mjs";
 
 const KUCOIN = "https://api-futures.kucoin.com";
 const TIMEFRAMES = [
@@ -248,7 +248,7 @@ async function scanMarket(env = {}, offset = 0) {
   const newsRow = await env.DB.prepare("SELECT state,expires_at FROM news_risk_state WHERE id=1").first();
   const newsRisk = newsRow && Date.parse(newsRow.expires_at || "") > Date.now() ? newsRow.state : "UNKNOWN";
   const activeRows=await env.DB.prepare(
-    "SELECT DISTINCT symbol FROM signal_events WHERE status IN ('MONITORING','PENDING','STARTED') ORDER BY symbol ASC LIMIT 4"
+    "SELECT DISTINCT symbol,direction FROM signal_events WHERE status IN ('MONITORING','PENDING','STARTED') ORDER BY symbol ASC LIMIT 4"
   ).all();
   const activeSymbols=(activeRows.results||[]).map(row=>String(row.symbol));
   const activeSet=new Set(activeSymbols);
@@ -261,6 +261,7 @@ async function scanMarket(env = {}, offset = 0) {
   let cursor = 0;
   const configuredConcurrency = Number(env.SCAN_CONCURRENCY || 4);
   const concurrency = Math.min(4, Math.max(1, Number.isFinite(configuredConcurrency) ? Math.floor(configuredConcurrency) : 4));
+  const seriesBySymbol = new Map();
   const workers = Array.from({ length: Math.min(concurrency, selected.length) }, async () => {
     while (true) {
       const index = cursor++;
@@ -273,6 +274,7 @@ async function scanMarket(env = {}, offset = 0) {
           candleSeries[tf.key] = await candles(contract.symbol, tf);
           structures.push(analyzeStructure(candleSeries[tf.key], tf.minutes));
         }
+        seriesBySymbol.set(contract.symbol, candleSeries["1h"]);
         const trends = structures.map((s) => s.trend);
         const aligned = trends.every((v) => v === "BULLISH") ? "WATCH_LONG" :
           trends.every((v) => v === "BEARISH") ? "WATCH_SHORT" : "NO_CONFLUENCE";
@@ -322,7 +324,60 @@ async function scanMarket(env = {}, offset = 0) {
     }
   });
   await Promise.all(workers);
-  return { scanned: selected.length, eligibleCount, universeCount: universe.length, batchOffset: batch.offset,
+  const acceptedCandidates = [];
+  for (const item of results) {
+    if (!item || item.status === "DATA_UNAVAILABLE" || !item.marketContext) continue;
+    const direction = item.status === "WATCH_LONG" ? "LONG" : item.status === "WATCH_SHORT" ? "SHORT" : null;
+    if (!direction) continue;
+    let correlationRisk = activeRows.length ? "LOW" : "NONE";
+    let maxCorrelation = null;
+    let correlatedSymbol = null;
+    let correlationUnknown = false;
+    for (const active of activeRows.results || []) {
+      if (active.symbol === item.symbol) continue;
+      const activeSeries = seriesBySymbol.get(active.symbol);
+      const candidateSeries = seriesBySymbol.get(item.symbol);
+      if (!activeSeries || !candidateSeries) { correlationUnknown = true; continue; }
+      const comparison = calculateCorrelation(candidateSeries, activeSeries, 30);
+      if (!Number.isFinite(comparison.correlation)) { correlationUnknown = true; continue; }
+      if (maxCorrelation === null || Math.abs(comparison.correlation) > Math.abs(maxCorrelation)) {
+        maxCorrelation = comparison.correlation;
+      }
+      if (Math.abs(comparison.correlation) >= 0.8 && active.direction === direction) {
+        correlationRisk = "HIGH";
+        correlatedSymbol = active.symbol;
+      }
+    }
+    for (const accepted of acceptedCandidates) {
+      const comparison = calculateCorrelation(seriesBySymbol.get(item.symbol), seriesBySymbol.get(accepted.symbol), 30);
+      if (!Number.isFinite(comparison.correlation)) { correlationUnknown = true; continue; }
+      if (maxCorrelation === null || Math.abs(comparison.correlation) > Math.abs(maxCorrelation)) {
+        maxCorrelation = comparison.correlation;
+      }
+      if (Math.abs(comparison.correlation) >= 0.8 && accepted.direction === direction) {
+        correlationRisk = "HIGH";
+        correlatedSymbol = accepted.symbol;
+      }
+    }
+    if (correlationRisk !== "HIGH" && correlationUnknown) correlationRisk = "UNKNOWN";
+    item.marketContext.correlation = { risk: correlationRisk, maxCorrelation, correlatedSymbol };
+    item.quality = scoreSignalQuality({
+      direction,
+      trends: item.trends,
+      independentVote: item.marketContext.independentVote,
+      regime: item.marketContext.regime,
+      falseBreakout: item.marketContext.falseBreakout,
+      relativeVolume: item.marketContext.relativeVolume,
+      turnover24h: item.turnover24h,
+      spreadPct: item.marketContext.orderBook?.valid ? item.marketContext.orderBook.spreadPct : null,
+      riskReward: 2,
+      dataAgeSeconds: item.marketContext.orderBook?.valid ? item.marketContext.orderBook.ageSeconds : null,
+      newsRisk: item.marketContext.newsRisk,
+      correlationRisk,
+    });
+    if (item.quality.eligible) acceptedCandidates.push({ symbol: item.symbol, direction });
+  }
+  return { scanned: selected.length, eligibleCount, universeCount, batchOffset: batch.offset,
     nextOffset: batch.nextOffset, rotatingCount: batch.items.length, activeSignalCount: activeContracts.length,
     items: results, completedAt: new Date().toISOString() };
 }
@@ -390,14 +445,17 @@ async function persistScan(env, report, status) {
   const runId = insert.meta.last_row_id;
   if (report.items.length) {
     await env.DB.batch(report.items.map((item) => env.DB.prepare(
-      "INSERT INTO scan_items (run_id, symbol, status, trends_json, last_price, turnover_24h, reason, quality_score, quality_json, market_regime, independent_vote, false_breakout, spread_pct) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      "INSERT INTO scan_items (run_id, symbol, status, trends_json, last_price, turnover_24h, reason, quality_score, quality_json, market_regime, independent_vote, false_breakout, spread_pct, correlation_risk, max_correlation, correlated_symbol) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).bind(runId, item.symbol, item.status, JSON.stringify(item.trends || {}),
       item.lastPrice ?? null, item.turnover24h ?? null, item.reason ?? null,
       item.quality?.score ?? null, JSON.stringify(item.quality || {}),
       item.marketContext?.regime?.regime || "UNKNOWN",
       item.marketContext?.independentVote?.direction || "NEUTRAL",
       item.marketContext?.falseBreakout?.detected ? 1 : 0,
-      item.marketContext?.orderBook?.spreadPct ?? null)));
+      item.marketContext?.orderBook?.spreadPct ?? null,
+      item.marketContext?.correlation?.risk || "UNKNOWN",
+      item.marketContext?.correlation?.maxCorrelation ?? null,
+      item.marketContext?.correlation?.correlatedSymbol ?? null)));
   }
   await env.DB.prepare(
     "DELETE FROM scan_runs WHERE completed_at < ?"
@@ -471,11 +529,12 @@ async function updateSignalLedger(env, report, runId) {
     const setup=buildSignalSetup(item,configuredLeverage);
     if(!setup)continue;
     statements.push(env.DB.prepare(
-      "INSERT INTO signal_events (symbol,direction,status,entry_price,stop_loss,take_profit_1,leverage,quality_score,quality_json,market_regime,independent_vote,reason,strategy_version,source_scan_id,created_at,updated_at) VALUES (?,?,'PENDING',?,?,?,?,?,?,?,?,?, 'quant-structure-breakout-2R-v3',?,?,?)"
+      "INSERT INTO signal_events (symbol,direction,status,entry_price,stop_loss,take_profit_1,leverage,quality_score,quality_json,market_regime,independent_vote,correlation_risk,max_correlation,correlated_symbol,reason,strategy_version,source_scan_id,created_at,updated_at) VALUES (?,?,'PENDING',?,?,?,?,?,?,?,?,?,?,?,?, 'quant-structure-breakout-2R-v3',?,?,?)"
     ).bind(item.symbol,setup.direction,setup.entry,setup.stop,setup.target,setup.leverage,
       item.quality.score,JSON.stringify(item.quality),item.marketContext.regime.regime,
-      item.marketContext.independentVote.direction,
-      "ساختار سه‌تایم‌فریمی + موتور مستقل + کنترل کیفیت کامل؛ در انتظار لمس نقطه ورود",
+      item.marketContext.independentVote.direction,item.marketContext.correlation.risk,
+      item.marketContext.correlation.maxCorrelation,item.marketContext.correlation.correlatedSymbol,
+      "ساختار سه‌تایم‌فریمی + موتور مستقل + کنترل کیفیت و همبستگی؛ در انتظار لمس نقطه ورود",
       runId,report.completedAt,report.completedAt));
     changes.push({kind:"ISSUED",signal:{symbol:item.symbol,direction:setup.direction,status:"PENDING",entry_price:setup.entry,stop_loss:setup.stop,take_profit_1:setup.target,leverage:setup.leverage,quality_score:item.quality.score}});
     activeCount++;
