@@ -178,8 +178,22 @@ def run_backtest(
     trades = []
     index = start_index
     funding_events_applied = 0
+    diagnostics = {
+        "bars_evaluated": 0,
+        "bullish_structure_bars": 0,
+        "bearish_structure_bars": 0,
+        "neutral_structure_bars": 0,
+        "higher_timeframe_alignment_rejected": 0,
+        "no_directional_trigger": 0,
+        "missing_swing_stop": 0,
+        "invalid_risk_levels": 0,
+        "invalid_risk_per_contract": 0,
+        "below_minimum_lot": 0,
+        "entries_opened": 0,
+    }
 
     while index < len(candles) - 1 and equity > 0:
+        diagnostics["bars_evaluated"] += 1
         signal_trigger = None
         structure = None
         if strategy == "ema_baseline":
@@ -191,6 +205,7 @@ def run_backtest(
             elif fast < slow and signal_close < fast:
                 side, direction = "SHORT", -1
             else:
+                diagnostics["no_directional_trigger"] += 1
                 index += 1
                 continue
         else:
@@ -199,6 +214,7 @@ def run_backtest(
                 left_bars=pivot_left_bars,
                 right_bars=pivot_right_bars,
             )
+            diagnostics[f'{structure["trend"].lower()}_structure_bars'] += 1
             higher_trends = {}
             if strategy == "multi_timeframe_structure":
                 signal_close_time = timestamps[index] + expected_interval_ms
@@ -216,6 +232,7 @@ def run_backtest(
                 if not (
                     higher_trends["1h"] == higher_trends["4h"] == structure["trend"]
                 ):
+                    diagnostics["higher_timeframe_alignment_rejected"] += 1
                     index += 1
                     continue
             else:
@@ -244,6 +261,7 @@ def run_backtest(
                     f"MTF_{trigger}" if strategy == "multi_timeframe_structure" else trigger
                 )
             else:
+                diagnostics["no_directional_trigger"] += 1
                 index += 1
                 continue
 
@@ -265,6 +283,7 @@ def run_backtest(
                 structure["swing_low"] if direction == 1 else structure["swing_high"]
             )
             if swing_level is None:
+                diagnostics["missing_swing_stop"] += 1
                 index += 1
                 continue
             buffer = max(entry * 0.001, recent_width * 0.03)
@@ -282,6 +301,7 @@ def run_backtest(
             else 0 < target < entry < stop
         )
         if not valid_levels:
+            diagnostics["invalid_risk_levels"] += 1
             index += 1
             continue
 
@@ -328,6 +348,7 @@ def run_backtest(
         )
         risk_cash = equity * risk_fraction
         if loss_per_contract <= 0:
+            diagnostics["invalid_risk_per_contract"] += 1
             index += 1
             continue
         quantity_by_risk = risk_cash / loss_per_contract
@@ -341,6 +362,7 @@ def run_backtest(
         raw_quantity = min(quantity_limits)
         quantity = math.floor((raw_quantity + 1e-12) / lot_size) * lot_size
         if quantity < lot_size:
+            diagnostics["below_minimum_lot"] += 1
             index += 1
             continue
 
@@ -366,6 +388,7 @@ def run_backtest(
         higher_timeframe_state = (
             higher_trends if strategy == "multi_timeframe_structure" else None
         )
+        diagnostics["entries_opened"] += 1
         trades.append({
             "side": side,
             "signal_trigger": signal_trigger,
@@ -443,6 +466,7 @@ def run_backtest(
         "funding_included": funding_history is not None,
         "funding_data_points": len(funding),
         "funding_events_applied": funding_events_applied,
+        "diagnostics": diagnostics,
         "funding_mark_price_method": (
             "Latest fully completed candle close before each settlement; proxy, not exact mark."
         ),
