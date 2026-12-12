@@ -195,7 +195,12 @@ def run_backtest(
                 stop = swing_level + buffer
                 target = entry - (stop - entry) * 1.8
                 estimated_stop_fill = stop * (1 + slip_rate)
-        if stop <= 0 or target <= 0:
+        valid_levels = (
+            0 < stop < entry < target
+            if direction == 1
+            else 0 < target < entry < stop
+        )
+        if not valid_levels:
             index += 1
             continue
 
