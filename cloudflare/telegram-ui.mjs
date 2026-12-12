@@ -59,7 +59,7 @@ async function status(env,chat,keyboard) {
   const r=await env.DB.prepare("SELECT completed_at,scanned_count,status FROM scan_runs ORDER BY id DESC LIMIT 1").first();
   const w=await env.DB.prepare("SELECT COUNT(*) AS n FROM latest_watchlist").first();
   const ts=r ? Date.parse(r.completed_at) : NaN, age=Number.isFinite(ts) ? Math.max(0,Math.floor((Date.now()-ts)/60000)) : null;
-  const fresh=!!r && r.status==="COMPLETED" && age!==null && age<=12;
+  const fresh=!!r && r.status==="COMPLETED" && age!==null && age<=8;
   const next=Number.isFinite(ts) ? new Date(Math.ceil((Date.now()+1)/300000)*300000).toISOString() : "پس از اولین اسکن";
   await send(env,chat,"📡 وضعیت رصد KuCoin Futures\n"+(!r ? "⚪ هنوز اسکن ثبت نشده" : fresh ? "🟢 فعال و به‌روز" : "🟠 داده قدیمی یا دارای وقفه")+
     "\nآخرین اسکن: "+(r?.completed_at || "نامشخص")+"\nسن داده: "+(age===null ? "نامشخص" : age+" دقیقه")+
