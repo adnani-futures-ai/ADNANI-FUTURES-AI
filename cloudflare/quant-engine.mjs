@@ -172,10 +172,18 @@ export function calculateCorrelation(leftRows, rightRows, lookback = 30) {
   const left = validCandles(leftRows, lookback + 1);
   const right = validCandles(rightRows, lookback + 1);
   if (!left || !right) return { correlation: null, status: "INSUFFICIENT_DATA" };
-  const a = left.slice(-(lookback+1)).map((c,i,all) => i ? Math.log(c.close/all[i-1].close) : null).slice(1);
-  const b = right.slice(-(lookback+1)).map((c,i,all) => i ? Math.log(c.close/all[i-1].close) : null).slice(1);
-  const n = Math.min(a.length,b.length);
-  const ax=a.slice(-n), bx=b.slice(-n);
+  const rightByTime = new Map(right.map(c => [c.timestamp, c.close]));
+  const aligned = left.filter(c => rightByTime.has(c.timestamp)).slice(-(lookback + 1));
+  if (aligned.length < lookback + 1) return { correlation: null, status: "UNALIGNED_DATA" };
+  const a = [], b = [];
+  for (let i = 1; i < aligned.length; i += 1) {
+    const previousLeft = aligned[i - 1].close;
+    const previousRight = rightByTime.get(aligned[i - 1].timestamp);
+    a.push(Math.log(aligned[i].close / previousLeft));
+    b.push(Math.log(rightByTime.get(aligned[i].timestamp) / previousRight));
+  }
+  const n = a.length;
+  const ax=a, bx=b;
   const ma=ax.reduce((s,v)=>s+v,0)/n, mb=bx.reduce((s,v)=>s+v,0)/n;
   let cov=0, va=0, vb=0;
   for(let i=0;i<n;i++){cov+=(ax[i]-ma)*(bx[i]-mb);va+=(ax[i]-ma)**2;vb+=(bx[i]-mb)**2;}
