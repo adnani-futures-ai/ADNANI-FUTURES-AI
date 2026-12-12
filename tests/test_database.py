@@ -186,3 +186,83 @@ def test_runtime_scan_settings_enforce_safe_bounds(tmp_path):
         db.set_runtime_setting("scan_max_symbols", 100)
     with pytest.raises(ValueError):
         db.set_runtime_setting("risk_per_trade_percent", 10)
+
+
+def _research_scan(entry=100.0, stop=95.0, target=109.0):
+    return {
+        "status": "COMPLETED",
+        "scanned": 1,
+        "watchlist": [{
+            "symbol": "XBTUSDTM",
+            "status": "WATCH_LONG",
+            "research_candidate": {
+                "status": "CANDIDATE_NOT_LIVE",
+                "symbol": "XBTUSDTM",
+                "timeframe": "15m",
+                "side": "LONG",
+                "entry": entry,
+                "stop_loss": stop,
+                "take_profit": target,
+                "risk_reward": 1.8,
+                "trigger": "BULLISH_BOS",
+            },
+        }],
+        "unavailable": [],
+    }
+
+
+def test_scan_persists_candidate_once_and_appends_issued_event(tmp_path):
+    db = Database(tmp_path / "signal-ledger.sqlite3")
+    db.initialize()
+    first_scan = db.save_scan_run(_research_scan())
+    second_scan = db.save_scan_run(_research_scan())
+
+    candidates = db.get_recent_signal_candidates()
+    assert len(candidates) == 1
+    assert candidates[0]["source_scan_id"] == first_scan
+    assert candidates[0]["status"] == "CANDIDATE_NOT_LIVE"
+    assert candidates[0]["event_count"] == 1
+    events = db.get_signal_candidate_events(candidates[0]["id"])
+    assert [event["event_type"] for event in events] == ["ISSUED"]
+    assert events[0]["details"]["source_scan_id"] == first_scan
+    assert second_scan > first_scan
+
+
+def test_signal_decision_levels_and_event_history_are_immutable(tmp_path):
+    db = Database(tmp_path / "signal-immutable.sqlite3")
+    db.initialize()
+    db.save_scan_run(_research_scan())
+    candidate = db.get_recent_signal_candidates()[0]
+
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        with db.session() as connection:
+            connection.execute(
+                "UPDATE signal_candidates SET entry = 101 WHERE id = ?",
+                (candidate["id"],),
+            )
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        with db.session() as connection:
+            connection.execute(
+                "UPDATE signal_candidate_events SET event_type = 'EDITED' WHERE candidate_id = ?",
+                (candidate["id"],),
+            )
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        with db.session() as connection:
+            connection.execute(
+                "DELETE FROM signal_candidate_events WHERE candidate_id = ?",
+                (candidate["id"],),
+            )
+    with pytest.raises(sqlite3.IntegrityError, match="cannot be deleted"):
+        with db.session() as connection:
+            connection.execute(
+                "DELETE FROM signal_candidates WHERE id = ?",
+                (candidate["id"],),
+            )
+
+
+def test_invalid_or_non_live_candidates_are_not_recorded(tmp_path):
+    db = Database(tmp_path / "signal-invalid.sqlite3")
+    db.initialize()
+    invalid = _research_scan(entry=95.0, stop=100.0, target=110.0)
+    db.save_scan_run(invalid)
+    assert db.get_recent_signal_candidates() == []
