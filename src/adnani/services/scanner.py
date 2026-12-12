@@ -1,14 +1,14 @@
 import asyncio
 import math
-from statistics import mean
 
+from adnani.engine.structure import analyze_structure
 from adnani.services.kucoin import KuCoinPublicMarketData
 
 TIMEFRAMES = ("4h", "1h", "15m")
 
 
 class MarketScanner:
-    """Bounded multi-timeframe watchlist scanner. It does not create trade signals."""
+    """Bounded multi-timeframe price-structure watchlist scanner; no trade execution."""
 
     def __init__(
         self,
@@ -27,18 +27,8 @@ class MarketScanner:
         return value if math.isfinite(value) and value > 0 else 0.0
 
     @staticmethod
-    def _trend(candles: list[dict]) -> tuple[str, float]:
-        closes = [float(item["close"]) for item in candles]
-        if len(closes) < 60 or not all(math.isfinite(value) and value > 0 for value in closes):
-            raise ValueError("Insufficient or invalid candle history")
-        fast = mean(closes[-8:])
-        slow = mean(closes[-34:])
-        last = closes[-1]
-        if fast > slow and last > fast:
-            return "BULLISH", last
-        if fast < slow and last < fast:
-            return "BEARISH", last
-        return "NEUTRAL", last
+    def _trend(candles: list[dict]) -> dict:
+        return analyze_structure(candles)
 
     async def _candles(self, symbol: str, timeframe: str) -> list[dict]:
         async with self.semaphore:
@@ -58,13 +48,12 @@ class MarketScanner:
             ]
             return {"symbol": symbol, "status": "DATA_UNAVAILABLE", "errors": errors}
 
-        trends = {}
-        last_prices = {}
-        for timeframe, candles in zip(TIMEFRAMES, results):
-            trend, last = self._trend(candles)
-            trends[timeframe] = trend
-            last_prices[timeframe] = last
-
+        analyses = {
+            timeframe: self._trend(candles)
+            for timeframe, candles in zip(TIMEFRAMES, results)
+        }
+        trends = {timeframe: item["trend"] for timeframe, item in analyses.items()}
+        last_prices = {timeframe: item["close"] for timeframe, item in analyses.items()}
         aligned = set(trends.values())
         candidate = next(iter(aligned)) if len(aligned) == 1 else "MIXED"
         if candidate not in ("BULLISH", "BEARISH"):
@@ -72,14 +61,28 @@ class MarketScanner:
         else:
             status = "WATCH_LONG" if candidate == "BULLISH" else "WATCH_SHORT"
 
+        structure = {
+            timeframe: {
+                "swing_high": item["swing_high"],
+                "swing_low": item["swing_low"],
+                "bullish_bos": item["bullish_bos"],
+                "bearish_bos": item["bearish_bos"],
+                "bullish_liquidity_sweep": item["bullish_liquidity_sweep"],
+                "bearish_liquidity_sweep": item["bearish_liquidity_sweep"],
+            }
+            for timeframe, item in analyses.items()
+        }
         return {
             "symbol": symbol,
             "status": status,
             "trend": trends,
+            "structure": structure,
             "last_price_15m": last_prices["15m"],
             "turnover_24h": self._turnover(contract),
             "aligned_timeframes": 3 if status.startswith("WATCH_") else 0,
-            "note": "Watchlist candidate only; not an entry signal.",
+            "note": (
+                "Price-structure watchlist only; no entry, stop or target is generated."
+            ),
         }
 
     async def scan(self, limit: int = 15) -> dict:
@@ -134,6 +137,7 @@ class MarketScanner:
             "watchlist": watchlist,
             "unavailable": unavailable,
             "warning": (
-                "Watchlist only. No entry, stop-loss, take-profit or win probability is produced."
+                "Price-structure watchlist only. No entry, stop-loss, take-profit "
+                "or win probability is produced."
             ),
         }
