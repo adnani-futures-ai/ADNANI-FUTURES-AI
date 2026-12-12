@@ -5,6 +5,7 @@ from adnani.engine.structure import analyze_structure
 from adnani.services.kucoin import KuCoinPublicMarketData
 
 TIMEFRAMES = ("4h", "1h", "15m")
+TIMEFRAME_MS = {"4h": 14_400_000, "1h": 3_600_000, "15m": 900_000}
 
 
 class MarketScanner:
@@ -15,6 +16,8 @@ class MarketScanner:
         provider: KuCoinPublicMarketData | None = None,
         concurrency: int = 4,
     ):
+        if concurrency < 1:
+            raise ValueError("Scanner concurrency must be positive")
         self.provider = provider or KuCoinPublicMarketData()
         self.semaphore = asyncio.Semaphore(concurrency)
 
@@ -27,12 +30,32 @@ class MarketScanner:
         return value if math.isfinite(value) and value > 0 else 0.0
 
     @staticmethod
+    def _validate_candle_spacing(candles: list[dict], timeframe: str) -> None:
+        """Reject missing/irregular bars instead of treating distant bars as adjacent."""
+        interval_ms = TIMEFRAME_MS[timeframe]
+        try:
+            timestamps = [int(candle["timestamp"]) for candle in candles]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Candle timestamps are missing or malformed") from exc
+        if len(timestamps) < 2 or any(
+            current <= previous for previous, current in zip(timestamps, timestamps[1:])
+        ):
+            raise ValueError("Candle timestamps are not strictly increasing")
+        if any(
+            current - previous > interval_ms * 1.5
+            for previous, current in zip(timestamps, timestamps[1:])
+        ):
+            raise ValueError(f"{timeframe} candle history contains missing intervals")
+
+    @staticmethod
     def _trend(candles: list[dict]) -> dict:
         return analyze_structure(candles)
 
     async def _candles(self, symbol: str, timeframe: str) -> list[dict]:
         async with self.semaphore:
-            return await self.provider.candles(symbol, timeframe, 80)
+            candles = await self.provider.candles(symbol, timeframe, 80)
+        self._validate_candle_spacing(candles, timeframe)
+        return candles
 
     async def _scan_symbol(self, contract: dict) -> dict:
         symbol = contract["symbol"]
