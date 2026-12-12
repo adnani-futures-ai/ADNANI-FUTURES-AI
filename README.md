@@ -41,7 +41,7 @@ This mode uses Telegram long polling, so it does not need a domain or public HTT
 1. In Termux:
    ```bash
    pkg update -y
-   pkg install -y python git tmux
+   pkg install -y python git tmux rust clang make pkg-config
    ```
 2. Clone the private repository using your own approved GitHub authentication method, or open the already-cloned project folder.
 3. From the project folder:
