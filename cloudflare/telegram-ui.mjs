@@ -168,7 +168,11 @@ async function newsRiskPanel(env,chat) {
   const state=valid?row.state:"UNKNOWN";
   const labels={UNKNOWN:"نامشخص / مسدود",LOW:"کم‌ریسک",HIGH:"ریسک بالا",CRITICAL:"ریسک بحرانی"};
   let upcoming=[];
-  try{upcoming=JSON.parse(cache?.events_json||"[]").filter(e=>Date.parse(e.timestamp)>=Date.now()-30*60_000).sort((a,b)=>Date.parse(a.timestamp)-Date.parse(b.timestamp)).slice(0,3);}catch{upcoming=[];}
+  try{
+    if(cache?.status==="OK"&&Date.parse(cache.expires_at||"")>Date.now()){
+      upcoming=JSON.parse(cache.events_json||"[]").filter(e=>Date.parse(e.timestamp)>=Date.now()-30*60_000).sort((a,b)=>Date.parse(a.timestamp)-Date.parse(b.timestamp)).slice(0,3);
+    }
+  }catch{upcoming=[];}
   const eventText=upcoming.length?"\nرویدادهای مهم بعدی:\n"+upcoming.map(e=>"• "+e.name+" | "+e.timestamp+" | "+(e.country||"")).join("\n"):"";
   return send(env,chat,"📰 کنترل ریسک خبری\nوضعیت فعلی: "+(labels[state]||state)+
     "\nمنبع: "+(row?.source||"ثبت نشده")+
