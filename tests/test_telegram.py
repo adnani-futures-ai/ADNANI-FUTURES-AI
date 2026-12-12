@@ -2,6 +2,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from adnani.services.scanner import MarketScanner
+
 from adnani.database import Database
 from adnani.services.scanner import MarketScanner
 from adnani.services.telegram import TelegramControlPlane
@@ -230,3 +232,41 @@ async def test_admin_can_view_backtest_history(tmp_path):
     })
     assert "#1" in bot.send_message.await_args.args[1]
     assert "XBTUSDTM" in bot.send_message.await_args.args[1]
+
+@pytest.mark.asyncio
+async def test_admin_can_verify_public_kucoin_endpoints():
+    class VerifyProvider:
+        async def active_contracts(self):
+            return [{"symbol": "XBTUSDTM"}]
+
+        async def candles(self, symbol, interval, limit):
+            return [{"close": 100}] * 60
+
+        async def mark_price(self, symbol):
+            return {"mark_price": 100.5}
+
+        async def funding_rate(self, symbol):
+            return {"funding_rate": 0.0001}
+
+        async def order_book(self, symbol, depth):
+            return {"spread": 0.1, "imbalance": 0.25}
+
+        async def recent_trades(self, symbol):
+            return {"trade_count": 100, "sample_delta_contracts": 12}
+
+    bot = TelegramControlPlane(
+        token="test-token",
+        admin_ids={123},
+        database=Database(),
+        scanner=MarketScanner(provider=VerifyProvider()),
+    )
+    bot.database.initialize()
+    bot.send_message = AsyncMock()
+    await bot.handle_update({
+        "message": {"from": {"id": 123}, "chat": {"id": 123}, "text": "/verify XBTUSDTM"}
+    })
+    report = bot.send_message.await_args.args[1]
+    assert "کندل 15M" in report
+    assert "دفتر سفارش" in report
+    assert "معاملات اخیر" in report
+    assert "هیچ سفارشی ثبت نمی‌کند" in report
