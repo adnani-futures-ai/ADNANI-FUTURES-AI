@@ -1,6 +1,8 @@
 import sqlite3
 from datetime import timedelta
 
+import pytest
+
 from adnani.database import Database, _utc_now
 
 
@@ -37,7 +39,7 @@ def test_subscription_expiry_is_enforced(tmp_path):
     assert not db.is_active_subscriber(222)
 
 
-def test_audit_log_records_admin_changes_and_database_sessions_close(tmp_path):
+def test_audit_log_records_admin_changes(tmp_path):
     db = Database(tmp_path / "audit.sqlite3")
     db.initialize()
     db.set_user_access(900, 222, active=True)
@@ -67,5 +69,15 @@ def test_existing_user_table_gets_subscription_expiry_migration(tmp_path):
 
     db = Database(path)
     db.initialize()
-    columns = {row["name"] for row in db.session().__enter__().execute("PRAGMA table_info(users)")}
+    with db.session() as connection:
+        columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(users)")
+        }
     assert "subscription_expires_at" in columns
+
+
+def test_cannot_subscribe_inactive_user(tmp_path):
+    db = Database(tmp_path / "inactive.sqlite3")
+    db.initialize()
+    with pytest.raises(ValueError, match="inactive"):
+        db.set_user_access(900, 333, subscribed=True, subscription_days=30)

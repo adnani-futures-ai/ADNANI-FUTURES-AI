@@ -140,6 +140,13 @@ class Database:
                 """,
                 (target_id, now, now),
             )
+            current = connection.execute(
+                "SELECT active FROM users WHERE telegram_id = ?", (target_id,)
+            ).fetchone()
+            effective_active = bool(active) if active is not None else bool(current["active"])
+            if subscribed is True and not effective_active:
+                raise ValueError("Cannot subscribe an inactive Telegram user")
+
             if active is not None:
                 connection.execute(
                     "UPDATE users SET active = ?, updated_at = ? WHERE telegram_id = ?",
