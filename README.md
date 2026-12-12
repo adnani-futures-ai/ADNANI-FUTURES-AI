@@ -34,12 +34,23 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 - User access and admin actions are persisted in SQLite. Admin changes are written to an audit table.
 - Admin-only callbacks are checked server-side.
 
-## Safety
-- Research timeframes: 4H, 1H and 15M.
-- Maximum configured planned risk: 1% per trade.
-- Signal-only: no order placement, account access, leverage changes, transfers or withdrawals.
-- No confidence percentage until statistical calibration and independent validation.
-- The current signal evaluator remains a prototype, not a validated trading strategy.
+## Docker deployment
+1. Copy `.env.example` to `.env` and fill the Telegram token, webhook secret and numeric admin ID.
+2. Set `PUBLIC_BASE_URL` to the public HTTPS hostname that will route to this service.
+3. Run:
+   ```bash
+   docker compose up -d --build
+   docker compose ps
+   docker compose logs -f adnani
+   ```
+4. Put a TLS reverse proxy or Cloudflare Tunnel in front of the service. The application listens on port 8000 and Compose binds it to localhost only.
+5. After HTTPS is reachable, register and verify the Telegram webhook:
+   ```bash
+   docker compose exec adnani python scripts/register_webhook.py
+   ```
+6. The named Docker volume `adnani_data` stores the SQLite database across container replacements. Back it up before upgrades.
+
+Do not expose port 8000 directly to the public internet. Use HTTPS and preserve the webhook secret header.
 
 ## Local setup
 Python 3.12+:
@@ -51,7 +62,14 @@ cp .env.example .env
 uvicorn adnani.main:app --host 0.0.0.0 --port 8000
 ```
 
-Configure `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `ADMIN_TELEGRAM_IDS`, `DATABASE_URL` and optional `SCAN_MAX_SYMBOLS` in deployment secrets or a private local `.env`. Never commit credentials.
+Configure `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `ADMIN_TELEGRAM_IDS`, `PUBLIC_BASE_URL`, `DATABASE_URL` and optional `SCAN_MAX_SYMBOLS` in deployment secrets or a private local `.env`. Never commit credentials.
+
+## Safety
+- Research timeframes: 4H, 1H and 15M.
+- Maximum configured planned risk: 1% per trade.
+- Signal-only: no order placement, account access, leverage changes, transfers or withdrawals.
+- No confidence percentage until statistical calibration and independent validation.
+- The current signal evaluator and backtest remain prototypes, not validated trading strategies.
 
 ## Release gates
 Do not deploy until CI executes successfully, live KuCoin endpoints are verified, the order-book endpoint is confirmed for USDT-M symbols, backtests include historical funding, walk-forward and out-of-sample tests pass, and monitoring/security/backup/rollback procedures are ready.

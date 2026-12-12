@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     telegram_bot_token: str = ""
     telegram_webhook_secret: str = ""
     admin_telegram_ids: str = ""
+    public_base_url: str = ""
     risk_per_trade_percent: float = Field(default=1.0, gt=0, le=1.0)
     scan_max_symbols: int = Field(default=15, ge=1, le=50)
 
