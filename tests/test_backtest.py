@@ -269,7 +269,7 @@ def test_multi_timeframe_backtest_rejects_conflicting_higher_timeframe():
         500, 3_600_000, base_start - 400 * 3_600_000, 1
     )
     four_hour = _timeframe_wave(
-        500, 14_400_000, base_start - 400 * 14_400_000, -1
+        500, 14_400_000, base_start - 400 * 14_400_000, -0.1
     )
     higher = {
         "1h": {"candles": one_hour, "interval_ms": 3_600_000},
