@@ -25,8 +25,8 @@ async def test_candles_normalize_and_use_kucoin_params():
     assert args.args[0] == "/api/v1/kline/query"
     assert args.args[1]["symbol"] == "XBTUSDTM"
     assert args.args[1]["granularity"] == 60
-    assert args.args[1]["from"] < args.args[1]["to"]
-    assert args.args[1]["to"] - args.args[1]["from"] >= 62 * 60 * 60_000
+    assert args.args[1]["to"] > 0
+    assert "from" not in args.args[1]
 
 
 @pytest.mark.asyncio

@@ -78,14 +78,11 @@ class KuCoinPublicMarketData:
 
         interval_ms = INTERVAL_MINUTES[interval] * 60_000
         end_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-        request_limit = min(limit + 2, 500)
-        start_ms = end_ms - interval_ms * request_limit
         data = await self._get(
             "/api/v1/kline/query",
             {
                 "symbol": symbol,
                 "granularity": INTERVAL_MINUTES[interval],
-                "from": start_ms,
                 "to": end_ms,
             },
         )
