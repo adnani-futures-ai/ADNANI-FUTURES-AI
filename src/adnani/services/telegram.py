@@ -16,7 +16,8 @@ class TelegramControlPlane:
 
     ADMIN_ACTIONS = {
         "users", "adduser", "removeuser", "subscribe",
-        "unsubscribe", "scan", "history", "backtest", "backtests", "verify", "settings",
+        "unsubscribe", "scan", "history", "backtest", "backtests", "verify",
+        "setscaninterval", "setscanlimit", "settings",
     }
 
     def __init__(
@@ -184,6 +185,7 @@ class TelegramControlPlane:
             "/subscribe": "subscribe", "/unsubscribe": "unsubscribe",
             "/mysub": "mysub", "/history": "history",
             "/backtest": "backtest", "/backtests": "backtests", "/verify": "verify",
+            "/setscaninterval": "setscaninterval", "/setscanlimit": "setscanlimit",
         }
         action = aliases.get(command, "menu")
         if action in self.ADMIN_ACTIONS and not is_admin:
@@ -217,6 +219,7 @@ class TelegramControlPlane:
                     "/users | /adduser ID | /removeuser ID\n"
                     "/subscribe ID DAYS | /unsubscribe ID\n"
                     "/backtest XBTUSDTM | /backtests | /verify XBTUSDTM\n"
+                    "/setscaninterval 300 | /setscanlimit 15\n"
                     "/status | /settings"
                 )
             else:
@@ -250,7 +253,10 @@ class TelegramControlPlane:
                 self.admin_keyboard(),
             )
             try:
-                result = await self.scanner.scan(settings.scan_max_symbols)
+                scan_limit = self.database.get_runtime_setting(
+                    "scan_max_symbols", settings.scan_max_symbols
+                )
+                result = await self.scanner.scan(scan_limit)
             except Exception as exc:
                 await self.send_message(
                     chat_id,
