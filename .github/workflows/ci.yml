@@ -138,6 +138,16 @@ jobs:
           audit_events = db.execute("SELECT COUNT(*) FROM signal_event_audit WHERE signal_id=?", (signal_id,)).fetchone()[0]
           if audit_events != 3:
               raise SystemExit(f"Expected 3 lifecycle audit events, found {audit_events}")
+          try:
+              db.execute("UPDATE signal_events SET entry_price=102 WHERE id=?", (signal_id,))
+              raise SystemExit("Published signal entry price was unexpectedly mutable")
+          except sqlite3.IntegrityError:
+              pass
+          try:
+              db.execute("UPDATE signal_event_audit SET reason='tampered' WHERE signal_id=?", (signal_id,))
+              raise SystemExit("Signal lifecycle audit was unexpectedly mutable")
+          except sqlite3.IntegrityError:
+              pass
           signal_columns = {row[1] for row in db.execute("PRAGMA table_info(signal_events)")}
           if "leverage" not in signal_columns:
               raise SystemExit("Signal leverage snapshot column missing")
