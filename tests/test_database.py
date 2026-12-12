@@ -454,3 +454,56 @@ def test_monitor_rotation_column_is_added_to_existing_candidate_table(tmp_path):
             )
         }
     assert "last_checked_at" in columns
+
+
+def test_paper_performance_uses_only_resolved_outcomes_and_reports_r_units(tmp_path):
+    db = Database(tmp_path / "paper-performance.sqlite3")
+    db.initialize()
+    scan = _research_scan()
+    first = scan["watchlist"][0]
+    for index, symbol in enumerate(("ETHUSDTM", "SOLUSDTM"), start=1):
+        scan["watchlist"].append({
+            **first,
+            "symbol": symbol,
+            "research_candidate": {
+                **first["research_candidate"],
+                "symbol": symbol,
+                "entry": 100.0,
+                "stop_loss": 95.0,
+                "take_profit": 109.0,
+            },
+        })
+    db.save_scan_run(scan)
+
+    entered_at = (_utc_now() - timedelta(minutes=2)).isoformat()
+    for symbol in ("XBTUSDTM", "ETHUSDTM", "SOLUSDTM"):
+        assert db.record_candidate_entry_touch(
+            symbol, 100.0, observed_at=entered_at
+        ) == 1
+
+    candle_time = int((_utc_now() + timedelta(minutes=1)).timestamp() * 1000)
+    candidates = {item["symbol"]: item for item in db.get_recent_signal_candidates(10)}
+    db.evaluate_paper_candidate_candle(
+        candidates["XBTUSDTM"]["id"],
+        {"timestamp": candle_time, "high": 110.0, "low": 101.0},
+    )
+    db.evaluate_paper_candidate_candle(
+        candidates["ETHUSDTM"]["id"],
+        {"timestamp": candle_time, "high": 104.0, "low": 94.0},
+    )
+    db.evaluate_paper_candidate_candle(
+        candidates["SOLUSDTM"]["id"],
+        {"timestamp": candle_time, "high": 110.0, "low": 94.0},
+    )
+
+    report = db.get_paper_performance()
+    assert report["resolved"] == 2
+    assert report["wins"] == 1
+    assert report["losses"] == 1
+    assert report["ambiguous"] == 1
+    assert report["win_rate_pct"] == pytest.approx(50.0)
+    assert report["profit_factor"] == pytest.approx(1.8)
+    assert report["net_r"] == pytest.approx(0.8)
+    assert report["average_r"] == pytest.approx(0.4)
+    assert report["max_drawdown_r"] == pytest.approx(1.0)
+    assert report["accounting"].startswith("R-multiple")
