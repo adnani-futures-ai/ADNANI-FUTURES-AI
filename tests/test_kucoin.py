@@ -131,7 +131,7 @@ async def test_order_book_rejects_crossed_book():
     payload = {
         "symbol": "XBTUSDTM",
         "sequence": 123,
-        "ts": 1_729_166_101_216_000_000,
+        "ts": time.time_ns(),
         "bids": [[102, 3]],
         "asks": [[101, 1]],
     }
