@@ -9,7 +9,7 @@ Clean-room, signal-only cryptocurrency futures research platform.
 - Candles: `GET /api/v1/kline/query`, with `symbol`, `granularity`, `from` and `to`.
 - Mark price: `GET /api/v1/mark-price/{symbol}/current`.
 - Current funding: `GET /api/v1/funding-rate/{symbol}/current`.
-- KuCoin contract symbols use forms such as `XBTUSDTM` and `ETHUSDTM`. Do not use spot symbols or Toobit-style suffixes.
+- KuCoin contract symbols use forms such as `XBTUSDTM` and `ETHUSDTM`. Do not use spot-market symbols or symbols from other exchanges.
 
 ## Strategy and safety scope
 - Multi-timeframe research: 4H, 1H and 15M.
