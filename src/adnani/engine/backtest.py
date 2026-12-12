@@ -5,6 +5,20 @@ import math
 from adnani.engine.structure import analyze_structure
 
 
+def _ema_series(values: list[float], period: int) -> list[float | None]:
+    if period < 1:
+        raise ValueError("EMA period must be positive")
+    result: list[float | None] = [None] * len(values)
+    if len(values) < period:
+        return result
+    alpha = 2 / (period + 1)
+    result[period - 1] = mean(values[:period])
+    for index in range(period, len(values)):
+        previous = result[index - 1]
+        result[index] = alpha * values[index] + (1 - alpha) * previous
+    return result
+
+
 def _validate_candles(
     candles: list[dict],
 ) -> tuple[list[int], list[float], list[float], list[float]]:
@@ -146,6 +160,8 @@ def run_backtest(
             }
 
     funding = _normalize_funding(funding_history, timestamps)
+    ema_fast = _ema_series(closes, 8) if strategy == "ema_baseline" else []
+    ema_slow = _ema_series(closes, 34) if strategy == "ema_baseline" else []
     fee_rate = fee_bps / 10_000
     slip_rate = slippage_bps / 10_000
     equity = initial_equity
@@ -159,8 +175,8 @@ def run_backtest(
         signal_trigger = None
         structure = None
         if strategy == "ema_baseline":
-            fast = mean(closes[index - 7:index + 1])
-            slow = mean(closes[index - 33:index + 1])
+            fast = ema_fast[index]
+            slow = ema_slow[index]
             signal_close = closes[index]
             if fast > slow and signal_close > fast:
                 side, direction = "LONG", 1
