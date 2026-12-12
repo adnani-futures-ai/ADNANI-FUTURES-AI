@@ -241,7 +241,12 @@ async function signalList(env,chat,filter,page=0) {
     market_structure_invalidated_after_entry:"ساختار بازار پس از ورود بی‌اعتبار شد",
     stop_loss_hit:"حد ضرر فعال شد",
     take_profit_1_hit:"حد سود فعال شد",
-    confluence_lost_before_issue:"هم‌جهتی تایم‌فریم‌ها از بین رفت پیش از صدور"
+    stop_and_target_same_candle_stop_assumed:"حد سود و ضرر در یک کندل لمس شدند؛ حد ضرر مبنا قرار گرفت",
+    entry_stop_and_target_same_candle_stop_assumed:"ورود، حد سود و حد ضرر در یک کندل؛ حد ضرر مبنا قرار گرفت",
+    entry_and_stop_same_candle:"ورود و حد ضرر در یک کندل لمس شدند",
+    entry_and_target_same_candle:"ورود و حد سود در یک کندل لمس شدند",
+    entry_trigger_crossed_before_signal_issue:"قیمت پیش از صدور سیگنال از نقطه ورود عبور کرده بود",
+    confluence_lost_before_issue:"هم‌جهتی تایم‌فریم‌ها پیش از صدور از بین رفت"
   };
   const lines=items.map(x=>{
     const direction=x.direction==="LONG"?"🟢 ▲ LONG":"🔴 ▼ SHORT";
