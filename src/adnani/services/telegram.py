@@ -277,11 +277,26 @@ class TelegramControlPlane:
                     f"4H:{trends.get('4h', '-')} 1H:{trends.get('1h', '-')} "
                     f"15m:{trends.get('15m', '-')}"
                 )
+                candidate = item.get("research_candidate")
+                if candidate:
+                    arrow = "🟢 ▲ LONG" if candidate["side"] == "LONG" else "🔴 ▼ SHORT"
+                    rows.extend([
+                        f"  {arrow} | نامزد تحقیقاتی 15m",
+                        f"  Enter: {candidate['entry']}",
+                        f"  Stop: {candidate['stop_loss']}",
+                        f"  Take: {candidate['take_profit']}",
+                        "  وضعیت: آزمایشی، تأییدنشده و بدون اجرای سفارش",
+                    ])
             if result["unavailable"]:
                 rows.append(f"داده ناقص/ناموجود: {len(result['unavailable'])} نماد")
             if not result["watchlist"]:
                 rows.append("مورد واجد شرایطی در فهرست مراقبت پیدا نشد.")
-            rows.append("این خروجی سیگنال ورود نیست و Entry/TP/SL صادر نمی‌کند.")
+            rows.append(
+                f"نامزدهای تحقیقاتی: {result.get('research_candidate_count', 0)}"
+            )
+            rows.append(
+                "این نامزدها سیگنال معاملاتی تأییدشده نیستند؛ کیفیت/احتمال برد ادعا نمی‌شود."
+            )
             await self.send_message(chat_id, "\n".join(rows), self.admin_keyboard())
         elif action == "verify":
             parts = raw_text.split()
@@ -470,11 +485,39 @@ class TelegramControlPlane:
                 reply = f"✅ اشتراک شما فعال است. تاریخ پایان: {expiry_text}"
             await self.send_message(chat_id, reply, self.user_keyboard())
         elif action == "signals":
-            await self.send_message(
-                chat_id,
-                "📈 هنوز سیگنال زنده معتبر منتشر نمی‌شود. موتور فعلی آزمایشی است.",
-                markup,
-            )
+            latest = self.database.get_latest_scan()
+            candidates = []
+            if latest:
+                payload = latest.get("payload", {})
+                for item in payload.get("watchlist", []):
+                    candidate = item.get("research_candidate")
+                    if isinstance(candidate, dict):
+                        candidates.append((item["symbol"], candidate))
+            if not latest:
+                reply = "📈 هنوز اسکن ذخیره‌شده‌ای وجود ندارد. ابتدا مدیر باید /scan را اجرا کند."
+            elif not candidates:
+                reply = (
+                    f"📈 در آخرین اسکن #{latest['id']} نامزد تحقیقاتی واجد شرایطی پیدا نشد.\n"
+                    "فیلترها برای افزایش تعداد، تضعیف نمی‌شوند."
+                )
+            else:
+                rows = [
+                    f"📈 نامزدهای تحقیقاتی آخرین اسکن #{latest['id']}",
+                    "⚠️ آزمایشی و تأییدنشده؛ این‌ها سیگنال زنده معتبر یا توصیه معامله نیستند.",
+                ]
+                for symbol, candidate in candidates[:10]:
+                    arrow = "🟢 ▲ LONG" if candidate["side"] == "LONG" else "🔴 ▼ SHORT"
+                    rows.extend([
+                        "",
+                        f"{arrow} | {symbol} | {candidate.get('timeframe', '15m')}",
+                        f"Enter: {candidate['entry']}",
+                        f"Stop: {candidate['stop_loss']}",
+                        f"Take: {candidate['take_profit']}",
+                        f"نسبت سود به ریسک هدف: {candidate['risk_reward']:.2f}",
+                        f"محرک: {candidate.get('trigger', 'N/A')}",
+                    ])
+                reply = "\\n".join(rows)
+            await self.send_message(chat_id, reply, markup)
         elif action in ("setscaninterval", "setscanlimit"):
             parts = raw_text.split()
             if len(parts) != 2:
