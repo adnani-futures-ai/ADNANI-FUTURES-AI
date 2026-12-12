@@ -37,3 +37,33 @@ jobs:
         run: ruff check --select E,F src tests
       - name: Test
         run: pytest -q
+
+  live_kucoin_public:
+    name: Live KuCoin public API verification
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install runtime dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install .
+      - name: Verify live public futures endpoints
+        run: python scripts/verify_kucoin_public.py
+
+  docker_build:
+    name: Docker image and Compose configuration
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose configuration
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+      - name: Build production image
+        run: docker build --pull -t adnani-futures-ai:ci .

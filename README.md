@@ -111,8 +111,33 @@ uvicorn adnani.main:app --host 0.0.0.0 --port 8000
 
 Configure `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (webhook mode), `ADMIN_TELEGRAM_IDS`, `PUBLIC_BASE_URL`, `DATABASE_URL`, `MAX_BACKTEST_LEVERAGE`, `SCAN_MAX_SYMBOLS` and `SCAN_INTERVAL_SECONDS` in deployment secrets or a private local `.env`. Never commit credentials.
 
+## Live Telegram connection check
+On the device or host that contains the private local `.env` file, run:
+```bash
+python scripts/verify_telegram.py
+```
+The check authenticates the bot with Telegram, reads webhook status and sends one test message to the first configured numeric admin ID. The admin must open the bot and send `/start` before the first direct message can be delivered. The script never prints the token. Do not upload `.env` or paste the token into chat.
+
+## Walk-forward and parameter sensitivity
+Run:
+```bash
+python scripts/walk_forward_validation.py XBTUSDTM
+```
+This runs three chronological out-of-sample folds, using 60 earlier candles only as warmup, and compares 12 combinations of symmetric pivot confirmation windows (1–4 bars) and reward/risk targets (1.5R, 1.8R, 2.1R). A result below 100 baseline OOS trades or with fewer than two profitable folds is marked `NOT_VALIDATED`. This is a short recent-data screen, not a multi-year or independent validation. It does not tune parameters on the test folds.
+
+## SQLite backup and recovery
+Create a consistent online SQLite backup:
+```bash
+python scripts/backup_database.py
+```
+Restore only after stopping the API and all workers:
+```bash
+python scripts/restore_database.py /path/to/backup.sqlite3 --confirm
+```
+Restore validates the source, creates a verified pre-restore safety copy when a live database exists, replaces the database atomically and checks integrity again. Backups are private local files and are excluded from Git and Docker build context. Keep a second encrypted copy outside the device.
+
 ## Safety and release gates
 - Research timeframes: 4H, 1H and 15M; planned risk is capped at 1%.
 - Signal-only: no order placement, account access, leverage changes, transfers or withdrawals.
 - No confidence percentage until statistical calibration and independent validation.
-- Latest GitHub Actions run #308 passed on 2026-12-12: runner allocation, dependency installation, Ruff lint and all 97 pytest tests passed under Python 3.12. Do not deploy until live KuCoin endpoints and USDT-M order-book support are verified, funding alignment is reviewed, walk-forward and out-of-sample tests pass, and monitoring/security/backup/rollback procedures are ready.
+- GitHub Actions checks now include Python tests/lint, a live public KuCoin endpoint probe, Docker image build and Compose configuration validation. Treat each gate as pending until its run on the current commit is green. Telegram token delivery and Android Termux runtime remain device-local checks. Do not deploy until all checks, multi-regime strategy validation, security, backup and rollback procedures are complete.
