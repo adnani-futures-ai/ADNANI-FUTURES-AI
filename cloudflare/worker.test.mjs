@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analyzeStructure } from "./worker.mjs";
+import { analyzeStructure, selectContracts } from "./worker.mjs";
 
 function series(direction = "up") {
   const out = [];
@@ -45,4 +45,21 @@ test("analyzeStructure rejects timeframe-specific candle gaps", () => {
   rows[20].timestamp += 900_000;
   for (let i = 21; i < rows.length; i += 1) rows[i].timestamp += 900_000;
   assert.throws(() => analyzeStructure(rows, 15), /discontinuous/);
+});
+
+test("selectContracts keeps only open USDT-settled contracts and caps the universe", () => {
+  const contracts = Array.from({ length: 12 }, (_, i) => ({
+    symbol: `COIN${i}USDTM`, quoteCurrency: "USDT", settleCurrency: "USDT",
+    status: "Open", turnoverOf24h: String(100 - i),
+  }));
+  contracts.push({ symbol: "BTCUSDTM", quoteCurrency: "USDT", settleCurrency: "USDT", status: "Closed", turnoverOf24h: "999" });
+  contracts.push({ symbol: "ETHUSDT", quoteCurrency: "USDT", settleCurrency: "USDT", status: "Open", turnoverOf24h: "999" });
+  const selected = selectContracts(contracts);
+  assert.equal(selected.length, 8);
+  assert.equal(selected[0].symbol, "COIN0USDTM");
+  assert.ok(selected.every((item) => item.status === "Open" && item.settleCurrency === "USDT"));
+});
+
+test("selectContracts rejects malformed contract responses", () => {
+  assert.throws(() => selectContracts({}), /Malformed active-contract response/);
 });
