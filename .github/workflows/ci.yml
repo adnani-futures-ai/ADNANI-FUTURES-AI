@@ -36,7 +36,9 @@ jobs:
       - name: Lint
         run: ruff check --select E,F src tests scripts
       - name: Compile application and operational scripts
-        run: python -m compileall -q src scripts tests
+        run: |
+          python -m compileall -q src scripts tests
+          bash -n scripts/start_termux.sh scripts/validate_local.sh
       - name: Test
         run: pytest -q
 
@@ -79,3 +81,20 @@ jobs:
           docker compose config --quiet
       - name: Build production image
         run: docker build --pull -t adnani-futures-ai:ci .
+      - name: Run container health smoke test
+        run: |
+          docker volume create adnani-smoke-data
+          docker run -d --name adnani-smoke \
+            -p 127.0.0.1:8000:8000 \
+            -e DATABASE_URL=sqlite:////data/adnani.db \
+            -v adnani-smoke-data:/data \
+            adnani-futures-ai:ci
+          trap 'docker rm -f adnani-smoke >/dev/null 2>&1 || true; docker volume rm adnani-smoke-data >/dev/null 2>&1 || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8000/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs adnani-smoke
+          exit 1
