@@ -173,6 +173,18 @@ async function callback(env,q) {
     await state(env,id,"EDIT_PLAN",{id:Number(value)});
     return send(env,chat,"تعرفه جدید را در یک خط بفرست:\nقیمت‌به‌واحد‌خرد,تعداد‌روز,واحد‌پول\nنمونه: 150000,30,IRR\nبرای تومان، واحد را IRR و مقدار را به ریال وارد کنید.");
   }
+  if(action==="bc_user"){
+    const users=await env.DB.prepare("SELECT telegram_user_id,first_name,username FROM bot_users WHERE status='ACTIVE' ORDER BY updated_at DESC LIMIT 20").all();
+    const buttons=(users.results||[]).map(u=>[{text:(u.first_name||u.username||"عضو")+" | "+u.telegram_user_id,callback_data:"bc_one:"+u.telegram_user_id}]);
+    if(!buttons.length)return send(env,chat,"کاربر فعالی برای ارسال پیام وجود ندارد.");
+    return send(env,chat,"مخاطب پیام را انتخاب کنید:",{inline_keyboard:buttons});
+  }
+  if(action==="bc_one"){
+    const user=await env.DB.prepare("SELECT telegram_user_id FROM bot_users WHERE telegram_user_id=? AND status='ACTIVE'").bind(String(value)).first();
+    if(!user)return send(env,chat,"کاربر فعال پیدا نشد.");
+    await state(env,id,"BROADCAST_TEXT",{audience:"USER",userId:String(value)});
+    return send(env,chat,"متن پیام اختصاصی این کاربر را ارسال کنید. ابتدا پیش‌نمایش و تأیید نهایی نمایش داده می‌شود.");
+  }
   if(action==="bc_all"||action==="bc_plan"){
     await state(env,id,"BROADCAST_TEXT",{audience:action==="bc_all"?"ALL_ACTIVE":"PLAN",planId:action==="bc_plan"?Number(value):null});
     return send(env,chat,"متن پیام را ارسال کنید. ابتدا پیش‌نمایش و سپس تأیید نهایی نمایش داده می‌شود.");
@@ -183,6 +195,7 @@ async function callback(env,q) {
     let q="SELECT DISTINCT u.telegram_user_id,u.chat_id FROM bot_users u JOIN user_subscriptions s ON s.telegram_user_id=u.telegram_user_id WHERE u.status='ACTIVE' AND s.status='ACTIVE' AND s.expires_at>?";
     const binds=[now()];
     if(p.audience==="PLAN"){q+=" AND s.plan_id=?";binds.push(p.planId);}
+    if(p.audience==="USER"){q+=" AND u.telegram_user_id=?";binds.push(p.userId);}
     const targets=await env.DB.prepare(q).bind(...binds).all();
     const list=targets.results||[];
     const ins=await env.DB.prepare("INSERT INTO admin_broadcasts (created_by,audience,audience_ref,message_text,status,total_count,created_at) VALUES (?,?,?,?,?,?,?)")
@@ -220,7 +233,9 @@ async function textState(env,id,chat,text) {
     await state(env,id,"BROADCAST_PREVIEW",p);
     const q=p.audience==="PLAN"
       ? await env.DB.prepare("SELECT COUNT(DISTINCT u.telegram_user_id) AS n FROM bot_users u JOIN user_subscriptions s ON s.telegram_user_id=u.telegram_user_id WHERE u.status='ACTIVE' AND s.status='ACTIVE' AND s.expires_at>? AND s.plan_id=?").bind(now(),p.planId).first()
-      : await env.DB.prepare("SELECT COUNT(DISTINCT u.telegram_user_id) AS n FROM bot_users u JOIN user_subscriptions s ON s.telegram_user_id=u.telegram_user_id WHERE u.status='ACTIVE' AND s.status='ACTIVE' AND s.expires_at>?").bind(now()).first();
+      : p.audience==="USER"
+        ? await env.DB.prepare("SELECT COUNT(DISTINCT u.telegram_user_id) AS n FROM bot_users u JOIN user_subscriptions s ON s.telegram_user_id=u.telegram_user_id WHERE u.status='ACTIVE' AND s.status='ACTIVE' AND s.expires_at>? AND u.telegram_user_id=?").bind(now(),p.userId).first()
+        : await env.DB.prepare("SELECT COUNT(DISTINCT u.telegram_user_id) AS n FROM bot_users u JOIN user_subscriptions s ON s.telegram_user_id=u.telegram_user_id WHERE u.status='ACTIVE' AND s.status='ACTIVE' AND s.expires_at>?").bind(now()).first();
     return send(env,chat,"پیش‌نمایش پیام برای "+(q?.n||0)+" عضو:\n\n"+p.text+"\n\nارسال فقط با تأیید نهایی شما انجام می‌شود.",{
       inline_keyboard:[[{text:"✅ تأیید و ارسال",callback_data:"bc_confirm"},{text:"لغو",callback_data:"bc_cancel"}]]
     });
@@ -269,7 +284,7 @@ export async function handleTelegramUpdate(update,env,ctx,manualScan) {
     return send(env,chat,"👥 کاربران\n"+(r.results||[]).map(x=>x.status+": "+x.n).join("\n"),ADMIN);
   }
   if(text==="📣 ارسال پیام"||cmd==="/broadcast")return send(env,chat,"مخاطب را انتخاب کنید:",{
-    inline_keyboard:[[{text:"همه اعضای فعال",callback_data:"bc_all"}],...(await env.DB.prepare("SELECT id,title FROM subscription_plans WHERE is_active=1 ORDER BY id").all()).results.map(p=>[{text:"طرح "+p.title,callback_data:"bc_plan:"+p.id}])]
+    inline_keyboard:[[{text:"همه اعضای فعال",callback_data:"bc_all"}],[{text:"انتخاب یک کاربر",callback_data:"bc_user"}],...(await env.DB.prepare("SELECT id,title FROM subscription_plans WHERE is_active=1 ORDER BY id").all()).results.map(p=>[{text:"طرح "+p.title,callback_data:"bc_plan:"+p.id}])]
   });
   return send(env,chat,"از دکمه‌های پنل استفاده کنید.",keyboard);
 }
