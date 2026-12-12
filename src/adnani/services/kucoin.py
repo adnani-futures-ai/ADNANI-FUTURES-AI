@@ -3,7 +3,6 @@ import re
 
 import httpx
 
-from adnani.config import settings
 
 BASE_URL = "https://api-futures.kucoin.com"
 INTERVAL_MINUTES = {"5m": 5, "15m": 15, "1h": 60, "4h": 240, "1d": 1440}
