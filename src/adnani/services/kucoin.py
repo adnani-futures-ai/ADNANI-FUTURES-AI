@@ -148,6 +148,9 @@ class KuCoinPublicMarketData:
             raise ValueError("Malformed KuCoin mark-price values") from exc
         if not all(math.isfinite(value) and value > 0 for value in (mark, index)):
             raise ValueError("Invalid KuCoin mark or index price")
+        now_ms = time.time_ns() // 1_000_000
+        if timestamp <= 0 or timestamp > now_ms + 5_000 or now_ms - timestamp > 10_000:
+            raise ValueError("Stale or future KuCoin mark price")
         return {
             "symbol": symbol,
             "mark_price": mark,
