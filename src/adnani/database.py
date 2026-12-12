@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -79,6 +80,17 @@ class Database:
                 )
             """)
             connection.execute("""
+                CREATE TABLE IF NOT EXISTS scan_runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    status TEXT NOT NULL,
+                    scanned INTEGER NOT NULL DEFAULT 0,
+                    watch_count INTEGER NOT NULL DEFAULT 0,
+                    unavailable_count INTEGER NOT NULL DEFAULT 0,
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            connection.execute("""
                 CREATE TABLE IF NOT EXISTS processed_telegram_updates (
                     update_id INTEGER PRIMARY KEY,
                     status TEXT NOT NULL CHECK (status IN ('processing', 'processed')),
@@ -92,6 +104,9 @@ class Database:
             )
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_audit_created_at ON audit_events(created_at)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_scan_runs_created_at ON scan_runs(created_at)"
             )
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_telegram_updates_updated "
@@ -259,3 +274,59 @@ class Database:
             connection.execute(
                 "DELETE FROM processed_telegram_updates WHERE update_id = ?", (update_id,)
             )
+
+
+    def save_scan_run(self, result: dict) -> int:
+        if not isinstance(result, dict):
+            raise ValueError("Scan result must be an object")
+        watchlist = result.get("watchlist", [])
+        unavailable = result.get("unavailable", [])
+        if not isinstance(watchlist, list) or not isinstance(unavailable, list):
+            raise ValueError("Malformed scan result collections")
+        watch_count = sum(
+            1 for item in watchlist
+            if isinstance(item, dict) and str(item.get("status", "")).startswith("WATCH_")
+        )
+        payload = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+        now = _utc_now().isoformat()
+        with self.session() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO scan_runs(
+                    status, scanned, watch_count, unavailable_count, payload_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(result.get("status", "UNKNOWN"))[:64],
+                    int(result.get("scanned", 0)),
+                    watch_count,
+                    len(unavailable),
+                    payload,
+                    now,
+                ),
+            )
+            return int(cursor.lastrowid)
+
+    def get_latest_scan(self) -> dict | None:
+        with self.session() as connection:
+            row = connection.execute(
+                "SELECT * FROM scan_runs ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        if not row:
+            return None
+        result = dict(row)
+        result["payload"] = json.loads(result.pop("payload_json"))
+        return result
+
+    def get_recent_scans(self, limit: int = 5) -> list[dict]:
+        if not 1 <= limit <= 100:
+            raise ValueError("Scan history limit must be between 1 and 100")
+        with self.session() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, status, scanned, watch_count, unavailable_count, created_at
+                FROM scan_runs ORDER BY id DESC LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]
