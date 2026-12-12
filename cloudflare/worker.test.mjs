@@ -155,6 +155,13 @@ test("pending signals are invalidated when their setup loses confluence before e
   assert.equal(result.realizedR,null);
 });
 
+test("an already-started signal remains active without creating another entry transition", () => {
+  const signal={direction:"SHORT",status:"STARTED",entry_price:99,stop_loss:101,take_profit_1:95};
+  const result=evaluateSignalTransition(signal,{high:99.5,low:98,close:98.7},{status:"WATCH_SHORT",trends:{"1h":"BEARISH","15m":"BEARISH"}});
+  assert.equal(result.status,"STARTED");
+  assert.equal(result.started,undefined);
+});
+
 test("started signals are invalidated only after a confirmed 1h and 15m reversal", () => {
   const signal={direction:"LONG",status:"STARTED",entry_price:101,stop_loss:99,take_profit_1:105};
   const stillActive=evaluateSignalTransition(signal,{high:103,low:100.5},{status:"NO_CONFLUENCE",trends:{"1h":"BEARISH","15m":"BULLISH"}});
