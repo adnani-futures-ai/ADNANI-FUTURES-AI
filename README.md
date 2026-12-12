@@ -24,6 +24,7 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 - The single-timeframe candidate endpoint uses confirmed swing structure and a break-of-structure or liquidity-sweep trigger.
 - Candidate levels are derived from the latest confirmed swing and a fixed 1.8R target. Every result remains CANDIDATE_NOT_LIVE until higher-timeframe confluence and validation gates are complete.
 - Administrators can run the full multi-timeframe backtest from Telegram with `/backtest XBTUSDTM` and review stored results with `/backtests`.
+- `/verify XBTUSDTM` probes KuCoin public contracts, completed 15M candles, mark price, funding, partial order book and recent trades. Unsupported or stale endpoints are reported explicitly.
 - The primary backtest simulates 15M structure triggers filtered by confirmed 1H and 4H trend alignment. Single-timeframe structure and EMA 8/34 are comparison baselines.
 
 ## Prototype backtest
@@ -51,7 +52,7 @@ This read-only script checks active contracts, 15M/1H/4H candles, mark price, cu
 - Polling mode: long polling with `getUpdates`; no public HTTPS hostname is required.
 - Choose exactly one mode. Telegram does not permit webhook and polling to run simultaneously.
 - Numeric admin allowlist is configured in `ADMIN_TELEGRAM_IDS`.
-- Commands: `/start`, `/help`, `/status`, `/signals`, `/scan`, `/users`, `/adduser ID`, `/removeuser ID`, `/subscribe ID DAYS`, `/unsubscribe ID`, `/mysub`, `/history`, `/backtest SYMBOL`, `/backtests`, `/settings`.
+- Commands: `/start`, `/help`, `/status`, `/signals`, `/scan`, `/users`, `/adduser ID`, `/removeuser ID`, `/subscribe ID DAYS`, `/unsubscribe ID`, `/mysub`, `/history`, `/backtest SYMBOL`, `/backtests`, `/verify SYMBOL`, `/settings`.
 - Unknown users are recorded inactive. Administrators explicitly activate accounts and subscriptions.
 - Subscriptions default to 30 days and can be set from 1 to 3650 days; expired subscriptions are denied automatically.
 - SQLite stores user records, admin audit events, complete scan-run payloads and backtest summaries. Telegram provides 10-run scan and backtest history views. Telegram update IDs are deduplicated; failed updates can be retried.
