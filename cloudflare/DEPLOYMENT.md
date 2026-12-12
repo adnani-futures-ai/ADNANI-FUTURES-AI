@@ -11,28 +11,26 @@
 
 The existing Toobit Workers and legacy KV namespaces are separate and must not be modified as part of this staging deployment.
 
-## Telegram activation
+## Telegram activation and configuration
 
-The market scanner and D1 history work without Telegram credentials. Telegram is optional and is not yet considered active until both required settings are installed and an end-to-end message test succeeds.
+The staging Worker has `TELEGRAM_BOT_TOKEN` configured as a Cloudflare Secret, plus the required `WEBHOOK_SECRET`, `PUBLIC_BASE_URL` and numeric `ADMIN_TELEGRAM_IDS` variable. Secret values must never be copied into chat, logs or GitHub.
 
-1. Open Cloudflare Dashboard → Workers & Pages → `adnani-kucoin-staging` → Settings → Variables and Secrets.
-2. Add `TELEGRAM_BOT_TOKEN` as a **Secret**. Obtain it from BotFather. Never commit it to GitHub or paste it into a chat.
-3. Add `ADMIN_TELEGRAM_IDS` as a **plain-text variable** containing the numeric Telegram user ID of the owner. For multiple administrators, separate numeric IDs with commas. Do not put a bot token or other secret in this variable.
-4. Save the Worker settings. The Cron handler will call Telegram `getWebhookInfo` and register the `/telegram` webhook when the token, `WEBHOOK_SECRET` and `PUBLIC_BASE_URL` are all present.
-5. Open the bot in Telegram and send `/start`. The sender's numeric ID must match `ADMIN_TELEGRAM_IDS`. The private chat ID is then saved in the dedicated D1 `bot_admins` table.
-6. Send `/help`, then test `/status` and `/scan`. Verify that the bot replies before treating Telegram as operational.
+If rotating the bot token, update the Cloudflare Secret directly in the dashboard. Do not paste it into ChatGPT or commit it to the repository.
 
-The webhook checks Telegram's `X-Telegram-Bot-Api-Secret-Token` header against the Cloudflare Secret `WEBHOOK_SECRET`. Do not expose this secret. The bot does not support the old `/claim` setup flow. The obsolete `ADMIN_SETUP_CODE` secret has been removed from the staging Worker and must not be recreated.
+The webhook validates Telegram's `X-Telegram-Bot-Api-Secret-Token` header against `WEBHOOK_SECRET`. The old `/claim` setup flow and obsolete `ADMIN_SETUP_CODE` are not used and must not be recreated.
 
 ## Commands
 
-- `/start` and `/help`: help and command list
+- `/start`: help and command list
+- `/help`: help and command list (explicit end-to-end retest pending)
 - `/status`: latest scan status
 - `/scan`: request an on-demand scan
 - `/watchlist`: current WATCH candidates
 - `/history`: recent scan history
 
-All commands are restricted to numeric IDs configured in `ADMIN_TELEGRAM_IDS` or already registered in the isolated D1 administrator table. Alerts are informational WATCH updates only. No order execution is implemented.
+Owner-provided end-to-end test evidence confirms replies for `/start`, `/status`, `/scan`, `/watchlist` and `/history`. The manual scan checked ten symbols and returned no eligible WATCH candidates; history showed completed scans. This is a legitimate no-signal outcome. Do not lower filters merely to force signals.
+
+The implementation restricts admin commands to configured numeric IDs or administrators registered in the isolated D1 table. A negative test using an unauthorized Telegram account is still required before release.
 
 ## Cost and safety notes
 
@@ -42,14 +40,17 @@ The scanner is rate-limited with bounded retries and concurrency. Monitor Worker
 
 ## Operational validation
 
-A successful GitHub Actions run validates Python tests/lint, Worker Node tests, public KuCoin API checks and Docker build/health smoke test. The Cloudflare staging Worker has a dedicated D1 binding and a five-minute Cron trigger. D1 has recorded completed scheduled scans for ten contracts.
+CI validates Python tests/lint, Worker Node tests, public KuCoin API checks and Docker build/health smoke test. The staging Worker has a dedicated D1 binding and a five-minute Cron trigger. External CI health checks have passed.
 
-This proves scheduled data collection and persistence, not profitability. The current multi-timeframe structure strategy remains `NOT_VALIDATED` because the available rolling out-of-sample test produced zero trades. Do not promote this system to live-trading recommendations until it has adequate historical coverage, sufficient out-of-sample trades and independently reviewed risk metrics.
+Telegram command responses have been confirmed by the owner for the commands listed above. This validates the tested command path, not every authorization or delivery-failure case.
+
+Successful scheduled collection and Telegram responses do not prove profitability. The current multi-timeframe structure strategy remains `NOT_VALIDATED` because the available rolling out-of-sample test produced zero trades. Do not promote this system to live-trading recommendations until it has adequate historical coverage, sufficient out-of-sample trades and independently reviewed risk metrics.
 
 ## Safe deployment checklist
 
 - Confirm the GitHub branch CI is green.
 - Confirm the active Worker deployment and D1 binding.
 - Confirm recent `scan_runs` rows are `COMPLETED` and inspect `scan_items` for data gaps.
-- Add Telegram credentials only through Cloudflare's secure settings, then verify webhook and bot replies.
+- Verify Telegram webhook identity, owner access and unauthorized-user rejection.
+- Complete sustained observation, migration replay, backup/restore and rollback drills.
 - Keep the pull request unmerged and staging isolated until all release gates are met.
