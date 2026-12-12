@@ -1,8 +1,8 @@
 from datetime import datetime, timezone
+import math
 import re
 
 import httpx
-
 
 BASE_URL = "https://api-futures.kucoin.com"
 INTERVAL_MINUTES = {"5m": 5, "15m": 15, "1h": 60, "4h": 240, "1d": 1440}
@@ -25,6 +25,10 @@ class KuCoinPublicMarketData:
             raise ValueError("KuCoin returned an unsuccessful or malformed response")
         return payload.get("data")
 
+    @staticmethod
+    def _valid_symbol(symbol: str) -> bool:
+        return isinstance(symbol, str) and SYMBOL_RE.fullmatch(symbol) is not None
+
     async def active_contracts(self) -> list[dict]:
         data = await self._get("/api/v1/contracts/active")
         if not isinstance(data, list):
@@ -35,8 +39,7 @@ class KuCoinPublicMarketData:
                 continue
             symbol = item.get("symbol")
             if (
-                isinstance(symbol, str)
-                and SYMBOL_RE.fullmatch(symbol)
+                self._valid_symbol(symbol)
                 and item.get("quoteCurrency") == "USDT"
                 and item.get("settleCurrency") == "USDT"
                 and item.get("status", "Open") == "Open"
@@ -45,7 +48,7 @@ class KuCoinPublicMarketData:
         return sorted(contracts, key=lambda item: item["symbol"])
 
     async def candles(self, symbol: str, interval: str, limit: int = 150) -> list[dict]:
-        if not isinstance(symbol, str) or not SYMBOL_RE.fullmatch(symbol):
+        if not self._valid_symbol(symbol):
             raise ValueError("Expected a KuCoin USDT-margined futures symbol such as XBTUSDTM")
         if interval not in INTERVAL_MINUTES:
             raise ValueError("Unsupported KuCoin candle interval")
@@ -57,8 +60,12 @@ class KuCoinPublicMarketData:
         start_ms = end_ms - interval_ms * limit
         data = await self._get(
             "/api/v1/kline/query",
-            {"symbol": symbol, "granularity": INTERVAL_MINUTES[interval],
-             "from": start_ms, "to": end_ms},
+            {
+                "symbol": symbol,
+                "granularity": INTERVAL_MINUTES[interval],
+                "from": start_ms,
+                "to": end_ms,
+            },
         )
         if not isinstance(data, list) or len(data) < 60:
             raise ValueError("Unexpected or insufficient KuCoin candle response")
@@ -69,7 +76,6 @@ class KuCoinPublicMarketData:
                 raise ValueError("Malformed KuCoin candle row")
             try:
                 timestamp = int(row[0])
-                # KuCoin classic Futures Kline timestamps are milliseconds.
                 candle = {
                     "timestamp": timestamp,
                     "open": float(row[1]),
@@ -82,8 +88,10 @@ class KuCoinPublicMarketData:
                 raise ValueError("Malformed KuCoin candle values") from exc
 
             prices = (candle["open"], candle["high"], candle["low"], candle["close"])
-            if min(prices) <= 0 or candle["volume"] < 0:
-                raise ValueError("Invalid KuCoin OHLCV values")
+            if not all(math.isfinite(value) and value > 0 for value in prices):
+                raise ValueError("Invalid KuCoin OHLC prices")
+            if not math.isfinite(candle["volume"]) or candle["volume"] < 0:
+                raise ValueError("Invalid KuCoin candle volume")
             if candle["high"] < max(prices) or candle["low"] > min(prices):
                 raise ValueError("Invalid KuCoin candle high/low")
             normalized.append(candle)
@@ -95,3 +103,47 @@ class KuCoinPublicMarketData:
         if now_ms - normalized[-1]["timestamp"] > interval_ms * 2:
             raise ValueError("Stale KuCoin market data")
         return normalized[-limit:]
+
+    async def mark_price(self, symbol: str) -> dict:
+        if not self._valid_symbol(symbol):
+            raise ValueError("Invalid KuCoin futures symbol")
+        data = await self._get(f"/api/v1/mark-price/{symbol}/current")
+        if not isinstance(data, dict) or data.get("symbol") != symbol:
+            raise ValueError("Malformed KuCoin mark-price response")
+        try:
+            mark = float(data["value"])
+            index = float(data["indexPrice"])
+            timestamp = int(data["timePoint"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Malformed KuCoin mark-price values") from exc
+        if not all(math.isfinite(value) and value > 0 for value in (mark, index)):
+            raise ValueError("Invalid KuCoin mark or index price")
+        return {
+            "symbol": symbol,
+            "mark_price": mark,
+            "index_price": index,
+            "timestamp": timestamp,
+        }
+
+    async def funding_rate(self, symbol: str) -> dict:
+        if not self._valid_symbol(symbol):
+            raise ValueError("Invalid KuCoin futures symbol")
+        data = await self._get(f"/api/v1/funding-rate/{symbol}/current")
+        if not isinstance(data, dict):
+            raise ValueError("Malformed KuCoin funding-rate response")
+        try:
+            rate = float(data["value"])
+            predicted = float(data["predictedValue"])
+            interval_ms = int(data["granularity"])
+            funding_time = int(data["fundingTime"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Malformed KuCoin funding-rate values") from exc
+        if not math.isfinite(rate) or not math.isfinite(predicted) or interval_ms <= 0:
+            raise ValueError("Invalid KuCoin funding-rate values")
+        return {
+            "symbol": symbol,
+            "funding_rate": rate,
+            "predicted_funding_rate": predicted,
+            "funding_interval_ms": interval_ms,
+            "next_funding_time": funding_time,
+        }

@@ -75,3 +75,30 @@ async def test_rejects_stale_candles():
     with patch.object(provider, "_get", new=AsyncMock(return_value=rows)):
         with pytest.raises(ValueError, match="Stale"):
             await provider.candles("XBTUSDTM", "1h", 60)
+
+
+@pytest.mark.asyncio
+async def test_mark_price_is_normalized():
+    provider = KuCoinPublicMarketData()
+    payload = {"symbol": "XBTUSDTM", "value": "65000", "indexPrice": "64990", "timePoint": 123456}
+    with patch.object(provider, "_get", new=AsyncMock(return_value=payload)):
+        result = await provider.mark_price("XBTUSDTM")
+    assert result["mark_price"] == 65000
+    assert result["index_price"] == 64990
+
+
+@pytest.mark.asyncio
+async def test_funding_rate_is_normalized_and_can_be_negative():
+    provider = KuCoinPublicMarketData()
+    payload = {
+        "symbol": ".XBTUSDTMFPI8H",
+        "value": "-0.0001",
+        "predictedValue": "-0.0002",
+        "granularity": 28_800_000,
+        "fundingTime": 123456,
+    }
+    with patch.object(provider, "_get", new=AsyncMock(return_value=payload)):
+        result = await provider.funding_rate("XBTUSDTM")
+    assert result["funding_rate"] == -0.0001
+    assert result["predicted_funding_rate"] == -0.0002
+    assert result["funding_interval_ms"] == 28_800_000

@@ -1,3 +1,5 @@
+import asyncio
+
 from fastapi import APIRouter, HTTPException, Query
 import httpx
 
@@ -23,5 +25,17 @@ async def candles(
 ):
     try:
         return await provider.candles(symbol, interval, limit)
+    except (ValueError, httpx.HTTPError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/market/metrics")
+async def market_metrics(symbol: str = Query(pattern=r"^[A-Z0-9]+USDTM$")):
+    try:
+        mark_price, funding_rate = await asyncio.gather(
+            provider.mark_price(symbol),
+            provider.funding_rate(symbol),
+        )
+        return {"mark_price": mark_price, "funding": funding_rate}
     except (ValueError, httpx.HTTPError) as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc

@@ -7,6 +7,8 @@ Clean-room, signal-only cryptocurrency futures research platform.
 - Public market data only through `https://api-futures.kucoin.com`.
 - Contract discovery: `GET /api/v1/contracts/active`.
 - Candles: `GET /api/v1/kline/query`, with `symbol`, `granularity`, `from` and `to`.
+- Mark price: `GET /api/v1/mark-price/{symbol}/current`.
+- Current funding: `GET /api/v1/funding-rate/{symbol}/current`.
 - KuCoin contract symbols use forms such as `XBTUSDTM` and `ETHUSDTM`. Do not use spot symbols or Toobit-style suffixes.
 
 ## Strategy and safety scope
@@ -31,6 +33,6 @@ uvicorn adnani.main:app --reload
 API docs: http://127.0.0.1:8000/docs
 
 ## Validation gates
-The current signal evaluator remains a prototype, not a validated strategy. Before deployment, complete tests against live public KuCoin responses, historical-data integrity checks, walk-forward backtests with fees/funding/slippage, out-of-sample validation, Telegram administrator authorization, persistence, monitoring, security review and rollback procedures.
+The current signal evaluator remains a prototype, not a validated strategy. Before deployment, complete live public KuCoin integration tests, historical-data integrity checks, walk-forward backtests with fees/funding/slippage, out-of-sample validation, Telegram administrator authorization, persistence, monitoring, security review and rollback procedures.
 
 Never commit `.env`, bot tokens or credentials.
