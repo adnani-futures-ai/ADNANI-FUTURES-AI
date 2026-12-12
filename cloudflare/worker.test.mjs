@@ -122,7 +122,7 @@ test("manual Telegram scan reports unexpected scan errors", async () => {
 });
 
 test("buildSignalSetup creates a bounded 2R long setup from aligned structure", () => {
-  const setup=buildSignalSetup({status:"WATCH_LONG",swingHigh:105,swingLow:100});
+  const setup=buildSignalSetup({status:"WATCH_LONG",swingHigh:103,swingLow:100});
   assert.equal(setup.direction,"LONG");
   assert.ok(setup.entry>105);
   assert.equal(setup.stop,100);
@@ -131,13 +131,13 @@ test("buildSignalSetup creates a bounded 2R long setup from aligned structure", 
 });
 
 test("buildSignalSetup creates a short setup and rejects excessive structural risk", () => {
-  const setup=buildSignalSetup({status:"WATCH_SHORT",swingHigh:105,swingLow:100});
+  const setup=buildSignalSetup({status:"WATCH_SHORT",swingHigh:103,swingLow:100});
   assert.equal(setup.direction,"SHORT");
   assert.ok(setup.entry<100);
   assert.equal(setup.stop,105);
   assert.equal(setup.target,setup.entry-2*setup.risk);
   assert.equal(buildSignalSetup({status:"WATCH_LONG",swingHigh:110,swingLow:100}),null);
-  assert.equal(buildSignalSetup({status:"NO_CONFLUENCE",swingHigh:105,swingLow:100}),null);
+  assert.equal(buildSignalSetup({status:"NO_CONFLUENCE",swingHigh:103,swingLow:100}),null);
 });
 
 test("pending long signal waits for entry and then starts", () => {
