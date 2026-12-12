@@ -331,7 +331,20 @@ export default {
     }
     return new Response("Not found", { status: 404 });
   },
-  async scheduled(_event, env, ctx) {
-    ctx.waitUntil(scheduledScan(env));
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil((async () => {
+      console.log("ADNANI_KUCOIN_CRON_STARTED", event.cron, event.scheduledTime);
+      try {
+        const report = await scheduledScan(env);
+        console.log("ADNANI_KUCOIN_CRON_COMPLETED", JSON.stringify({
+          scanned: report.scanned,
+          incomplete: report.items.some((item) => item.status === "DATA_UNAVAILABLE"),
+          watchCount: report.items.filter((item) => item.status.startsWith("WATCH_")).length,
+          completedAt: report.completedAt,
+        }));
+      } catch (error) {
+        console.error("ADNANI_KUCOIN_CRON_FAILED", error?.message || String(error));
+      }
+    })());
   },
 };
