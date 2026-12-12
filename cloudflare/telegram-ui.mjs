@@ -1,7 +1,5 @@
 const MAIN = {
   keyboard: [
-    [{ text: "📡 وضعیت رصد" }, { text: "🔎 اسکن اکنون" }],
-    [{ text: "🎯 فهرست پایش" }, { text: "🕘 تاریخچه" }],
     [{ text: "👤 اشتراک من" }, { text: "💎 طرح‌ها" }],
     [{ text: "🆘 راهنما" }]
   ],
@@ -68,11 +66,12 @@ async function status(env,chat,keyboard) {
     "\nنمادهای بررسی‌شده: "+(r?.scanned_count ?? 0)+"\nموارد WATCH: "+(w?.n ?? 0)+
     "\nبررسی بعدی مورد انتظار: "+next+"\nبرنامه اسکن هر ۵ دقیقه است؛ این سامانه استریم لحظه‌ای دائمی نیست.",keyboard);
 }
-async function plans(env,chat) {
+async function plans(env,chat,userId) {
   const r=await env.DB.prepare("SELECT id,title,description,price_minor,currency,duration_days FROM subscription_plans WHERE is_active=1 ORDER BY price_minor,id").all();
-  if (!(r.results||[]).length) return send(env,chat,"فعلاً طرح فعالی وجود ندارد.",MAIN);
+  const keyboard=userId?userKeyboard(await userFeatures(env,userId)):MAIN;
+  if (!(r.results||[]).length) return send(env,chat,"فعلاً طرح فعالی وجود ندارد.",keyboard);
   for (const p of r.results) await send(env,chat,"💎 "+p.title+"\n"+(p.description||"")+"\nتعرفه: "+p.price_minor+" "+p.currency+"\nمدت: "+p.duration_days+" روز",{
-    inline_keyboard:[[{text:"درخواست عضویت در این طرح",callback_data:"plan:"+p.id}]]
+    inline_keyboard:[[{text:"درخواست عضویت در این طرح",callback_data:"plan:"+p.id}]],reply_markup:undefined
   });
 }
 async function userFeatures(env,id) {
@@ -104,10 +103,11 @@ export async function notifyWatchSubscribers(env,text) {
   }
 }
 async function mySubscription(env,id,chat) {
+  const keyboard=userKeyboard(await userFeatures(env,id));
   const r=await env.DB.prepare("SELECT p.title,s.starts_at,s.expires_at FROM user_subscriptions s JOIN subscription_plans p ON p.id=s.plan_id WHERE s.telegram_user_id=? AND s.status='ACTIVE' AND s.expires_at>? ORDER BY s.expires_at DESC LIMIT 1").bind(String(id),now()).first();
   if(r) return send(env,chat,"👤 اشتراک فعال\nطرح: "+r.title+"\nشروع: "+r.starts_at+"\nپایان: "+r.expires_at,MAIN);
   const q=await env.DB.prepare("SELECT id FROM membership_requests WHERE telegram_user_id=? AND status='PENDING' ORDER BY id DESC LIMIT 1").bind(String(id)).first();
-  return send(env,chat,q ? "درخواست عضویت شما در انتظار بررسی مدیر است. شماره: "+q.id : "اشتراک فعالی ندارید. از بخش طرح‌ها درخواست دهید.",MAIN);
+  return send(env,chat,q ? "درخواست عضویت شما در انتظار بررسی مدیر است. شماره: "+q.id : "اشتراک فعالی ندارید. از بخش طرح‌ها درخواست دهید.",keyboard);
 }
 async function requests(env,chat) {
   const r=await env.DB.prepare("SELECT r.id,r.telegram_user_id,r.requested_at,p.title,u.username FROM membership_requests r JOIN subscription_plans p ON p.id=r.plan_id JOIN bot_users u ON u.telegram_user_id=r.telegram_user_id WHERE r.status='PENDING' ORDER BY r.requested_at LIMIT 15").all();
@@ -199,7 +199,7 @@ async function callback(env,q) {
     const targets=await env.DB.prepare(q).bind(...binds).all();
     const list=targets.results||[];
     const ins=await env.DB.prepare("INSERT INTO admin_broadcasts (created_by,audience,audience_ref,message_text,status,total_count,created_at) VALUES (?,?,?,?,?,?,?)")
-      .bind(id,p.audience,p.planId?String(p.planId):null,p.text,"SENDING",list.length,now()).run();
+      .bind(id,p.audience,p.planId?String(p.planId):(p.userId||null),p.text,"SENDING",list.length,now()).run();
     const bid=ins.meta.last_row_id; let sent=0,failed=0;
     for(const u of list){
       let ok=false,err=null;
@@ -260,7 +260,7 @@ export async function handleTelegramUpdate(update,env,ctx,manualScan) {
   const cmd=text.split(/\s+/)[0].split("@")[0].toLowerCase();
   if(cmd==="/start"||cmd==="/help"||text==="🆘 راهنما") return send(env,chat,"🤖 مرکز فرماندهی ADNANI FUTURES AI\nاز دکمه‌های پایین استفاده کنید.\nرصد طبق برنامه هر ۵ دقیقه انجام می‌شود و استریم لحظه‌ای نیست. فقط هشدار WATCH؛ هیچ معامله‌ای اجرا نمی‌شود.",keyboard);
   if(!admin){
-    if(text==="💎 طرح‌ها"||cmd==="/plans")return plans(env,chat);
+    if(text==="💎 طرح‌ها"||cmd==="/plans")return plans(env,chat,id);
     if(text==="👤 اشتراک من"||cmd==="/mysub")return mySubscription(env,id,chat);
     if(!features.size)return send(env,chat,"برای دسترسی ابتدا از بخش «طرح‌ها» درخواست عضویت ثبت کنید.",MAIN);
   }
