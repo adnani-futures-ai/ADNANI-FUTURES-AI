@@ -77,15 +77,44 @@ async def main(symbol: str) -> int:
     history_start_4h = higher_timeframe_history_start(
         end_4h, HIGHER_TIMEFRAME_INTERVALS_MS["4h"]
     )
-    candles = await provider.candles_range(
-        symbol, "15m", history_start_15m, end_15m, max_bars=8_000
+    async def load_research_history(interval, start_ms, end_ms, max_bars):
+        try:
+            return await provider.candles_range(
+                symbol, interval, start_ms, end_ms, max_bars=max_bars
+            )
+        except ValueError as exc:
+            if not str(exc).startswith("Incomplete historical candle range:"):
+                raise
+            report = {
+                "symbol": symbol,
+                "verdict": "NOT_VALIDATED",
+                "reason": "INCOMPLETE_HISTORICAL_MARKET_DATA",
+                "interval": interval,
+                "data_quality_error": str(exc),
+                "limitations": [
+                    "KuCoin did not return a complete continuous candle range.",
+                    "Missing candles were not synthesized or forward-filled.",
+                    "The affected research run was stopped before backtesting.",
+                ],
+            }
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return None
+
+    candles = await load_research_history(
+        "15m", history_start_15m, end_15m, 8_000
     )
-    one_hour = await provider.candles_range(
-        symbol, "1h", history_start_1h, end_1h, max_bars=2_100
+    if candles is None:
+        return 2
+    one_hour = await load_research_history(
+        "1h", history_start_1h, end_1h, 2_100
     )
-    four_hour = await provider.candles_range(
-        symbol, "4h", history_start_4h, end_4h, max_bars=600
+    if one_hour is None:
+        return 2
+    four_hour = await load_research_history(
+        "4h", history_start_4h, end_4h, 600
     )
+    if four_hour is None:
+        return 2
     contract = next((item for item in contracts if item.get("symbol") == symbol), None)
     if contract is None:
         raise RuntimeError(f"{symbol} is not an active KuCoin USDT-M contract.")
