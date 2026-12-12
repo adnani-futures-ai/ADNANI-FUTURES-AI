@@ -52,10 +52,11 @@ This read-only script checks active contracts, 15M/1H/4H candles, mark price, cu
 - Polling mode: long polling with `getUpdates`; no public HTTPS hostname is required.
 - Choose exactly one mode. Telegram does not permit webhook and polling to run simultaneously.
 - Numeric admin allowlist is configured in `ADMIN_TELEGRAM_IDS`.
-- Commands: `/start`, `/help`, `/status`, `/signals`, `/scan`, `/users`, `/adduser ID`, `/removeuser ID`, `/subscribe ID DAYS`, `/unsubscribe ID`, `/mysub`, `/history`, `/backtest SYMBOL`, `/backtests`, `/verify SYMBOL`, `/settings`.
+- Commands: `/start`, `/help`, `/status`, `/signals`, `/scan`, `/users`, `/adduser ID`, `/removeuser ID`, `/subscribe ID DAYS`, `/unsubscribe ID`, `/mysub`, `/history`, `/backtest SYMBOL`, `/backtests`, `/verify SYMBOL`, `/setscaninterval SECONDS`, `/setscanlimit COUNT`, `/settings`.
 - Unknown users are recorded inactive. Administrators explicitly activate accounts and subscriptions.
 - Subscriptions default to 30 days and can be set from 1 to 3650 days; expired subscriptions are denied automatically.
-- SQLite stores user records, admin audit events, complete scan-run payloads and backtest summaries. Telegram provides 10-run scan and backtest history views. Telegram update IDs are deduplicated; failed updates can be retried.
+- SQLite stores user records, admin audit events, complete scan-run payloads, notification state, runtime scan settings and backtest summaries. Telegram provides 10-run scan and backtest history views. Telegram update IDs are deduplicated; failed updates can be retried.
+- Administrators can change scan interval (60–3600 seconds) and scan universe size (1–50 symbols) through Telegram. Changes are persistent and the scanner worker reads them on its next cycle.
 
 ## Android / Termux setup
 This mode uses Telegram long polling, so it does not need a domain or public HTTPS URL. The phone must remain powered and Termux must stay alive; Android battery management can still stop background processes.
