@@ -145,7 +145,13 @@ async def test_recent_trades_calculate_sample_delta_not_cvd():
     provider = KuCoinPublicMarketData()
     payload = [
         {"tradeId": "2", "side": "sell", "price": "99", "size": 2, "ts": time.time_ns()},
-        {"tradeId": "1", "side": "buy", "price": "100", "size": 5, "ts": time.time_ns() - 1_000_000},
+        {
+            "tradeId": "1",
+            "side": "buy",
+            "price": "100",
+            "size": 5,
+            "ts": time.time_ns() - 1_000_000,
+        },
     ]
     with patch.object(provider, "_get", new=AsyncMock(return_value=payload)) as get:
         result = await provider.recent_trades("XBTUSDTM")
