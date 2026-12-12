@@ -335,6 +335,15 @@ async function command(update, env) {
       .map((i) => `${i.symbol}: ${i.status}`);
     await telegram(env, "sendMessage", { chat_id: chatId, text: lines.length ?
       lines.join("\n") + "\n\nصرفاً پایش، نه سیگنال ورود." : "مورد واجد شرایطی برای WATCH پیدا نشد." });
+  } else if (cmd === "/watchlist") {
+    const rows = await env.DB.prepare(
+      "SELECT symbol, status, updated_at FROM latest_watchlist ORDER BY symbol"
+    ).all();
+    const lines = (rows.results || []).map((r) => `${r.symbol}: ${r.status}`);
+    await telegram(env, "sendMessage", {
+      chat_id: chatId,
+      text: lines.join("\n") || "فهرست پایش فعلاً خالی است.",
+    });
   } else if (cmd === "/history") {
     const rows = await env.DB.prepare("SELECT completed_at, scanned_count, status FROM scan_runs ORDER BY id DESC LIMIT 5").all();
     const lines = (rows.results || []).map((r) => `${r.completed_at} | ${r.scanned_count} | ${r.status}`);
