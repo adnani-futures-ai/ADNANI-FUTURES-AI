@@ -205,7 +205,7 @@ class TelegramControlPlane:
                 else (
                     "🤖 پنل کاربری ADNANI FUTURES AI\n"
                     "صرافی: KuCoin Classic Futures (USDT-M)\n"
-                    "دسترسی: مشاهده وضعیت و سیگنال‌های تأییدشده\n"
+                    "دسترسی: مشاهده نامزدهای تحقیقاتی آزمایشی و وضعیت سامانه\n"
                     "اجرای سفارش: غیرفعال"
                 )
             )
@@ -225,7 +225,7 @@ class TelegramControlPlane:
             else:
                 help_text = (
                     "راهنمای کاربر:\n"
-                    "/signals مشاهده وضعیت انتشار سیگنال\n"
+                    "/signals مشاهده نامزدهای تحقیقاتی آزمایشی\n"
                     "/mysub بررسی اشتراک\n"
                     "/status وضعیت سامانه"
                 )
