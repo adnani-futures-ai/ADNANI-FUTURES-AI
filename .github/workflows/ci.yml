@@ -64,6 +64,9 @@ jobs:
           signal_columns = {row[1] for row in db.execute("PRAGMA table_info(signal_events)")}
           if "leverage" not in signal_columns:
               raise SystemExit("Signal leverage snapshot column missing")
+          required_signal_columns = {"quality_score", "quality_json", "market_regime", "independent_vote", "correlation_risk", "max_correlation", "correlated_symbol"}
+          if not required_signal_columns.issubset(signal_columns):
+              raise SystemExit(f"Signal quality columns missing: {sorted(required_signal_columns - signal_columns)}")
           scan_columns = {row[1] for row in db.execute("PRAGMA table_info(scan_items)")}
           required_scan_columns = {"quality_score", "quality_json", "market_regime", "independent_vote", "false_breakout", "spread_pct", "correlation_risk", "max_correlation", "correlated_symbol"}
           if not required_scan_columns.issubset(scan_columns):
