@@ -21,3 +21,9 @@ CREATE TABLE IF NOT EXISTS latest_watchlist (
   status TEXT NOT NULL CHECK (status IN ('WATCH_LONG','WATCH_SHORT')),
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS bot_admins (
+  telegram_user_id TEXT PRIMARY KEY,
+  chat_id TEXT NOT NULL,
+  claimed_at TEXT NOT NULL
+);
