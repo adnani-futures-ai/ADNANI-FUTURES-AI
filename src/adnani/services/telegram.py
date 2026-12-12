@@ -12,7 +12,7 @@ class TelegramControlPlane:
 
     ADMIN_ACTIONS = {
         "users", "adduser", "removeuser", "subscribe",
-        "unsubscribe", "scan", "settings",
+        "unsubscribe", "scan", "history", "settings",
     }
 
     def __init__(
@@ -65,9 +65,10 @@ class TelegramControlPlane:
                     {"text": "👥 کاربران", "callback_data": "users"},
                 ],
                 [
+                    {"text": "📚 تاریخچه اسکن", "callback_data": "history"},
                     {"text": "⚙️ تنظیمات", "callback_data": "settings"},
-                    {"text": "راهنما", "callback_data": "help"},
                 ],
+                [{"text": "راهنما", "callback_data": "help"}],
             ]
         }
 
@@ -172,7 +173,7 @@ class TelegramControlPlane:
             "/status": "status", "/signals": "signals", "/settings": "settings",
             "/users": "users", "/adduser": "adduser", "/removeuser": "removeuser",
             "/subscribe": "subscribe", "/unsubscribe": "unsubscribe",
-            "/mysub": "mysub",
+            "/mysub": "mysub", "/history": "history",
         }
         action = aliases.get(command, "menu")
         if action in self.ADMIN_ACTIONS and not is_admin:
@@ -188,12 +189,18 @@ class TelegramControlPlane:
         if action in ("menu", "help"):
             await self.send_message(chat_id, self._menu_text(), markup)
         elif action == "status":
+            latest = self.database.get_latest_scan()
+            last_scan = (
+                f"آخرین اسکن: #{latest['id']} در {latest['created_at'][:16]} UTC"
+                if latest else "هنوز اسکن ذخیره‌شده‌ای وجود ندارد."
+            )
             await self.send_message(
                 chat_id,
                 "📊 وضعیت سامانه\n"
                 "Exchange: KuCoin Classic Futures USDT-M\n"
                 "داده: عمومی و فقط‌خواندنی\n"
                 "اجرای سفارش: غیرفعال\n"
+                f"{last_scan}\n"
                 "اسکن: فهرست مراقبت چندتایم‌فریمی، بدون صدور سیگنال.",
                 markup,
             )
@@ -203,8 +210,21 @@ class TelegramControlPlane:
                 "⏳ اسکن بازار شروع شد؛ فقط نمادهای دارای گردش مالی معتبر بررسی می‌شوند.",
                 self.admin_keyboard(),
             )
-            result = await self.scanner.scan(settings.scan_max_symbols)
-            rows = ["📡 نتیجه اسکن KuCoin", f"قراردادهای بررسی‌شده: {result['scanned']}"]
+            try:
+                result = await self.scanner.scan(settings.scan_max_symbols)
+            except Exception as exc:
+                await self.send_message(
+                    chat_id,
+                    f"⛔ اسکن ناموفق بود: {type(exc).__name__}",
+                    self.admin_keyboard(),
+                )
+                return
+            scan_id = self.database.save_scan_run(result)
+            rows = [
+                "📡 نتیجه اسکن KuCoin",
+                f"شناسه اجرا: #{scan_id}",
+                f"قراردادهای بررسی‌شده: {result['scanned']}",
+            ]
             for item in result["watchlist"][:12]:
                 trends = item.get("trend", {})
                 rows.append(
@@ -218,6 +238,21 @@ class TelegramControlPlane:
                 rows.append("مورد واجد شرایطی در فهرست مراقبت پیدا نشد.")
             rows.append("این خروجی سیگنال ورود نیست و Entry/TP/SL صادر نمی‌کند.")
             await self.send_message(chat_id, "\n".join(rows), self.admin_keyboard())
+        elif action == "history":
+            scans = self.database.get_recent_scans(10)
+            if not scans:
+                reply = "📚 هنوز تاریخچه اسکن ثبت نشده است."
+            else:
+                lines = ["📚 ده اسکن اخیر:"]
+                for scan in scans:
+                    lines.append(
+                        f"#{scan['id']} | {scan['status']} | "
+                        f"بررسی: {scan['scanned']} | مراقبت: {scan['watch_count']} | "
+                        f"داده ناموجود: {scan['unavailable_count']} | "
+                        f"{scan['created_at'][:16]} UTC"
+                    )
+                reply = "\n".join(lines)
+            await self.send_message(chat_id, reply, self.admin_keyboard())
         elif action == "mysub":
             user = self.database.get_user(actor_id)
             if not user or not self.database.is_active_subscriber(actor_id):
@@ -243,6 +278,7 @@ class TelegramControlPlane:
                 f"{settings.risk_per_trade_percent:g}%\n"
                 f"سقف اهرم بک‌تست: {settings.max_backtest_leverage:g}x\n"
                 f"حداکثر نماد در هر اسکن: {settings.scan_max_symbols}\n"
+                f"فاصله اسکن خودکار: {settings.scan_interval_seconds // 60} دقیقه\n"
                 "اجرای سفارش و تغییر لوریج وجود ندارد.",
                 self.admin_keyboard(),
             )
@@ -314,6 +350,6 @@ class TelegramControlPlane:
             await self.send_message(
                 chat_id,
                 "فرمان‌ها: /start /help /status /signals /scan /users /adduser ID "
-                "/removeuser ID /subscribe ID DAYS /unsubscribe ID /mysub /settings",
+                "/removeuser ID /subscribe ID DAYS /unsubscribe ID /mysub /history /settings",
                 markup,
             )
