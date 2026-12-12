@@ -61,14 +61,14 @@ async function register(env,m) {
   if (adminSet(env).has(id)) await env.DB.prepare("INSERT OR IGNORE INTO bot_admins (telegram_user_id,chat_id,claimed_at) VALUES (?,?,?)").bind(id,chat,t).run();
 }
 async function status(env,chat,keyboard) {
-  const r=await env.DB.prepare("SELECT completed_at,scanned_count,status FROM scan_runs ORDER BY id DESC LIMIT 1").first();
+  const r=await env.DB.prepare("SELECT completed_at,scanned_count,eligible_count,status FROM scan_runs ORDER BY id DESC LIMIT 1").first();
   const w=await env.DB.prepare("SELECT COUNT(*) AS n FROM latest_watchlist").first();
   const ts=r ? Date.parse(r.completed_at) : NaN, age=Number.isFinite(ts) ? Math.max(0,Math.floor((Date.now()-ts)/60000)) : null;
   const fresh=!!r && r.status==="COMPLETED" && age!==null && age<=8;
   const next=Number.isFinite(ts) ? new Date(Math.ceil((Date.now()+1)/300000)*300000).toISOString() : "پس از اولین اسکن";
   await send(env,chat,"📡 وضعیت رصد KuCoin Futures\n"+(!r ? "⚪ هنوز اسکن ثبت نشده" : fresh ? "🟢 فعال و به‌روز" : "🟠 داده قدیمی یا دارای وقفه")+
     "\nآخرین اسکن: "+(r?.completed_at || "نامشخص")+"\nسن داده: "+(age===null ? "نامشخص" : age+" دقیقه")+
-    "\nنمادهای بررسی‌شده: "+(r?.scanned_count ?? 0)+"\nموارد WATCH: "+(w?.n ?? 0)+
+    "\nکل قراردادهای واجد شرایط: "+(r?.eligible_count ?? r?.scanned_count ?? 0)+"\nنمادهای بررسی‌شده: "+(r?.scanned_count ?? 0)+"\nموارد WATCH: "+(w?.n ?? 0)+
     "\nبررسی بعدی مورد انتظار: "+next+"\nبرنامه اسکن هر ۵ دقیقه است؛ این سامانه استریم لحظه‌ای دائمی نیست.",keyboard);
 }
 async function plans(env,chat,userId) {
@@ -210,7 +210,8 @@ async function signalList(env,chat,filter) {
   if(["MONITORING","PENDING","STARTED","FINISHED"].includes(filter)){sql+=" WHERE status=?";binds.push(filter);}
   else if(filter==="SUCCESS"||filter==="FAILED"){sql+=" WHERE status='FINISHED' AND outcome=?";binds.push(filter);}
   sql+=" ORDER BY created_at DESC LIMIT 12";
-  const r=await env.DB.prepare(sql).bind(...binds).all();
+  const statement=env.DB.prepare(sql);
+  const r=binds.length ? await statement.bind(...binds).all() : await statement.all();
   const items=r.results||[];
   const lines=items.map(x=>{
     return "#"+x.id+" | "+x.symbol+" | "+x.direction+
