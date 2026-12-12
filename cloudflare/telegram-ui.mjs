@@ -238,8 +238,8 @@ export async function handleTelegramUpdate(update,env,ctx,manualScan) {
   const features=admin?new Set(["status","watchlist","history","manual_scan","watch_alerts","priority","vip"]):await userFeatures(env,id);
   const keyboard=admin?ADMIN:userKeyboard(features);
   if(await textState(env,id,chat,text))return;
-  const cmd=text.split(/\\s+/)[0].split("@")[0].toLowerCase();
-  if(cmd==="/start"||cmd==="/help"||text==="🆘 راهنما") return send(env,chat,"🤖 مرکز فرماندهی ADNANI FUTURES AI\\nاز دکمه‌های پایین استفاده کنید.\\nرصد طبق برنامه هر ۵ دقیقه انجام می‌شود و استریم لحظه‌ای نیست. فقط هشدار WATCH؛ هیچ معامله‌ای اجرا نمی‌شود.",keyboard);
+  const cmd=text.split(/\s+/)[0].split("@")[0].toLowerCase();
+  if(cmd==="/start"||cmd==="/help"||text==="🆘 راهنما") return send(env,chat,"🤖 مرکز فرماندهی ADNANI FUTURES AI\nاز دکمه‌های پایین استفاده کنید.\nرصد طبق برنامه هر ۵ دقیقه انجام می‌شود و استریم لحظه‌ای نیست. فقط هشدار WATCH؛ هیچ معامله‌ای اجرا نمی‌شود.",keyboard);
   if(!admin){
     if(text==="💎 طرح‌ها"||cmd==="/plans")return plans(env,chat);
     if(text==="👤 اشتراک من"||cmd==="/mysub")return mySubscription(env,id,chat);
