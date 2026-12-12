@@ -27,3 +27,4 @@ CREATE TABLE IF NOT EXISTS bot_admins (
   chat_id TEXT NOT NULL,
   claimed_at TEXT NOT NULL
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bot_admins_single_admin ON bot_admins ((1));
