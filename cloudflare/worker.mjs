@@ -1,4 +1,5 @@
 import { handleTelegramUpdate, notifyWatchSubscribers, notifySignalSubscribers } from "./telegram-ui.mjs";
+import { calculateOrderBookSpread, classifyMarketRegime, detectFalseBreakout, independentTrendVote, relativeVolume, scoreSignalQuality } from "./quant-engine.mjs";
 
 const KUCOIN = "https://api-futures.kucoin.com";
 const TIMEFRAMES = [
@@ -244,6 +245,8 @@ async function scanMarket(env = {}, offset = 0) {
   const configuredLimit = Number(env.SCAN_UNIVERSE_LIMIT || 100);
   const universe = selectContracts(contracts, Number.isFinite(configuredLimit) ? configuredLimit : 100);
   if (universe.length < 61) throw new Error("KuCoin returned fewer than 61 eligible USDT-M contracts");
+  const newsRow = await env.DB.prepare("SELECT state,expires_at FROM news_risk_state WHERE id=1").first();
+  const newsRisk = newsRow && Date.parse(newsRow.expires_at || "") > Date.now() ? newsRow.state : "UNKNOWN";
   const activeRows=await env.DB.prepare(
     "SELECT DISTINCT symbol FROM signal_events WHERE status IN ('MONITORING','PENDING','STARTED') ORDER BY symbol ASC LIMIT 4"
   ).all();
@@ -264,13 +267,42 @@ async function scanMarket(env = {}, offset = 0) {
       if (index >= selected.length) return;
       const contract = selected[index];
       try {
+        const candleSeries = {};
         const structures = [];
         for (const tf of TIMEFRAMES) {
-          structures.push(analyzeStructure(await candles(contract.symbol, tf), tf.minutes));
+          candleSeries[tf.key] = await candles(contract.symbol, tf);
+          structures.push(analyzeStructure(candleSeries[tf.key], tf.minutes));
         }
         const trends = structures.map((s) => s.trend);
         const aligned = trends.every((v) => v === "BULLISH") ? "WATCH_LONG" :
           trends.every((v) => v === "BEARISH") ? "WATCH_SHORT" : "NO_CONFLUENCE";
+        const regime = classifyMarketRegime(candleSeries["15m"]);
+        const independentVote = independentTrendVote(candleSeries["1h"]);
+        const falseBreakout = detectFalseBreakout(candleSeries["15m"]);
+        const volume = relativeVolume(candleSeries["15m"]);
+        let orderBook = { valid: false, spreadPct: null, reason: "not_requested_for_unaligned_market" };
+        if (aligned !== "NO_CONFLUENCE") {
+          try {
+            const snapshot = await kucoin("/api/v1/level2/depth20", { symbol: contract.symbol });
+            orderBook = calculateOrderBookSpread(snapshot);
+          } catch (error) {
+            orderBook = { valid: false, spreadPct: null, reason: "order_book_unavailable" };
+          }
+        }
+        const direction = aligned === "WATCH_LONG" ? "LONG" : aligned === "WATCH_SHORT" ? "SHORT" : null;
+        const quality = scoreSignalQuality({
+          direction,
+          trends: Object.fromEntries(TIMEFRAMES.map((tf, i) => [tf.key, trends[i]])),
+          independentVote,
+          regime,
+          falseBreakout,
+          relativeVolume: volume,
+          turnover24h: Number(contract.turnoverOf24h),
+          spreadPct: orderBook.valid ? orderBook.spreadPct : null,
+          riskReward: 2,
+          dataAgeSeconds: orderBook.valid ? orderBook.ageSeconds : null,
+          newsRisk,
+        });
         results[index] = {
           symbol: contract.symbol,
           status: aligned,
@@ -281,6 +313,8 @@ async function scanMarket(env = {}, offset = 0) {
           lastHigh: structures[2].lastHigh,
           lastLow: structures[2].lastLow,
           turnover24h: Number(contract.turnoverOf24h),
+          marketContext: { regime, independentVote, falseBreakout, relativeVolume: volume, orderBook, newsRisk },
+          quality,
         };
       } catch (error) {
         results[index] = { symbol: contract.symbol, status: "DATA_UNAVAILABLE", reason: error.message };
@@ -356,9 +390,14 @@ async function persistScan(env, report, status) {
   const runId = insert.meta.last_row_id;
   if (report.items.length) {
     await env.DB.batch(report.items.map((item) => env.DB.prepare(
-      "INSERT INTO scan_items (run_id, symbol, status, trends_json, last_price, turnover_24h, reason) VALUES (?, ?, ?, ?, ?, ?, ?)"
+      "INSERT INTO scan_items (run_id, symbol, status, trends_json, last_price, turnover_24h, reason, quality_score, quality_json, market_regime, independent_vote, false_breakout, spread_pct) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).bind(runId, item.symbol, item.status, JSON.stringify(item.trends || {}),
-      item.lastPrice ?? null, item.turnover24h ?? null, item.reason ?? null)));
+      item.lastPrice ?? null, item.turnover24h ?? null, item.reason ?? null,
+      item.quality?.score ?? null, JSON.stringify(item.quality || {}),
+      item.marketContext?.regime?.regime || "UNKNOWN",
+      item.marketContext?.independentVote?.direction || "NEUTRAL",
+      item.marketContext?.falseBreakout?.detected ? 1 : 0,
+      item.marketContext?.orderBook?.spreadPct ?? null)));
   }
   await env.DB.prepare(
     "DELETE FROM scan_runs WHERE completed_at < ?"
@@ -427,14 +466,18 @@ async function updateSignalLedger(env, report, runId) {
       continue;
     }
     if(activeCount>=4||recentBySymbol.has(item.symbol))continue;
+    if(!item.quality?.eligible)continue;
     const configuredLeverage=Number(env.SIGNAL_LEVERAGE||3);
     const setup=buildSignalSetup(item,configuredLeverage);
     if(!setup)continue;
     statements.push(env.DB.prepare(
-      "INSERT INTO signal_events (symbol,direction,status,entry_price,stop_loss,take_profit_1,leverage,reason,strategy_version,source_scan_id,created_at,updated_at) VALUES (?,?, 'PENDING',?,?,?,?,?, 'structure-breakout-2R-v2',?,?,?)"
+      "INSERT INTO signal_events (symbol,direction,status,entry_price,stop_loss,take_profit_1,leverage,quality_score,quality_json,market_regime,independent_vote,reason,strategy_version,source_scan_id,created_at,updated_at) VALUES (?,?,'PENDING',?,?,?,?,?,?,?,?,?, 'quant-structure-breakout-2R-v3',?,?,?)"
     ).bind(item.symbol,setup.direction,setup.entry,setup.stop,setup.target,setup.leverage,
-      "هم‌جهتی ساختار ۴ساعته، ۱ساعته و ۱۵دقیقه؛ در انتظار لمس نقطه ورود",runId,report.completedAt,report.completedAt));
-    changes.push({kind:"ISSUED",signal:{symbol:item.symbol,direction:setup.direction,status:"PENDING",entry_price:setup.entry,stop_loss:setup.stop,take_profit_1:setup.target,leverage:setup.leverage}});
+      item.quality.score,JSON.stringify(item.quality),item.marketContext.regime.regime,
+      item.marketContext.independentVote.direction,
+      "ساختار سه‌تایم‌فریمی + موتور مستقل + کنترل کیفیت کامل؛ در انتظار لمس نقطه ورود",
+      runId,report.completedAt,report.completedAt));
+    changes.push({kind:"ISSUED",signal:{symbol:item.symbol,direction:setup.direction,status:"PENDING",entry_price:setup.entry,stop_loss:setup.stop,take_profit_1:setup.target,leverage:setup.leverage,quality_score:item.quality.score}});
     activeCount++;
   }
   if(statements.length)await env.DB.batch(statements);
@@ -469,7 +512,7 @@ async function scheduledScan(env) {
   for (const change of signalChanges) {
     const s=change.signal;
     const directionLine=s.direction==="LONG"?"🟢 ▲ LONG":"🔴 ▼ SHORT";
-    const setupText=directionLine+" | "+s.symbol+"\nEnter: "+s.entry_price+"\nStop: "+s.stop_loss+"\nTake profit: "+s.take_profit_1+"\nLeverage: "+(s.leverage||3)+"x";
+    const setupText=directionLine+" | "+s.symbol+"\nEnter: "+s.entry_price+"\nStop: "+s.stop_loss+"\nTake profit: "+s.take_profit_1+"\nLeverage: "+(s.leverage||3)+"x\nQuality: "+(s.quality_score??"—")+"/100";
     const reasonLabels={
       invalidated_before_entry:"شرایط ورود پیش از فعال‌شدن از بین رفت",
       market_reversal_after_entry:"پس از ورود، بازگشت تأییدشده ساختار بازار",
