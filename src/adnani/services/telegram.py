@@ -516,7 +516,7 @@ class TelegramControlPlane:
                         f"نسبت سود به ریسک هدف: {candidate['risk_reward']:.2f}",
                         f"محرک: {candidate.get('trigger', 'N/A')}",
                     ])
-                reply = "\\n".join(rows)
+                reply = "\n".join(rows)
             await self.send_message(chat_id, reply, markup)
         elif action in ("setscaninterval", "setscanlimit"):
             parts = raw_text.split()
