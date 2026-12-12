@@ -271,7 +271,8 @@ export async function handleTelegramUpdate(update,env,ctx,manualScan) {
     return send(env,chat,(r.results||[]).map(x=>x.symbol+": "+x.status).join("\n")||"فهرست پایش خالی است.",keyboard);
   }
   if(text==="🕘 تاریخچه"||cmd==="/history"){if(!admin&&!features.has("history"))return send(env,chat,"این قابلیت در طرح فعلی شما نیست.",keyboard);
-    const r=await env.DB.prepare("SELECT completed_at,scanned_count,status FROM scan_runs ORDER BY id DESC LIMIT 5").all();
+    const limit=admin||features.has("extended_history")?20:5;
+    const r=await env.DB.prepare("SELECT completed_at,scanned_count,status FROM scan_runs ORDER BY id DESC LIMIT ?").bind(limit).all();
     return send(env,chat,(r.results||[]).map(x=>x.completed_at+" | "+x.scanned_count+" | "+x.status).join("\n")||"تاریخچه خالی است.",keyboard);
   }
   if(text==="👤 اشتراک من"||cmd==="/mysub")return mySubscription(env,id,chat);
