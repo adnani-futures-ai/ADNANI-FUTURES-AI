@@ -103,6 +103,7 @@ Python 3.12+:
 python -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
+bash scripts/validate_local.sh
 cp .env.example .env
 uvicorn adnani.main:app --host 0.0.0.0 --port 8000
 ```
