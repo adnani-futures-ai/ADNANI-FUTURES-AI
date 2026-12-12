@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
+import time
 
 import pytest
 
@@ -110,7 +111,7 @@ async def test_order_book_normalizes_and_calculates_imbalance():
     payload = {
         "symbol": "XBTUSDTM",
         "sequence": 123,
-        "ts": 1_729_166_101_216_000_000,
+        "ts": time.time_ns(),
         "bids": [[100, 3], [99, 2]],
         "asks": [[101, 1], [102, 2]],
     }
@@ -143,8 +144,8 @@ async def test_order_book_rejects_crossed_book():
 async def test_recent_trades_calculate_sample_delta_not_cvd():
     provider = KuCoinPublicMarketData()
     payload = [
-        {"tradeId": "2", "side": "sell", "price": "99", "size": 2, "ts": 1_729_166_101_216_000_000},
-        {"tradeId": "1", "side": "buy", "price": "100", "size": 5, "ts": 1_729_166_101_215_000_000},
+        {"tradeId": "2", "side": "sell", "price": "99", "size": 2, "ts": time.time_ns()},
+        {"tradeId": "1", "side": "buy", "price": "100", "size": 5, "ts": time.time_ns() - 1_000_000},
     ]
     with patch.object(provider, "_get", new=AsyncMock(return_value=payload)) as get:
         result = await provider.recent_trades("XBTUSDTM")
