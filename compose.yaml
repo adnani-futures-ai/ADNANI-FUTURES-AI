@@ -29,6 +29,28 @@ services:
       retries: 3
       start_period: 20s
 
+  scanner-worker:
+    image: adnani-futures-ai:local
+    profiles: ["scanner"]
+    command: ["python", "scripts/scanner_worker.py"]
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: sqlite:////data/adnani.db
+    volumes:
+      - adnani_data:/data
+    depends_on:
+      adnani:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
   telegram-poller:
     image: adnani-futures-ai:local
     profiles: ["polling"]
