@@ -80,3 +80,8 @@ test("quality gate does not promote missing evidence to a positive score",()=>{
   assert.equal(result.complete,false);
   assert.ok(result.reasons.length>0);
 });
+
+test("correlation refuses to compare candles with unmatched timestamps",()=>{
+  const a=candles("up"), b=candles("up").map(c=>({...c,timestamp:c.timestamp+1}));
+  assert.equal(calculateCorrelation(a,b).status,"UNALIGNED_DATA");
+});
