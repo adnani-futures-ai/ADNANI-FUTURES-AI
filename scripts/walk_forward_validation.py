@@ -6,6 +6,7 @@ import math
 from adnani.config import settings
 from adnani.engine.backtest import run_backtest
 from adnani.services.kucoin import KuCoinPublicMarketData
+from adnani.engine.statistics import bootstrap_mean_interval
 
 FOLD_TEST_BARS = 120
 WARMUP_BARS = 60
@@ -14,6 +15,13 @@ REWARD_RISK_MULTIPLES = (1.5, 1.8, 2.1)
 
 
 def summarize(result: dict) -> dict:
+    history = result.get("trade_history", [])
+    expectancy_interval = bootstrap_mean_interval(
+        [trade["return_r"] for trade in history]
+    )
+    win_rate_interval = bootstrap_mean_interval(
+        [1.0 if trade["net_pnl"] > 0 else 0.0 for trade in history]
+    )
     return {
         "status": result["status"],
         "candles_including_warmup": result["candles"],
@@ -21,6 +29,17 @@ def summarize(result: dict) -> dict:
         "win_rate_pct": result["win_rate_pct"],
         "profit_factor": result["profit_factor"],
         "expectancy_r": result["expectancy_r"],
+        "expectancy_r_ci95_moving_block": expectancy_interval,
+        "win_rate_ci95_pct_moving_block": (
+            {
+                "lower": win_rate_interval["lower"] * 100,
+                "upper": win_rate_interval["upper"] * 100,
+                "confidence": win_rate_interval["confidence"],
+                "sample_size": win_rate_interval["sample_size"],
+                "method": win_rate_interval["method"],
+            }
+            if win_rate_interval else None
+        ),
         "net_return_pct": result["net_return_pct"],
         "max_drawdown_pct": result["max_drawdown_pct"],
         "diagnostics": result["diagnostics"],
