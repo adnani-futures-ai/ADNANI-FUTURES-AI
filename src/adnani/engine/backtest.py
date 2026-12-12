@@ -2,6 +2,8 @@ from bisect import bisect_right
 from statistics import mean, median
 import math
 
+from adnani.engine.structure import analyze_structure
+
 
 def _validate_candles(
     candles: list[dict],
@@ -72,6 +74,7 @@ def run_backtest(
     max_position_notional: float | None = None,
     max_contracts: float | None = None,
     start_index: int = 60,
+    strategy: str = "ema_baseline",
 ) -> dict:
     """Research baseline using linear USDT-M contract multipliers and historical funding."""
     timestamps, highs, lows, closes = _validate_candles(candles)
@@ -104,6 +107,8 @@ def run_backtest(
         raise ValueError("Maximum contract quantity must be positive")
     if not 60 <= start_index < len(candles) - 1:
         raise ValueError("Invalid backtest start index")
+    if strategy not in ("ema_baseline", "price_structure"):
+        raise ValueError("Unsupported backtest strategy")
 
     intervals = [b - a for a, b in zip(timestamps, timestamps[1:])]
     candle_interval_ms = int(median(intervals))
@@ -126,29 +131,70 @@ def run_backtest(
     funding_events_applied = 0
 
     while index < len(candles) - 1 and equity > 0:
-        fast = mean(closes[index - 7:index + 1])
-        slow = mean(closes[index - 33:index + 1])
-        signal_close = closes[index]
-        if fast > slow and signal_close > fast:
-            side, direction = "LONG", 1
-        elif fast < slow and signal_close < fast:
-            side, direction = "SHORT", -1
+        signal_trigger = None
+        structure = None
+        if strategy == "ema_baseline":
+            fast = mean(closes[index - 7:index + 1])
+            slow = mean(closes[index - 33:index + 1])
+            signal_close = closes[index]
+            if fast > slow and signal_close > fast:
+                side, direction = "LONG", 1
+            elif fast < slow and signal_close < fast:
+                side, direction = "SHORT", -1
+            else:
+                index += 1
+                continue
         else:
-            index += 1
-            continue
+            structure = analyze_structure(candles[:index + 1])
+            if structure["trend"] == "BULLISH" and (
+                structure["bullish_bos"] or structure["bullish_liquidity_sweep"]
+            ):
+                side, direction = "LONG", 1
+                signal_trigger = (
+                    "BULLISH_BOS" if structure["bullish_bos"]
+                    else "BULLISH_LIQUIDITY_SWEEP"
+                )
+            elif structure["trend"] == "BEARISH" and (
+                structure["bearish_bos"] or structure["bearish_liquidity_sweep"]
+            ):
+                side, direction = "SHORT", -1
+                signal_trigger = (
+                    "BEARISH_BOS" if structure["bearish_bos"]
+                    else "BEARISH_LIQUIDITY_SWEEP"
+                )
+            else:
+                index += 1
+                continue
 
         raw_entry = float(candles[index + 1]["open"])
         entry = raw_entry * (1 + slip_rate * direction)
         recent_width = max(highs[index - 19:index + 1]) - min(lows[index - 19:index + 1])
-        stop_distance = max(recent_width * 0.35, entry * 0.002)
-        if direction == 1:
-            stop = entry - stop_distance
-            target = entry + stop_distance * 1.8
-            estimated_stop_fill = stop * (1 - slip_rate)
+        if strategy == "ema_baseline":
+            stop_distance = max(recent_width * 0.35, entry * 0.002)
+            if direction == 1:
+                stop = entry - stop_distance
+                target = entry + stop_distance * 1.8
+                estimated_stop_fill = stop * (1 - slip_rate)
+            else:
+                stop = entry + stop_distance
+                target = entry - stop_distance * 1.8
+                estimated_stop_fill = stop * (1 + slip_rate)
         else:
-            stop = entry + stop_distance
-            target = entry - stop_distance * 1.8
-            estimated_stop_fill = stop * (1 + slip_rate)
+            swing_level = (
+                structure["swing_low"] if direction == 1 else structure["swing_high"]
+            )
+            if swing_level is None:
+                index += 1
+                continue
+            buffer = max(entry * 0.001, recent_width * 0.03)
+            if direction == 1:
+                stop = swing_level - buffer
+                target = entry + (entry - stop) * 1.8
+                estimated_stop_fill = stop * (1 - slip_rate)
+            else:
+                stop = swing_level + buffer
+                target = entry - (stop - entry) * 1.8
+                estimated_stop_fill = stop * (1 + slip_rate)
         if stop <= 0 or target <= 0:
             index += 1
             continue
@@ -233,6 +279,7 @@ def run_backtest(
 
         trades.append({
             "side": side,
+            "signal_trigger": signal_trigger,
             "entry_timestamp": entry_timestamp,
             "exit_timestamp": exit_timestamp,
             "entry_price": round(entry, 10),
@@ -266,7 +313,11 @@ def run_backtest(
     expectancy_r = mean(trade["return_r"] for trade in trades) if trades else None
     return {
         "status": "INSUFFICIENT_SAMPLE" if len(trades) < 100 else "RESEARCH_ONLY",
-        "strategy": "EMA 8/34 trend baseline with rolling-range stop and 1.8R target",
+        "strategy": (
+            "EMA 8/34 comparison baseline"
+            if strategy == "ema_baseline"
+            else "Confirmed swing structure with BOS/liquidity-sweep trigger and 1.8R target"
+        ),
         "candles": len(candles),
         "trades": len(trades),
         "wins": len(wins),
@@ -298,8 +349,8 @@ def run_backtest(
             "funding events inside the exit candle are excluded because intrabar order is unknown."
         ),
         "validation_warning": (
-            "Prototype baseline only. No walk-forward split, out-of-sample test "
-            "or parameter robustness test has been completed."
+            "Research prototype only. Chronological holdout is fixed-parameter; "
+            "walk-forward optimization and parameter robustness remain incomplete."
         ),
         "trade_history": trades,
     }
