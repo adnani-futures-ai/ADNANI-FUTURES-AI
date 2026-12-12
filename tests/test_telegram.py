@@ -157,3 +157,75 @@ async def test_admin_can_view_scan_history(tmp_path):
     })
     assert "#1" in bot.send_message.await_args.args[1]
     assert "مراقبت: 1" in bot.send_message.await_args.args[1]
+
+@pytest.mark.asyncio
+async def test_admin_can_run_and_store_backtest(monkeypatch, tmp_path):
+    async def fake_backtest(symbol, limit, slippage_bps):
+        return {
+            "symbol": symbol,
+            "status": "INSUFFICIENT_SAMPLE",
+            "trades": 5,
+            "net_return_pct": 1.2,
+            "profit_factor": 1.1,
+            "win_rate_pct": 60.0,
+            "max_drawdown_pct": 2.3,
+            "funding_data_points": 9,
+            "chronological_holdout": {
+                "multi_timeframe_structure": {
+                    "out_of_sample": {
+                        "trades": 2,
+                        "profit_factor": None,
+                        "win_rate_pct": None,
+                        "net_return_pct": 0.0,
+                    }
+                }
+            },
+        }
+
+    monkeypatch.setattr(
+        "adnani.services.telegram.run_symbol_backtest",
+        fake_backtest,
+    )
+    db = Database(tmp_path / "backtest.sqlite3")
+    db.initialize()
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
+    bot.send_message = AsyncMock()
+    await bot.handle_update({
+        "message": {"from": {"id": 123}, "chat": {"id": 123}, "text": "/backtest XBTUSDTM"}
+    })
+    history = db.get_recent_backtests(1)
+    assert history[0]["symbol"] == "XBTUSDTM"
+    assert "نتیجه بک‌تست" in bot.send_message.await_args.args[1]
+    assert "خارج از نمونه" in bot.send_message.await_args.args[1]
+
+
+@pytest.mark.asyncio
+async def test_non_admin_cannot_run_backtest(tmp_path):
+    db = Database(tmp_path / "backtest-access.sqlite3")
+    db.initialize()
+    db.set_user_access(123, 999, active=True, subscribed=True)
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
+    bot.send_message = AsyncMock()
+    await bot.handle_update({
+        "message": {"from": {"id": 999}, "chat": {"id": 999}, "text": "/backtest XBTUSDTM"}
+    })
+    assert "مخصوص مدیر" in bot.send_message.await_args.args[1]
+
+
+@pytest.mark.asyncio
+async def test_admin_can_view_backtest_history(tmp_path):
+    db = Database(tmp_path / "backtest-history.sqlite3")
+    db.initialize()
+    db.save_backtest_run({
+        "symbol": "XBTUSDTM",
+        "status": "INSUFFICIENT_SAMPLE",
+        "trades": 5,
+        "net_return_pct": 1.2,
+    })
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
+    bot.send_message = AsyncMock()
+    await bot.handle_update({
+        "message": {"from": {"id": 123}, "chat": {"id": 123}, "text": "/backtests"}
+    })
+    assert "#1" in bot.send_message.await_args.args[1]
+    assert "XBTUSDTM" in bot.send_message.await_args.args[1]
