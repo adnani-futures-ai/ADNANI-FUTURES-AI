@@ -24,6 +24,8 @@ def _watch_map(payload: dict | None) -> dict[str, str]:
 def _watchlist_changes(previous_payload: dict | None, result: dict) -> list[tuple]:
     if result.get("status") != "COMPLETED":
         return []
+    if previous_payload is not None and previous_payload.get("status") != "COMPLETED":
+        return []
     previous_watch = _watch_map(previous_payload)
     current_watch = _watch_map(result)
     symbols = sorted(set(previous_watch) | set(current_watch))
