@@ -75,6 +75,7 @@ def run_backtest(
     max_contracts: float | None = None,
     start_index: int = 60,
     strategy: str = "ema_baseline",
+    higher_timeframes: dict | None = None,
 ) -> dict:
     """Research baseline using linear USDT-M contract multipliers and historical funding."""
     timestamps, highs, lows, closes = _validate_candles(candles)
@@ -107,8 +108,10 @@ def run_backtest(
         raise ValueError("Maximum contract quantity must be positive")
     if not 60 <= start_index < len(candles) - 1:
         raise ValueError("Invalid backtest start index")
-    if strategy not in ("ema_baseline", "price_structure"):
+    if strategy not in ("ema_baseline", "price_structure", "multi_timeframe_structure"):
         raise ValueError("Unsupported backtest strategy")
+    if strategy == "multi_timeframe_structure" and expected_interval_ms != 900_000:
+        raise ValueError("Multi-timeframe structure backtest requires 15-minute candles")
 
     intervals = [b - a for a, b in zip(timestamps, timestamps[1:])]
     candle_interval_ms = int(median(intervals))
@@ -119,6 +122,28 @@ def run_backtest(
             gap > expected_interval_ms * 1.5 for gap in intervals
         ):
             raise ValueError("Candle history has missing intervals; backtest rejected")
+
+    prepared_higher = {}
+    if strategy == "multi_timeframe_structure":
+        if not isinstance(higher_timeframes, dict):
+            raise ValueError("Higher-timeframe candles are required for multi-timeframe backtest")
+        required_intervals = {"1h": 3_600_000, "4h": 14_400_000}
+        for timeframe, interval_ms in required_intervals.items():
+            item = higher_timeframes.get(timeframe)
+            if not isinstance(item, dict) or item.get("interval_ms") != interval_ms:
+                raise ValueError(f"Missing or invalid {timeframe} candle configuration")
+            higher_candles = item.get("candles")
+            higher_timestamps, _, _, _ = _validate_candles(higher_candles)
+            higher_gaps = [
+                b - a for a, b in zip(higher_timestamps, higher_timestamps[1:])
+            ]
+            if any(gap > interval_ms * 1.5 for gap in higher_gaps):
+                raise ValueError(f"{timeframe} candle history has missing intervals")
+            prepared_higher[timeframe] = {
+                "candles": higher_candles,
+                "timestamps": higher_timestamps,
+                "interval_ms": interval_ms,
+            }
 
     funding = _normalize_funding(funding_history, timestamps)
     fee_rate = fee_bps / 10_000
@@ -146,21 +171,47 @@ def run_backtest(
                 continue
         else:
             structure = analyze_structure(candles[:index + 1])
+            higher_trends = {}
+            if strategy == "multi_timeframe_structure":
+                signal_close_time = timestamps[index] + expected_interval_ms
+                for timeframe, higher in prepared_higher.items():
+                    cutoff = signal_close_time - higher["interval_ms"]
+                    available = bisect_right(higher["timestamps"], cutoff)
+                    if available < 30:
+                        higher_trends[timeframe] = "NEUTRAL"
+                    else:
+                        higher_trends[timeframe] = analyze_structure(
+                            higher["candles"][:available]
+                        )["trend"]
+                if not (
+                    higher_trends["1h"] == higher_trends["4h"] == structure["trend"]
+                ):
+                    index += 1
+                    continue
+            else:
+                higher_trends = {}
+
             if structure["trend"] == "BULLISH" and (
                 structure["bullish_bos"] or structure["bullish_liquidity_sweep"]
             ):
                 side, direction = "LONG", 1
-                signal_trigger = (
+                trigger = (
                     "BULLISH_BOS" if structure["bullish_bos"]
                     else "BULLISH_LIQUIDITY_SWEEP"
+                )
+                signal_trigger = (
+                    f"MTF_{trigger}" if strategy == "multi_timeframe_structure" else trigger
                 )
             elif structure["trend"] == "BEARISH" and (
                 structure["bearish_bos"] or structure["bearish_liquidity_sweep"]
             ):
                 side, direction = "SHORT", -1
-                signal_trigger = (
+                trigger = (
                     "BEARISH_BOS" if structure["bearish_bos"]
                     else "BEARISH_LIQUIDITY_SWEEP"
+                )
+                signal_trigger = (
+                    f"MTF_{trigger}" if strategy == "multi_timeframe_structure" else trigger
                 )
             else:
                 index += 1
@@ -285,6 +336,7 @@ def run_backtest(
         trades.append({
             "side": side,
             "signal_trigger": signal_trigger,
+            "higher_timeframe_trend": higher_trends if strategy == "multi_timeframe_structure" else None,
             "entry_timestamp": entry_timestamp,
             "exit_timestamp": exit_timestamp,
             "entry_price": round(entry, 10),
@@ -321,7 +373,11 @@ def run_backtest(
         "strategy": (
             "EMA 8/34 comparison baseline"
             if strategy == "ema_baseline"
-            else "Confirmed swing structure with BOS/liquidity-sweep trigger and 1.8R target"
+            else (
+                "4H/1H aligned with 15M confirmed swing structure and BOS/liquidity-sweep trigger"
+                if strategy == "multi_timeframe_structure"
+                else "Confirmed swing structure with BOS/liquidity-sweep trigger and 1.8R target"
+            )
         ),
         "candles": len(candles),
         "trades": len(trades),
