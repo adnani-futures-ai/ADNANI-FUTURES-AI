@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timezone
 import math
 import re
@@ -159,6 +160,116 @@ class KuCoinPublicMarketData:
         if len(completed) < 60:
             raise ValueError("Insufficient completed KuCoin candles")
         return completed[-limit:]
+
+    async def candles_range(
+        self,
+        symbol: str,
+        interval: str,
+        start_ms: int,
+        end_ms: int,
+        *,
+        max_bars: int = 3_200,
+    ) -> list[dict]:
+        """Fetch a longer completed-candle window in bounded 60-bar pages."""
+        if not self._valid_symbol(symbol):
+            raise ValueError("Invalid KuCoin futures symbol")
+        if interval not in INTERVAL_MINUTES:
+            raise ValueError("Unsupported KuCoin candle interval")
+        interval_ms = INTERVAL_MINUTES[interval] * 60_000
+        if (
+            not isinstance(start_ms, int) or not isinstance(end_ms, int)
+            or start_ms <= 0 or end_ms <= start_ms
+            or start_ms % interval_ms or end_ms % interval_ms
+        ):
+            raise ValueError("Historical candle range must use aligned millisecond timestamps")
+        expected = (end_ms - start_ms) // interval_ms
+        if expected < 100 or expected > max_bars or max_bars > 10_000:
+            raise ValueError("Historical candle range is outside the configured bar limit")
+        if end_ms > int(datetime.now(timezone.utc).timestamp() * 1000):
+            raise ValueError("Historical candle end cannot be in the future")
+
+        raw_rows = []
+        cursor = start_ms
+        while cursor < end_ms:
+            page_end = min(end_ms, cursor + 60 * interval_ms)
+            params = {
+                "symbol": symbol,
+                "granularity": INTERVAL_MINUTES[interval],
+                "from": cursor,
+                "to": page_end - 1,
+            }
+            for attempt in range(4):
+                try:
+                    data = await self._get("/api/v1/kline/query", params)
+                    break
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code != 429 or attempt == 3:
+                        raise
+                    await asyncio.sleep(min(8, 2 ** attempt))
+            if not isinstance(data, list):
+                raise ValueError("Unexpected KuCoin historical candle response")
+            for row in data:
+                if not isinstance(row, list) or len(row) < 6:
+                    raise ValueError("Malformed KuCoin historical candle row")
+                try:
+                    timestamp = int(row[0])
+                except (TypeError, ValueError, IndexError) as exc:
+                    raise ValueError("Malformed KuCoin historical candle timestamp") from exc
+                if timestamp < 100_000_000_000:
+                    timestamp *= 1000
+                if cursor <= timestamp < page_end:
+                    raw_rows.append(row)
+            cursor = page_end
+            if cursor < end_ms:
+                await asyncio.sleep(0.25)
+
+        normalized = []
+        for row in raw_rows:
+            try:
+                timestamp = int(row[0])
+                if timestamp < 100_000_000_000:
+                    timestamp *= 1000
+                candle = {
+                    "timestamp": timestamp,
+                    "open": float(row[1]),
+                    "high": float(row[2]),
+                    "low": float(row[3]),
+                    "close": float(row[4]),
+                    "volume": float(row[5]),
+                }
+            except (TypeError, ValueError, IndexError) as exc:
+                raise ValueError("Malformed KuCoin historical candle values") from exc
+            prices = (candle["open"], candle["high"], candle["low"], candle["close"])
+            if (
+                not all(math.isfinite(value) and value > 0 for value in prices)
+                or candle["high"] < max(prices)
+                or candle["low"] > min(prices)
+                or not math.isfinite(candle["volume"])
+                or candle["volume"] < 0
+            ):
+                raise ValueError("Invalid KuCoin historical OHLCV values")
+            normalized.append(candle)
+
+        normalized.sort(key=lambda item: item["timestamp"])
+        deduplicated = []
+        for candle in normalized:
+            if deduplicated and candle["timestamp"] == deduplicated[-1]["timestamp"]:
+                if candle != deduplicated[-1]:
+                    raise ValueError("Conflicting historical candle timestamps")
+                continue
+            deduplicated.append(candle)
+        completed = [
+            candle for candle in deduplicated
+            if candle["timestamp"] + interval_ms <= end_ms
+        ]
+        if len(completed) != expected:
+            raise ValueError(
+                f"Incomplete historical candle range: expected {expected}, received {len(completed)}"
+            )
+        for previous, current in zip(completed, completed[1:]):
+            if current["timestamp"] - previous["timestamp"] != interval_ms:
+                raise ValueError("Historical candle range contains a missing interval")
+        return completed
 
     async def mark_price(self, symbol: str) -> dict:
         if not self._valid_symbol(symbol):
