@@ -74,7 +74,7 @@ async function plans(env,chat,userId) {
   const r=await env.DB.prepare("SELECT id,title,description,price_minor,currency,duration_days FROM subscription_plans WHERE is_active=1 ORDER BY price_minor,id").all();
   const keyboard=userId?userKeyboard(await userFeatures(env,userId)):MAIN;
   if (!(r.results||[]).length) return send(env,chat,"فعلاً طرح فعالی وجود ندارد.",keyboard);
-  for (const p of r.results) await send(env,chat,"💎 "+p.title+"\n"+(p.description||"")+"\nتعرفه: "+p.price_minor+" "+p.currency+"\nمدت: "+p.duration_days+" روز",{
+  for (const p of r.results) await send(env,chat,"💎 "+p.title+"\n"+(p.description||"")+"\nتعرفه: "+formatPrice(p.price_minor,p.currency)+"\nمدت: "+p.duration_days+" روز",{
     inline_keyboard:[[{text:"درخواست عضویت در این طرح",callback_data:"plan:"+p.id}]]
   });
 }
@@ -122,7 +122,7 @@ async function requests(env,chat) {
 }
 async function planAdmin(env,chat) {
   const r=await env.DB.prepare("SELECT id,title,price_minor,currency,duration_days,is_active FROM subscription_plans ORDER BY id").all();
-  for(const p of r.results||[]) await send(env,chat,"💎 "+p.title+"\nتعرفه: "+p.price_minor+" "+p.currency+"\nمدت: "+p.duration_days+" روز\n"+(p.is_active?"فعال":"غیرفعال"),{
+  for(const p of r.results||[]) await send(env,chat,"💎 "+p.title+"\nتعرفه: "+formatPrice(p.price_minor,p.currency)+"\nمدت: "+p.duration_days+" روز\n"+(p.is_active?"فعال":"غیرفعال"),{
     inline_keyboard:[[{text:"✏️ تغییر تعرفه و مدت",callback_data:"edit:"+p.id},{text:p.is_active?"⏸ توقف":"▶️ فعال‌سازی",callback_data:"toggle:"+p.id}]]
   });
 }
