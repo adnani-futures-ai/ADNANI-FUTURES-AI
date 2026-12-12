@@ -219,6 +219,8 @@ export function scoreSignalQuality(input = {}) {
   } else if (strategyHealth === "PAUSED") {
     hardBlockers.push("STRATEGY_CIRCUIT_BREAKER");
     reasons.push("مدار محافظ عملکرد، صدور سیگنال جدید را متوقف کرده است");
+  } else if (strategyHealth === "UNKNOWN") {
+    missingEvidence.push("وضعیت عملکرد استراتژی قابل ارزیابی نیست");
   }
   const correlationRisk = input.correlationRisk;
   if (correlationRisk === "LOW" || correlationRisk === "NONE") score += 6;
@@ -268,7 +270,7 @@ export function evaluateStrategyHealth(realizedRValues) {
   const profitFactor = grossLoss>0?grossProfit/grossLoss:grossProfit>0?Infinity:null;
   const state = profitFactor !== null && profitFactor < 0.8 && expectancyR < -0.1
     ? "PAUSED"
-    : profitFactor !== null && (profitFactor < 1 || expectancyR <= 0)
+    : expectancyR <= 0 || (profitFactor !== null && profitFactor < 1)
       ? "DEGRADED"
       : "NORMAL";
   return { state, sampleSize: values.length, expectancyR, profitFactor };
