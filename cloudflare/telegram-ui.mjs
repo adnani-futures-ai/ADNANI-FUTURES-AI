@@ -174,18 +174,19 @@ async function newsRiskPanel(env,chat) {
     }
   }catch{upcoming=[];}
   const eventText=upcoming.length?"\nرویدادهای مهم بعدی:\n"+upcoming.map(e=>"• "+e.name+" | "+e.timestamp+" | "+(e.country||"")).join("\n"):"";
+  const autoHighRisk=valid&&row?.source==="FINANCE_CALENDAR"&&["HIGH","CRITICAL"].includes(state);
+  const riskButtons=[];
+  if(!autoHighRisk)riskButtons.push([{text:"🟢 کم‌ریسک، ۳۰ دقیقه",callback_data:"newsrisk_set:LOW"}]);
+  riskButtons.push([{text:"🟠 ریسک بالا، ۶۰ دقیقه",callback_data:"newsrisk_set:HIGH"}]);
+  riskButtons.push([{text:"🔴 بحرانی، ۶۰ دقیقه",callback_data:"newsrisk_set:CRITICAL"}]);
+  riskButtons.push([{text:"⚪ نامشخص و توقف سیگنال جدید",callback_data:"newsrisk_set:UNKNOWN"}]);
   return send(env,chat,"📰 کنترل ریسک خبری\nوضعیت فعلی: "+(labels[state]||state)+
     "\nمنبع: "+(row?.source||"ثبت نشده")+
     "\nآخرین بررسی: "+(row?.checked_at||"ثبت نشده")+
     "\nاعتبار تا: "+(valid?row.expires_at:"منقضی / نامشخص")+
     eventText+
     "\n\nمنبع تقویم اقتصادی خودکار در صورت تنظیم Secret مربوطه فعال می‌شود. در نبود منبع معتبر، وضعیت نامشخص می‌ماند و سیگنال جدید صادر نمی‌شود. انتخاب دستی مدیر فقط موقت است: کم‌ریسک ۳۰ دقیقه و ریسک بالا/بحرانی ۶۰ دقیقه.",{
-      inline_keyboard:[
-        [{text:"🟢 کم‌ریسک، ۳۰ دقیقه",callback_data:"newsrisk_set:LOW"}],
-        [{text:"🟠 ریسک بالا، ۶۰ دقیقه",callback_data:"newsrisk_set:HIGH"}],
-        [{text:"🔴 بحرانی، ۶۰ دقیقه",callback_data:"newsrisk_set:CRITICAL"}],
-        [{text:"⚪ نامشخص و توقف سیگنال جدید",callback_data:"newsrisk_set:UNKNOWN"}]
-      ]
+      inline_keyboard:riskButtons
     });
 }
 async function planAdmin(env,chat) {
