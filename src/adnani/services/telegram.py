@@ -94,6 +94,20 @@ class TelegramControlPlane:
         target = int(parts[1])
         return target if target > 0 else None
 
+    @staticmethod
+    def _parse_subscription(parts: list[str]) -> tuple[int, int] | None:
+        if len(parts) not in (2, 3) or not parts[1].isdigit():
+            return None
+        target = int(parts[1])
+        days = 30
+        if len(parts) == 3:
+            if not parts[2].isdigit():
+                return None
+            days = int(parts[2])
+        if target <= 0 or not 1 <= days <= 3650:
+            return None
+        return target, days
+
     async def handle_update(self, update: dict) -> None:
         if not isinstance(update, dict):
             return
@@ -222,24 +236,40 @@ class TelegramControlPlane:
             for user in users:
                 state = "فعال" if user["active"] else "غیرفعال"
                 subscription = "اشتراک‌دار" if user["subscribed"] else "بدون اشتراک"
+                expiry = user["subscription_expires_at"]
+                expiry_text = expiry[:10] if expiry else "بدون انقضا"
                 label = f"@{user['username']}" if user["username"] else user["first_name"]
                 lines.append(
-                    f"{user['telegram_id']} | {label or 'بدون نام'} | {state} | {subscription}"
+                    f"{user['telegram_id']} | {label or 'بدون نام'} | {state} | "
+                    f"{subscription} | {expiry_text}"
                 )
             await self.send_message(chat_id, "\n".join(lines), self.admin_keyboard())
         elif action in {"adduser", "removeuser", "subscribe", "unsubscribe"}:
-            target = self._parse_target(raw_text.split())
-            if target is None:
-                await self.send_message(
-                    chat_id,
-                    "شناسه نامعتبر است. نمونه: /adduser 123456789",
-                    self.admin_keyboard(),
-                )
-                return
+            parts = raw_text.split()
+            if action == "subscribe":
+                subscription = self._parse_subscription(parts)
+                if subscription is None:
+                    await self.send_message(
+                        chat_id,
+                        "نمونه: /subscribe 123456789 30 (مدت بین ۱ تا ۳۶۵۰ روز)",
+                        self.admin_keyboard(),
+                    )
+                    return
+                target, days = subscription
+            else:
+                target = self._parse_target(parts)
+                days = None
+                if target is None:
+                    await self.send_message(
+                        chat_id,
+                        "شناسه نامعتبر است. نمونه: /adduser 123456789",
+                        self.admin_keyboard(),
+                    )
+                    return
             if action == "adduser":
                 self.database.set_user_access(actor_id, target, active=True)
                 reply = (
-                    f"✅ کاربر {target} فعال شد. برای دسترسی به سیگنال‌ها "
+                    f"✅ کاربر {target} فعال شد. برای اشتراک ۳۰ روزه "
                     f"/subscribe {target} را اجرا کنید."
                 )
             elif action == "removeuser":
@@ -250,8 +280,11 @@ class TelegramControlPlane:
                 if not current or not current["active"]:
                     reply = "ابتدا کاربر را با /adduser فعال کنید."
                 else:
-                    self.database.set_user_access(actor_id, target, subscribed=True)
-                    reply = f"✅ اشتراک کاربر {target} فعال شد."
+                    self.database.set_user_access(
+                        actor_id, target, subscribed=True, subscription_days=days
+                    )
+                    expiry = self.database.get_user(target)["subscription_expires_at"]
+                    reply = f"✅ اشتراک {target} تا {expiry[:10]} فعال شد."
             else:
                 self.database.set_user_access(actor_id, target, subscribed=False)
                 reply = f"اشتراک کاربر {target} لغو شد."
@@ -260,6 +293,6 @@ class TelegramControlPlane:
             await self.send_message(
                 chat_id,
                 "فرمان‌ها: /start /help /status /signals /scan /users /adduser ID "
-                "/removeuser ID /subscribe ID /unsubscribe ID /settings",
+                "/removeuser ID /subscribe ID DAYS /unsubscribe ID /settings",
                 markup,
             )

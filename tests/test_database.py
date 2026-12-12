@@ -1,6 +1,7 @@
 import sqlite3
+from datetime import timedelta
 
-from adnani.database import Database
+from adnani.database import Database, _utc_now
 
 
 def test_user_access_and_subscription_are_persistent(tmp_path):
@@ -20,12 +21,51 @@ def test_user_access_and_subscription_are_persistent(tmp_path):
     assert not reopened.is_active_subscriber(111)
 
 
-def test_audit_log_records_admin_changes(tmp_path):
+def test_subscription_expiry_is_enforced(tmp_path):
+    db = Database(tmp_path / "expiry.sqlite3")
+    db.initialize()
+    db.set_user_access(900, 222, active=True)
+    db.set_user_access(900, 222, subscribed=True, subscription_days=1)
+    assert db.is_active_subscriber(222)
+
+    expired = (_utc_now() - timedelta(days=1)).isoformat()
+    with db.session() as connection:
+        connection.execute(
+            "UPDATE users SET subscription_expires_at = ? WHERE telegram_id = ?",
+            (expired, 222),
+        )
+    assert not db.is_active_subscriber(222)
+
+
+def test_audit_log_records_admin_changes_and_database_sessions_close(tmp_path):
     db = Database(tmp_path / "audit.sqlite3")
     db.initialize()
     db.set_user_access(900, 222, active=True)
-    with db.connect() as connection:
+    with db.session() as connection:
         row = connection.execute("SELECT * FROM audit_events").fetchone()
     assert row["actor_telegram_id"] == 900
     assert row["target_telegram_id"] == 222
     assert row["action"] == "user_access_updated"
+
+
+def test_existing_user_table_gets_subscription_expiry_migration(tmp_path):
+    path = tmp_path / "legacy.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.execute("""
+        CREATE TABLE users (
+            telegram_id INTEGER PRIMARY KEY,
+            username TEXT NOT NULL DEFAULT '',
+            first_name TEXT NOT NULL DEFAULT '',
+            active INTEGER NOT NULL DEFAULT 0,
+            subscribed INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
+    connection.commit()
+    connection.close()
+
+    db = Database(path)
+    db.initialize()
+    columns = {row["name"] for row in db.session().__enter__().execute("PRAGMA table_info(users)")}
+    assert "subscription_expires_at" in columns

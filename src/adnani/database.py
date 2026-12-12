@@ -1,12 +1,13 @@
 import sqlite3
-from datetime import datetime, timezone
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from adnani.config import settings
 
 
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def _database_path() -> Path:
@@ -19,7 +20,7 @@ def _database_path() -> Path:
 
 
 class Database:
-    """Small SQLite persistence layer for users and administrative audit events."""
+    """SQLite persistence for Telegram users, subscriptions and audit events."""
 
     def __init__(self, path: Path | None = None):
         self.path = path or _database_path()
@@ -31,8 +32,20 @@ class Database:
         connection.execute("PRAGMA foreign_keys = ON")
         return connection
 
+    @contextmanager
+    def session(self):
+        connection = self.connect()
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
     def initialize(self) -> None:
-        with self.connect() as connection:
+        with self.session() as connection:
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS users (
                     telegram_id INTEGER PRIMARY KEY,
@@ -40,10 +53,18 @@ class Database:
                     first_name TEXT NOT NULL DEFAULT '',
                     active INTEGER NOT NULL DEFAULT 0 CHECK (active IN (0, 1)),
                     subscribed INTEGER NOT NULL DEFAULT 0 CHECK (subscribed IN (0, 1)),
+                    subscription_expires_at TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
             """)
+            columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(users)")
+            }
+            if "subscription_expires_at" not in columns:
+                connection.execute(
+                    "ALTER TABLE users ADD COLUMN subscription_expires_at TEXT"
+                )
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS audit_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -65,8 +86,8 @@ class Database:
     def register_seen_user(
         self, telegram_id: int, username: str = "", first_name: str = ""
     ) -> None:
-        now = _utc_now()
-        with self.connect() as connection:
+        now = _utc_now().isoformat()
+        with self.session() as connection:
             connection.execute(
                 """
                 INSERT INTO users(telegram_id, username, first_name, created_at, updated_at)
@@ -80,14 +101,14 @@ class Database:
             )
 
     def get_user(self, telegram_id: int):
-        with self.connect() as connection:
+        with self.session() as connection:
             row = connection.execute(
                 "SELECT * FROM users WHERE telegram_id = ?", (telegram_id,)
             ).fetchone()
         return dict(row) if row else None
 
     def list_users(self, limit: int = 50) -> list[dict]:
-        with self.connect() as connection:
+        with self.session() as connection:
             rows = connection.execute(
                 "SELECT * FROM users ORDER BY updated_at DESC LIMIT ?", (limit,)
             ).fetchall()
@@ -100,9 +121,17 @@ class Database:
         *,
         active: bool | None = None,
         subscribed: bool | None = None,
+        subscription_days: int | None = None,
     ) -> None:
-        now = _utc_now()
-        with self.connect() as connection:
+        now_dt = _utc_now()
+        now = now_dt.isoformat()
+        expiry = None
+        if subscribed is True and subscription_days is not None:
+            if not 1 <= subscription_days <= 3650:
+                raise ValueError("Subscription duration must be between 1 and 3650 days")
+            expiry = (now_dt + timedelta(days=subscription_days)).isoformat()
+
+        with self.session() as connection:
             connection.execute(
                 """
                 INSERT INTO users(telegram_id, created_at, updated_at)
@@ -118,25 +147,48 @@ class Database:
                 )
                 if not active:
                     connection.execute(
-                        "UPDATE users SET subscribed = 0 WHERE telegram_id = ?", (target_id,)
+                        """
+                        UPDATE users SET subscribed = 0, subscription_expires_at = NULL
+                        WHERE telegram_id = ?
+                        """,
+                        (target_id,),
                     )
             if subscribed is not None:
                 connection.execute(
-                    "UPDATE users SET subscribed = ?, updated_at = ? WHERE telegram_id = ?",
-                    (int(subscribed), now, target_id),
+                    """
+                    UPDATE users
+                    SET subscribed = ?, subscription_expires_at = ?, updated_at = ?
+                    WHERE telegram_id = ?
+                    """,
+                    (int(subscribed), expiry, now, target_id),
                 )
+            details = (
+                f"active={active};subscribed={subscribed};"
+                f"subscription_days={subscription_days}"
+            )
             connection.execute(
                 """
-                INSERT INTO audit_events(actor_telegram_id, action, target_telegram_id, created_at)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO audit_events(
+                    actor_telegram_id, action, target_telegram_id, details, created_at
+                ) VALUES (?, ?, ?, ?, ?)
                 """,
-                (actor_id, "user_access_updated", target_id, now),
+                (actor_id, "user_access_updated", target_id, details, now),
             )
 
     def is_active_subscriber(self, telegram_id: int) -> bool:
-        with self.connect() as connection:
+        now = _utc_now().isoformat()
+        with self.session() as connection:
             row = connection.execute(
-                "SELECT 1 FROM users WHERE telegram_id = ? AND active = 1 AND subscribed = 1",
-                (telegram_id,),
+                """
+                SELECT 1 FROM users
+                WHERE telegram_id = ?
+                  AND active = 1
+                  AND subscribed = 1
+                  AND (
+                    subscription_expires_at IS NULL
+                    OR subscription_expires_at > ?
+                  )
+                """,
+                (telegram_id, now),
             ).fetchone()
         return row is not None
