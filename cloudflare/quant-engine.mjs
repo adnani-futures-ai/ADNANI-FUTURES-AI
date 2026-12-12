@@ -246,8 +246,9 @@ export function parseEconomicCalendar(payload) {
   if (!Array.isArray(events) || events.length > 20 || payload?.stale === true) {
     throw new Error("economic_calendar_payload_incomplete");
   }
-  const total = payload?.total == null ? events.length : Number(payload.total);
-  if (!Number.isFinite(total) || total < events.length || total > 20) {
+  if (payload?.total == null) throw new Error("economic_calendar_total_missing");
+  const total = Number(payload.total);
+  if (!Number.isFinite(total) || total !== events.length || total > 20) {
     throw new Error("economic_calendar_response_truncated");
   }
   return events.map(event => {
