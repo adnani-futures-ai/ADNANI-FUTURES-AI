@@ -412,6 +412,11 @@ def run_backtest(
             "Stop is assumed first if stop and target are both touched in one candle; "
             "funding events inside the exit candle are excluded because intrabar order is unknown."
         ),
+        "risk_note": (
+            "The configured risk cap is planned stop risk, not a guaranteed maximum loss. "
+            "Gaps, liquidity, execution delays and funding-price approximation can increase "
+            "realized losses beyond the planned amount."
+        ),
         "validation_warning": (
             "Research prototype only. Chronological holdout is fixed-parameter; "
             "walk-forward optimization and parameter robustness remain incomplete."
