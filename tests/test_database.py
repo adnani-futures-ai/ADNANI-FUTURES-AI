@@ -83,7 +83,6 @@ def test_cannot_subscribe_inactive_user(tmp_path):
         db.set_user_access(900, 333, subscribed=True, subscription_days=30)
 
 
-
 def test_subscription_defaults_to_thirty_days(tmp_path):
     db = Database(tmp_path / "default-duration.sqlite3")
     db.initialize()

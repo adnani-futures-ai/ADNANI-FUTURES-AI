@@ -149,7 +149,6 @@ def test_backtest_rejects_invalid_funding_history():
         )
 
 
-
 def test_r_multiple_uses_actual_position_risk_after_quantity_caps():
     result = run_backtest(
         _uptrend_candles(),
