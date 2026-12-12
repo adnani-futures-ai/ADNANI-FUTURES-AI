@@ -20,6 +20,14 @@ PIVOT_WINDOWS = (1, 2, 3, 4)
 REWARD_RISK_MULTIPLES = (1.5, 1.8, 2.1)
 
 
+def base_timeframe_history_start(end_ms: int) -> int:
+    """Include all out-of-sample bars plus the pre-fold 15m warmup."""
+    if not isinstance(end_ms, int) or end_ms <= 0 or end_ms % BASE_INTERVAL_MS:
+        raise ValueError("Base-timeframe history end must be an aligned millisecond timestamp")
+    required_bars = FOLD_COUNT * FOLD_TEST_BARS + WARMUP_BARS
+    return end_ms - required_bars * BASE_INTERVAL_MS
+
+
 def higher_timeframe_history_start(end_ms: int, interval_ms: int) -> int:
     """Include confirmed higher-timeframe history before the first OOS fold."""
     if interval_ms not in HIGHER_TIMEFRAME_INTERVALS_MS.values():
@@ -72,9 +80,7 @@ async def main(symbol: str) -> int:
     end_4h = now_ms // 14_400_000 * 14_400_000
     # The requested range must include both the 80 OOS days and the
     # 120 completed 15m warmup bars used before the first fold.
-    history_start_15m = end_15m - (
-        FOLD_COUNT * FOLD_TEST_BARS + WARMUP_BARS
-    ) * BASE_INTERVAL_MS
+    history_start_15m = base_timeframe_history_start(end_15m)
     history_start_1h = higher_timeframe_history_start(
         end_1h, HIGHER_TIMEFRAME_INTERVALS_MS["1h"]
     )
