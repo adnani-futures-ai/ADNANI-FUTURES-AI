@@ -241,6 +241,35 @@ export function scoreSignalQuality(input = {}) {
   };
 }
 
+export function parseEconomicCalendar(payload) {
+  const events = payload?.events;
+  if (!Array.isArray(events) || events.length > 20 || payload?.stale === true) {
+    throw new Error("economic_calendar_payload_incomplete");
+  }
+  const total = payload?.total == null ? events.length : Number(payload.total);
+  if (!Number.isFinite(total) || total < events.length || total > 20) {
+    throw new Error("economic_calendar_response_truncated");
+  }
+  return events.map(event => {
+    const impact = String(event?.impact || "").toUpperCase();
+    const timestamp = event?.release_at_utc || event?.time_utc;
+    if (!timestamp || !Number.isFinite(Date.parse(timestamp))) {
+      throw new Error("economic_calendar_event_missing_utc_time");
+    }
+    if (!["HIGH","CRITICAL"].includes(impact)) {
+      throw new Error("economic_calendar_unexpected_impact");
+    }
+    return {
+      timestamp,
+      impact,
+      name: String(event.name || event.title || "High impact economic event").slice(0, 180),
+      country: String(event.country || event.currency || "").slice(0, 8),
+      sourceUrl: typeof event.source_url === "string" ? event.source_url.slice(0, 500) : null,
+      sourceName: typeof event.source_name === "string" ? event.source_name.slice(0, 100) : "FinanceCalendar",
+    };
+  });
+}
+
 export function evaluateNewsRisk(events, now = Date.now(), horizonMinutes = 30) {
   if (!Array.isArray(events)) return { risk: "UNKNOWN", blocked: false, reason: "news_feed_unavailable" };
   const relevant = events.filter(event => {
