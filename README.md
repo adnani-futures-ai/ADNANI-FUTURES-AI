@@ -132,6 +132,9 @@ python scripts/walk_forward_validation.py XBTUSDTM
 ```
 This runs three chronological out-of-sample folds, using 60 earlier candles only as warmup, and compares 12 combinations of symmetric pivot confirmation windows (1–4 bars) and reward/risk targets (1.5R, 1.8R, 2.1R). A result below 100 baseline OOS trades or with fewer than two profitable folds is marked `NOT_VALIDATED`. This is a short recent-data screen, not a multi-year or independent validation. It does not tune parameters on the test folds.
 
+## Paper-monitor fairness and performance
+The scanner worker runs the read-only paper monitor after each scan. Open candidates are fairly rotated between batches using an additive SQLite `last_checked_at` field, including candidates whose public market-data request temporarily fails. Telegram `/performance` reports only resolved paper outcomes, win rate, Profit Factor, net/average R and maximum drawdown in R. Ambiguous outcomes are shown separately and excluded from win-rate calculations. R metrics exclude fees, funding and slippage and are not USDT PnL. No exchange orders are submitted.
+
 ## SQLite backup and recovery
 Create a consistent online SQLite backup:
 ```bash
