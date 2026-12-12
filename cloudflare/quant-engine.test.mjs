@@ -1,0 +1,82 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  calculateCorrelation, calculatePositionRisk, classifyMarketRegime,
+  detectFalseBreakout, evaluateNewsRisk, independentTrendVote,
+  relativeVolume, scoreSignalQuality,
+} from "./quant-engine.mjs";
+
+function candles(direction = "up", count = 50) {
+  return Array.from({length:count},(_,i)=>{
+    const close = direction === "up" ? 100+i*0.8 : direction === "down" ? 150-i*0.8 : 120+Math.sin(i)*0.4;
+    return {timestamp:1_700_000_000_000+i*900_000,open:close-0.1,high:close+0.5,low:close-0.5,close,volume:100+i%4};
+  });
+}
+
+test("market regime and independent trend engine identify a persistent rising series",()=>{
+  const rows=candles("up");
+  assert.equal(classifyMarketRegime(rows).regime,"TRENDING");
+  assert.equal(independentTrendVote(rows).direction,"LONG");
+});
+
+test("market regime fails closed on insufficient data",()=>{
+  assert.equal(classifyMarketRegime(candles("up",10)).regime,"UNKNOWN");
+  assert.equal(independentTrendVote(candles("up",10)).direction,"NEUTRAL");
+});
+
+test("false breakout detector identifies a wick above resistance that closes back inside",()=>{
+  const rows=candles("flat");
+  const base=rows.slice(0,-1);
+  const resistance=Math.max(...base.slice(-20).map(c=>c.high));
+  rows[rows.length-1]={...rows.at(-1),high:resistance*1.01,close:resistance*0.995,open:resistance*0.99,low:resistance*0.98};
+  const result=detectFalseBreakout(rows);
+  assert.equal(result.detected,true);
+  assert.equal(result.side,"UP");
+});
+
+test("relative volume reports elevated activity",()=>{
+  const rows=candles("up");
+  rows[rows.length-1].volume=300;
+  assert.equal(relativeVolume(rows).status,"ELEVATED");
+});
+
+test("quality gate blocks false breakouts, stale data and high-impact news",()=>{
+  const result=scoreSignalQuality({
+    direction:"LONG",trends:{ "4h":"BULLISH","1h":"BULLISH","15m":"BULLISH" },
+    independentVote:{direction:"LONG"},regime:{regime:"TRENDING"},
+    falseBreakout:{detected:true},relativeVolume:{ratio:2},turnover24h:2_000_000,
+    spreadPct:0.03,riskReward:2.5,dataAgeSeconds:30,newsRisk:"LOW"
+  });
+  assert.equal(result.eligible,false);
+  assert.ok(result.hardBlockers.includes("FALSE_BREAKOUT"));
+});
+
+test("risk calculator caps percentage risk and returns informational sizing only",()=>{
+  const result=calculatePositionRisk({equity:1000,riskPct:0.5,entry:100,stop:98,maxLeverage:3});
+  assert.equal(result.valid,true);
+  assert.equal(result.riskBudget,5);
+  assert.equal(result.notional,250);
+  assert.equal(result.leverageIsInformational,true);
+  assert.equal(calculatePositionRisk({equity:1000,riskPct:2,entry:100,stop:98}).valid,false);
+});
+
+test("news risk blocks only when supplied feed contains a high-impact event in the window",()=>{
+  const now=Date.now();
+  assert.equal(evaluateNewsRisk([{timestamp:new Date(now).toISOString(),impact:"CRITICAL"}],now).blocked,true);
+  assert.equal(evaluateNewsRisk([],now).risk,"LOW");
+  assert.equal(evaluateNewsRisk(null,now).risk,"UNKNOWN");
+});
+
+test("correlation engine detects highly correlated price series",()=>{
+  const a=candles("up"), b=candles("up");
+  const result=calculateCorrelation(a,b);
+  assert.ok(result.correlation>0.99);
+  assert.equal(result.status,"HIGH_CORRELATION");
+});
+
+test("quality gate does not promote missing evidence to a positive score",()=>{
+  const result=scoreSignalQuality({direction:"LONG",trends:{},newsRisk:"UNKNOWN"});
+  assert.equal(result.eligible,false);
+  assert.equal(result.complete,false);
+  assert.ok(result.reasons.length>0);
+});
