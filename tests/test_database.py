@@ -476,9 +476,13 @@ def test_paper_performance_uses_only_resolved_outcomes_and_reports_r_units(tmp_p
     db.save_scan_run(scan)
 
     entered_at = (_utc_now() - timedelta(minutes=2)).isoformat()
-    for symbol in ("XBTUSDTM", "ETHUSDTM", "SOLUSDTM"):
+    for symbol, mark_price in (
+        ("XBTUSDTM", 100.0),
+        ("ETHUSDTM", 101.0),
+        ("SOLUSDTM", 102.0),
+    ):
         assert db.record_candidate_entry_touch(
-            symbol, 100.0, observed_at=entered_at
+            symbol, mark_price, observed_at=entered_at
         ) == 1
 
     candle_time = int((_utc_now() + timedelta(minutes=1)).timestamp() * 1000)
