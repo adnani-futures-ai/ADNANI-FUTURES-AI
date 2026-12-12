@@ -111,6 +111,7 @@ async def test_subscriber_can_check_own_subscription_expiry(tmp_path):
     })
     assert "اشتراک شما فعال است" in bot.send_message.await_args.args[1]
 
+
 @pytest.mark.asyncio
 async def test_admin_scan_command_persists_result(tmp_path):
     class FakeScanner:
