@@ -195,7 +195,17 @@ class TelegramControlPlane:
         is_admin = actor_id in self.admin_ids
         markup = self.admin_keyboard() if is_admin else self.user_keyboard()
         if action == "menu":
-            await self.send_message(chat_id, self._menu_text(), markup)
+            menu_text = (
+                self._menu_text()
+                if is_admin
+                else (
+                    "🤖 پنل کاربری ADNANI FUTURES AI\n"
+                    "صرافی: KuCoin Classic Futures (USDT-M)\n"
+                    "دسترسی: مشاهده وضعیت و سیگنال‌های تأییدشده\n"
+                    "اجرای سفارش: غیرفعال"
+                )
+            )
+            await self.send_message(chat_id, menu_text, markup)
         elif action == "help":
             if is_admin:
                 help_text = (
