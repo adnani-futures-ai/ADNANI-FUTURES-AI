@@ -60,16 +60,23 @@ class PaperTradeMonitor:
                     "symbol": symbol,
                     "reason": type(result).__name__,
                 })
-                continue
-            try:
-                entry_touches += self.database.record_candidate_entry_touch(
-                    symbol, result["mark_price"]
-                )
-            except Exception as exc:
-                unavailable.append({
-                    "symbol": symbol,
-                    "reason": type(exc).__name__,
-                })
+            else:
+                try:
+                    entry_touches += self.database.record_candidate_entry_touch(
+                        symbol, result["mark_price"]
+                    )
+                except Exception as exc:
+                    unavailable.append({
+                        "symbol": symbol,
+                        "reason": type(exc).__name__,
+                    })
+            # Rotate every attempted candidate, including temporary provider
+            # failures, so an unavailable symbol cannot monopolize each batch.
+            self.database.mark_signal_candidates_checked([
+                item["id"] for item in candidates
+                if item["symbol"] == symbol
+                and item["status"] == "CANDIDATE_NOT_LIVE"
+            ])
 
         # Refresh statuses after entry checks. Fetch each symbol/timeframe
         # candle set once, then apply it independently to all matching candidates.
@@ -112,6 +119,8 @@ class PaperTradeMonitor:
                         "symbol": symbol,
                         "reason": type(exc).__name__,
                     })
+                finally:
+                    self.database.mark_signal_candidates_checked([candidate["id"]])
 
         return {
             "observed_candidates": len(candidates),
