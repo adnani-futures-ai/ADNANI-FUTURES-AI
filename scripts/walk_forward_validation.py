@@ -70,7 +70,11 @@ async def main(symbol: str) -> int:
     end_15m = now_ms // 900_000 * 900_000
     end_1h = now_ms // 3_600_000 * 3_600_000
     end_4h = now_ms // 14_400_000 * 14_400_000
-    history_start_15m = end_15m - HISTORY_DAYS * 24 * 60 * 60 * 1000
+    # The requested range must include both the 80 OOS days and the
+    # 120 completed 15m warmup bars used before the first fold.
+    history_start_15m = end_15m - (
+        FOLD_COUNT * FOLD_TEST_BARS + WARMUP_BARS
+    ) * BASE_INTERVAL_MS
     history_start_1h = higher_timeframe_history_start(
         end_1h, HIGHER_TIMEFRAME_INTERVALS_MS["1h"]
     )
