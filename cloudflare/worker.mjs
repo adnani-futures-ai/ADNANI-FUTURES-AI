@@ -759,6 +759,9 @@ export default {
       }
       try {
         const report = await scheduledScan(env);
+        if(!report.skipped && scheduledDelayMs<=90_000){
+          await setOperationalAlert(env,"cron_delay",false,"✅ بازیابی زمان‌بندی: اجرای Cron دوباره در محدوده زمانی مجاز آغاز شد.");
+        }
         console.log("ADNANI_KUCOIN_CRON_COMPLETED", JSON.stringify({
           scanned: report.scanned,
           universeCount: report.universeCount,
