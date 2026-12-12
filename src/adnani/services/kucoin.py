@@ -78,24 +78,46 @@ class KuCoinPublicMarketData:
 
         interval_ms = INTERVAL_MINUTES[interval] * 60_000
         end_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-        data = await self._get(
-            "/api/v1/kline/query",
-            {
-                "symbol": symbol,
-                "granularity": INTERVAL_MINUTES[interval],
-                "to": end_ms,
-            },
-        )
-        if not isinstance(data, list) or len(data) < 60:
+        required_rows = min(limit + 2, 500)
+        remaining = required_rows
+        page_end = end_ms
+        raw_rows = []
+        while remaining > 0:
+            page_size = min(60, remaining)
+            page_start = page_end - interval_ms * page_size
+            data = await self._get(
+                "/api/v1/kline/query",
+                {
+                    "symbol": symbol,
+                    "granularity": INTERVAL_MINUTES[interval],
+                    "from": page_start,
+                    "to": page_end - 1,
+                },
+            )
+            if not isinstance(data, list):
+                raise ValueError("Unexpected KuCoin candle response")
+            for row in data:
+                if not isinstance(row, list) or len(row) < 6:
+                    raise ValueError("Malformed KuCoin candle row")
+                try:
+                    row_timestamp = int(row[0])
+                except (TypeError, ValueError, IndexError) as exc:
+                    raise ValueError("Malformed KuCoin candle timestamp") from exc
+                if row_timestamp < 100_000_000_000:
+                    row_timestamp *= 1000
+                if page_start <= row_timestamp < page_end:
+                    raw_rows.append(row)
+            remaining -= page_size
+            page_end = page_start
+
+        if len(raw_rows) < 60:
             raise ValueError("Unexpected or insufficient KuCoin candle response")
 
         normalized = []
-        for row in data:
-            if not isinstance(row, list) or len(row) < 6:
-                raise ValueError("Malformed KuCoin candle row")
+        for row in raw_rows:
             try:
                 timestamp = int(row[0])
-                # KuCoin Futures REST Klines switched response timestamps to seconds.
+                # KuCoin Futures REST Klines may return second- or millisecond-based timestamps.
                 if timestamp < 100_000_000_000:
                     timestamp *= 1000
                 candle = {
@@ -119,8 +141,14 @@ class KuCoinPublicMarketData:
             normalized.append(candle)
 
         normalized.sort(key=lambda item: item["timestamp"])
-        if any(b["timestamp"] <= a["timestamp"] for a, b in zip(normalized, normalized[1:])):
-            raise ValueError("Duplicate or unordered KuCoin candle timestamps")
+        deduplicated = []
+        for candle in normalized:
+            if deduplicated and candle["timestamp"] == deduplicated[-1]["timestamp"]:
+                if candle != deduplicated[-1]:
+                    raise ValueError("Conflicting duplicate KuCoin candle timestamps")
+                continue
+            deduplicated.append(candle)
+        normalized = deduplicated
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         if now_ms - normalized[-1]["timestamp"] > interval_ms * 2:
             raise ValueError("Stale KuCoin market data")
