@@ -5,38 +5,51 @@
 - Worker: `adnani-kucoin-staging`
 - Public health endpoint: `https://adnani-kucoin-staging.tir140412.workers.dev/health`
 - D1 database: `adnani-kucoin-staging`
-- Schedule: every five minutes
+- Schedule: every five minutes (UTC)
 - Exchange: KuCoin Classic Futures USDT-M public market data only
-- Trading execution: disabled; no exchange credentials or order endpoints are used
+- Trading execution: disabled; no exchange credentials, order placement, leverage changes or withdrawals
 
-The existing Toobit Workers and legacy KV namespaces are not modified by this staging deployment.
+The existing Toobit Workers and legacy KV namespaces are separate and must not be modified as part of this staging deployment.
 
 ## Telegram activation
 
-The scanner can run without Telegram credentials. To enable the Telegram command center:
+The market scanner and D1 history work without Telegram credentials. Telegram is optional and is not yet considered active until both required settings are installed and an end-to-end message test succeeds.
 
 1. Open Cloudflare Dashboard → Workers & Pages → `adnani-kucoin-staging` → Settings → Variables and Secrets.
-2. Add `TELEGRAM_BOT_TOKEN` as a **Secret**. Use the bot token from BotFather. Never commit it to GitHub or paste it into a chat.
-3. Save and deploy the Worker. The scheduled task will automatically register the Telegram webhook using the already provisioned `WEBHOOK_SECRET` and `PUBLIC_BASE_URL`.
-4. Send the bot this one-time command: `/claim YOUR_ONE_TIME_SETUP_CODE`. The first successful claim is stored in the isolated D1 database and becomes the administrator. No Telegram user ID needs to be shared in chat.
-5. Send `/help` to view the supported commands.
+2. Add `TELEGRAM_BOT_TOKEN` as a **Secret**. Obtain it from BotFather. Never commit it to GitHub or paste it into a chat.
+3. Add `ADMIN_TELEGRAM_IDS` as a **plain-text variable** containing the numeric Telegram user ID of the owner. For multiple administrators, separate numeric IDs with commas. Do not put a bot token or other secret in this variable.
+4. Save the Worker settings. The Cron handler will call Telegram `getWebhookInfo` and register the `/telegram` webhook when the token, `WEBHOOK_SECRET` and `PUBLIC_BASE_URL` are all present.
+5. Open the bot in Telegram and send `/start`. The sender's numeric ID must match `ADMIN_TELEGRAM_IDS`. The private chat ID is then saved in the dedicated D1 `bot_admins` table.
+6. Send `/help`, then test `/status` and `/scan`. Verify that the bot replies before treating Telegram as operational.
 
-Only the configured numeric Telegram user ID is authorized. The bot token remains a Cloudflare Secret and must never be committed or pasted into a chat.
+The webhook checks Telegram's `X-Telegram-Bot-Api-Secret-Token` header against the Cloudflare Secret `WEBHOOK_SECRET`. Do not expose this secret. The bot does not support the old `/claim` setup flow. The legacy `ADMIN_SETUP_CODE` secret is not used by the current Worker code and must not be treated as an activation credential.
 
 ## Commands
 
-- `/start` and `/help`: help
+- `/start` and `/help`: help and command list
 - `/status`: latest scan status
-- `/scan`: request a scan
+- `/scan`: request an on-demand scan
+- `/watchlist`: current WATCH candidates
 - `/history`: recent scan history
-- `/claim CODE`: one-time first-admin registration
+
+All commands are restricted to numeric IDs configured in `ADMIN_TELEGRAM_IDS` or already registered in the isolated D1 administrator table. Alerts are informational WATCH updates only. No order execution is implemented.
 
 ## Cost and safety notes
 
-The Worker was deployed without upgrading the Cloudflare plan or changing billing settings. The documented Workers Free allowance is 100,000 requests/day, 10 ms CPU per invocation, 50 subrequests per invocation and five Cron Triggers per account. D1 Free includes 5 million rows read/day, 100,000 rows written/day and 5 GB total storage. The staging scan is capped at eight contracts and uses bounded concurrency and batched D1 writes to stay comfortably below the request/query allowances under normal responses. CPU use must still be monitored in Cloudflare because the Free CPU allowance is strict.
+No Cloudflare plan upgrade, billing change or paid add-on is part of this deployment. The exact account billing plan has not been independently verified through the connected API identity. Check the account's own Billing page before assuming the account is on a Free plan.
 
-Cloudflare's connected API identity cannot read the account's billing-plan endpoint, so the exact current account plan is not independently confirmed. This deployment did not subscribe to or enable a paid product. If the account is already on Workers Paid, its existing minimum subscription remains an account-level charge; no plan change was made here.
+The scanner is rate-limited with bounded retries and concurrency. Monitor Worker CPU, subrequests, D1 reads/writes and KuCoin HTTP 429 responses in Cloudflare Observability. Do not increase scan frequency or symbol count without checking current service limits and measured usage.
 
 ## Operational validation
 
-A successful GitHub CI run validates unit tests, lint, Python application checks, Docker smoke test and public KuCoin API checks. Cloudflare's Worker architecture has also been checked for the expected D1 binding, Cron schedule and workers.dev endpoint. The first scheduled scan must be confirmed by checking `scan_runs` and `scan_items` in the new D1 database. Telegram delivery remains unverified until the owner adds the bot token and completes the one-time claim.
+A successful GitHub Actions run validates Python tests/lint, Worker Node tests, public KuCoin API checks and Docker build/health smoke test. The Cloudflare staging Worker has a dedicated D1 binding and a five-minute Cron trigger. D1 has recorded completed scheduled scans for ten contracts.
+
+This proves scheduled data collection and persistence, not profitability. The current multi-timeframe structure strategy remains `NOT_VALIDATED` because the available rolling out-of-sample test produced zero trades. Do not promote this system to live-trading recommendations until it has adequate historical coverage, sufficient out-of-sample trades and independently reviewed risk metrics.
+
+## Safe deployment checklist
+
+- Confirm the GitHub branch CI is green.
+- Confirm the active Worker deployment and D1 binding.
+- Confirm recent `scan_runs` rows are `COMPLETED` and inspect `scan_items` for data gaps.
+- Add Telegram credentials only through Cloudflare's secure settings, then verify webhook and bot replies.
+- Keep the pull request unmerged and staging isolated until all release gates are met.
