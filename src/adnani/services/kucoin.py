@@ -97,6 +97,9 @@ class KuCoinPublicMarketData:
                 raise ValueError("Malformed KuCoin candle row")
             try:
                 timestamp = int(row[0])
+                # KuCoin Futures REST Klines switched response timestamps to seconds.
+                if timestamp < 100_000_000_000:
+                    timestamp *= 1000
                 candle = {
                     "timestamp": timestamp,
                     "open": float(row[1]),
