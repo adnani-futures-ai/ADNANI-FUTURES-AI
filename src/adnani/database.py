@@ -505,7 +505,7 @@ class Database:
         with self.session() as connection:
             rows = connection.execute(
                 """
-                SELECT id, side, entry FROM signal_candidates
+                SELECT id, side, entry, take_profit FROM signal_candidates
                 WHERE symbol = ? AND status = 'CANDIDATE_NOT_LIVE'
                 """,
                 (symbol,),
