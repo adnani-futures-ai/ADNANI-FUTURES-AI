@@ -55,7 +55,7 @@ This read-only script checks active contracts, 15M/1H/4H candles, mark price, cu
 - Commands: `/start`, `/help`, `/status`, `/signals`, `/scan`, `/users`, `/adduser ID`, `/removeuser ID`, `/subscribe ID DAYS`, `/unsubscribe ID`, `/mysub`, `/history`, `/backtest SYMBOL`, `/backtests`, `/verify SYMBOL`, `/setscaninterval SECONDS`, `/setscanlimit COUNT`, `/settings`.
 - Unknown users are recorded inactive. Administrators explicitly activate accounts and subscriptions.
 - Subscriptions default to 30 days and can be set from 1 to 3650 days; expired subscriptions are denied automatically.
-- SQLite stores user records, admin audit events, complete scan-run payloads, notification state, runtime scan settings and backtest summaries. Telegram provides 10-run scan and backtest history views. Telegram update IDs are deduplicated; failed updates can be retried.
+- SQLite stores user records, admin audit events, complete scan-run payloads, notification state, runtime scan settings, backtest summaries and a deduplicated research-candidate ledger. Candidate direction, entry, stop, target, timeframe and trigger are immutable after insertion; candidate events are append-only. `/signals` reads the ledger (latest 10), not a mutable latest-scan snapshot. Each candidate starts as `CANDIDATE_NOT_LIVE`; paper entry/exit lifecycle monitoring is not yet enabled. Telegram update IDs are deduplicated; failed updates can be retried.
 - Administrators can change scan interval (60–3600 seconds) and scan universe size (1–50 symbols) through Telegram. Changes are persistent and the scanner worker reads them on its next cycle.
 
 ## Android / Termux setup
