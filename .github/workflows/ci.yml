@@ -65,7 +65,7 @@ jobs:
           if "leverage" not in signal_columns:
               raise SystemExit("Signal leverage snapshot column missing")
           scan_columns = {row[1] for row in db.execute("PRAGMA table_info(scan_items)")}
-          required_scan_columns = {"quality_score", "quality_json", "market_regime", "independent_vote", "false_breakout", "spread_pct"}
+          required_scan_columns = {"quality_score", "quality_json", "market_regime", "independent_vote", "false_breakout", "spread_pct", "correlation_risk", "max_correlation", "correlated_symbol"}
           if not required_scan_columns.issubset(scan_columns):
               raise SystemExit(f"Quantitative scan columns missing: {sorted(required_scan_columns - scan_columns)}")
           plans = {row[0]: json.loads(row[1]) for row in db.execute("SELECT code, features_json FROM subscription_plans")}
