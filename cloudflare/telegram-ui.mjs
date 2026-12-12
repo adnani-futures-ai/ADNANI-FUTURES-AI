@@ -526,6 +526,7 @@ export async function handleTelegramUpdate(update,env,ctx,manualScan) {
   if(text==="👤 اشتراک من"||cmd==="/mysub")return mySubscription(env,id,chat);
   if(text==="💎 طرح‌ها"||cmd==="/plans")return plans(env,chat,id);
   if(!admin)return send(env,chat,"از دکمه‌های پنل استفاده کنید.",MAIN);
+  if(text==="📰 ریسک اخبار"||cmd==="/newsrisk")return newsRiskPanel(env,chat);
   if(text==="🛂 درخواست‌ها"||cmd==="/requests")return requests(env,chat);
   if(text==="💎 تعرفه‌ها"||cmd==="/plans_admin")return planAdmin(env,chat);
   if(text==="👥 کاربران"||cmd==="/users") return adminUsers(env,chat);
