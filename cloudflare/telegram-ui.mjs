@@ -235,8 +235,10 @@ async function signalDashboard(env,chat,keyboard,isAdminUser=false) {
     try{
       const q=JSON.parse(row.quality_json||"{}");
       if(q.eligible) eligibleCandidates++;
-      else rejectedCandidates++;
-      for(const reason of q.reasons||[]) rejectionCounts.set(reason,(rejectionCounts.get(reason)||0)+1);
+      else {
+        rejectedCandidates++;
+        for(const reason of q.reasons||[]) rejectionCounts.set(reason,(rejectionCounts.get(reason)||0)+1);
+      }
     }catch{rejectedCandidates++;}
   }
   const topRejections=[...rejectionCounts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,3);
