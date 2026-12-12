@@ -1,5 +1,5 @@
 import sqlite3
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -81,3 +81,15 @@ def test_cannot_subscribe_inactive_user(tmp_path):
     db.initialize()
     with pytest.raises(ValueError, match="inactive"):
         db.set_user_access(900, 333, subscribed=True, subscription_days=30)
+
+
+
+def test_subscription_defaults_to_thirty_days(tmp_path):
+    db = Database(tmp_path / "default-duration.sqlite3")
+    db.initialize()
+    db.set_user_access(900, 444, active=True)
+    before = _utc_now()
+    db.set_user_access(900, 444, subscribed=True)
+    expiry = datetime.fromisoformat(db.get_user(444)["subscription_expires_at"])
+    remaining = expiry - before
+    assert timedelta(days=29, hours=23) < remaining <= timedelta(days=30, seconds=1)

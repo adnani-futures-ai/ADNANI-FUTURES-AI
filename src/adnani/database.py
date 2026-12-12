@@ -141,7 +141,8 @@ class Database:
         now_dt = _utc_now()
         now = now_dt.isoformat()
         expiry = None
-        if subscribed is True and subscription_days is not None:
+        if subscribed is True:
+            subscription_days = 30 if subscription_days is None else subscription_days
             if not 1 <= subscription_days <= 3650:
                 raise ValueError("Subscription duration must be between 1 and 3650 days")
             expiry = (now_dt + timedelta(days=subscription_days)).isoformat()
