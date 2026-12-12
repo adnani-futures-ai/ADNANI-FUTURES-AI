@@ -212,6 +212,14 @@ export function scoreSignalQuality(input = {}) {
     reasons.push("ریسک خبری بالا یا بحرانی است");
   } else missingEvidence.push("وضعیت ریسک خبری نامشخص است");
 
+  const strategyHealth = input.strategyHealth || "WARMUP";
+  if (strategyHealth === "DEGRADED") {
+    minimumScore = Math.min(95, minimumScore + 10);
+    reasons.push("عملکرد ۳۰ نتیجه اخیر ضعیف شده؛ آستانه کیفیت افزایش یافت");
+  } else if (strategyHealth === "PAUSED") {
+    hardBlockers.push("STRATEGY_CIRCUIT_BREAKER");
+    reasons.push("مدار محافظ عملکرد، صدور سیگنال جدید را متوقف کرده است");
+  }
   const correlationRisk = input.correlationRisk;
   if (correlationRisk === "LOW" || correlationRisk === "NONE") score += 6;
   else if (correlationRisk === "HIGH") {
@@ -222,6 +230,7 @@ export function scoreSignalQuality(input = {}) {
   return {
     score: clamp(score, 0, 100),
     minimumScore,
+    strategyHealth,
     eligible: score >= minimumScore && hardBlockers.length === 0 && missingEvidence.length === 0,
     complete: missingEvidence.length === 0,
     reasons: [...reasons, ...missingEvidence],
@@ -242,6 +251,27 @@ export function evaluateNewsRisk(events, now = Date.now(), horizonMinutes = 30) 
     return { risk: "CRITICAL", blocked: true, reason: "critical_news_window", count: relevant.length };
   if (relevant.length) return { risk: "HIGH", blocked: true, reason: "high_impact_news_window", count: relevant.length };
   return { risk: "LOW", blocked: false, reason: "no_high_impact_event_in_supplied_feed", count: 0 };
+}
+
+export function evaluateStrategyHealth(realizedRValues) {
+  if (!Array.isArray(realizedRValues)) return { state: "UNKNOWN", sampleSize: 0, expectancyR: null, profitFactor: null };
+  if (realizedRValues.length < 30) return {
+    state: "WARMUP", sampleSize: realizedRValues.length, expectancyR: null, profitFactor: null,
+  };
+  const values = realizedRValues.slice(0, 30).map(Number);
+  if (!values.every(Number.isFinite)) return {
+    state: "UNKNOWN", sampleSize: values.length, expectancyR: null, profitFactor: null,
+  };
+  const grossProfit = values.reduce((sum,value)=>sum+(value>0?value:0),0);
+  const grossLoss = values.reduce((sum,value)=>sum+(value<0?-value:0),0);
+  const expectancyR = values.reduce((sum,value)=>sum+value,0)/values.length;
+  const profitFactor = grossLoss>0?grossProfit/grossLoss:grossProfit>0?Infinity:null;
+  const state = profitFactor !== null && profitFactor < 0.8 && expectancyR < -0.1
+    ? "PAUSED"
+    : profitFactor !== null && (profitFactor < 1 || expectancyR <= 0)
+      ? "DEGRADED"
+      : "NORMAL";
+  return { state, sampleSize: values.length, expectancyR, profitFactor };
 }
 
 export function calculatePositionRisk({ equity, riskPct, entry, stop, maxLeverage = 3 } = {}) {
