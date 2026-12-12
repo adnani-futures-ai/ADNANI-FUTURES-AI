@@ -513,7 +513,7 @@ class TelegramControlPlane:
                 f"{settings.risk_per_trade_percent:g}%\n"
                 f"سقف اهرم بک‌تست: {settings.max_backtest_leverage:g}x\n"
                 f"حداکثر نماد در هر اسکن: {scan_limit}\n"
-                f"فاصله اسکن خودکار: {scan_interval // 60} دقیقه\n"
+                f"فاصله اسکن خودکار: {scan_interval} ثانیه\n"
                 "تغییر اسکن: /setscaninterval 300 یا /setscanlimit 15\n"
                 "اجرای سفارش و تغییر لوریج وجود ندارد.",
                 markup,
