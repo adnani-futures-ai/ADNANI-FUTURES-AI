@@ -242,7 +242,7 @@ export function selectContractBatch(universe, offset = 0, batchSize = 12, skipSy
   return {items,offset:start,nextOffset:(start+examined)%universe.length,examined};
 }
 
-const NEWS_CALENDAR_URL = "https://www.financecalendar.com/wp-json/fc/v1/calendar?country=US,EU,GB&impact=high&limit=20";
+const NEWS_CALENDAR_URL = "https://www.financecalendar.com/wp-json/fc/v1/calendar?country=US&impact=high&limit=20";
 const NEWS_CALENDAR_CACHE_MS = 8 * 60 * 60 * 1000;
 
 async function getNewsRiskState(env) {
