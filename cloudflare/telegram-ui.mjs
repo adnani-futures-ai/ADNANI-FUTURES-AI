@@ -10,6 +10,7 @@ const ADMIN = {
   keyboard: [
     [{ text: "📡 وضعیت رصد" }, { text: "🔎 اسکن اکنون" }],
     [{ text: "🎯 فهرست پایش" }, { text: "🕘 تاریخچه" }],
+    [{ text: "📊 بررسی سیگنال‌ها" }],
     [{ text: "👥 کاربران" }, { text: "🛂 درخواست‌ها" }],
     [{ text: "💎 تعرفه‌ها" }, { text: "📣 ارسال پیام" }],
     [{ text: "🆘 راهنما" }]
@@ -87,6 +88,7 @@ function userKeyboard(features) {
   const rows=[
     [{text:"📡 وضعیت رصد"},{text:"🔎 اسکن اکنون"}],
     [{text:"🎯 فهرست پایش"},{text:"🕘 تاریخچه"}],
+    [{text:"📊 بررسی سیگنال‌ها"}],
     [{text:"👤 اشتراک من"},{text:"💎 طرح‌ها"}],
     [{text:"🆘 راهنما"}]
   ];
@@ -94,6 +96,7 @@ function userKeyboard(features) {
   if(!features.has("status")) rows[0]=rows[0].filter(x=>x.text!=="📡 وضعیت رصد");
   if(!features.has("watchlist")) rows[1]=rows[1].filter(x=>x.text!=="🎯 فهرست پایش");
   if(!features.has("history")) rows[1]=rows[1].filter(x=>x.text!=="🕘 تاریخچه");
+  if(!features.has("signals")) rows[2]=[];
   return {keyboard:rows.filter(x=>x.length),resize_keyboard:true,is_persistent:true};
 }
 export async function notifyWatchSubscribers(env,text) {
@@ -165,6 +168,63 @@ async function decide(env,reqId,admin,chat,approve) {
   if(u?.chat_id) await send(env,u.chat_id,"🎉 عضویت شما فعال شد\nطرح: "+p.title+"\nاعتبار تا: "+exp,userKeyboard(await userFeatures(env,r.telegram_user_id)));
   return send(env,chat,"درخواست #"+reqId+" تأیید شد.",ADMIN);
 }
+async function signalDashboard(env,chat,keyboard) {
+  const rows=await env.DB.prepare("SELECT status,COUNT(*) AS n FROM signal_events GROUP BY status").all();
+  const byStatus=Object.fromEntries((rows.results||[]).map(x=>[x.status,Number(x.n)]));
+  const outcomes=await env.DB.prepare("SELECT outcome,COUNT(*) AS n FROM signal_events WHERE status='FINISHED' AND outcome IS NOT NULL GROUP BY outcome").all();
+  const byOutcome=Object.fromEntries((outcomes.results||[]).map(x=>[x.outcome,Number(x.n)]));
+  const perf=await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN realized_r>0 THEN realized_r ELSE 0 END),0) AS gross_profit,COALESCE(SUM(CASE WHEN realized_r<0 THEN -realized_r ELSE 0 END),0) AS gross_loss,COALESCE(SUM(realized_r),0) AS net_r,COUNT(*) AS closed_count FROM signal_events WHERE status='FINISHED' AND realized_r IS NOT NULL").first();
+  const total=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events").first();
+  const pf=Number(perf?.gross_loss||0)>0
+    ? (Number(perf.gross_profit||0)/Number(perf.gross_loss)).toFixed(2)
+    : Number(perf?.gross_profit||0)>0 ? "بدون زیان ثبت‌شده" : "داده کافی نیست";
+  const fmt=n=>new Intl.NumberFormat("fa-IR").format(Number(n||0));
+  const textBody=
+    "📊 بررسی سیگنال‌های ADNANI FUTURES\n\n"+
+    "🔭 در حال رصد: "+fmt(byStatus.MONITORING)+"\n"+
+    "🟡 منتظر شروع: "+fmt(byStatus.PENDING)+"\n"+
+    "🟢 شروع‌شده: "+fmt(byStatus.STARTED)+"\n"+
+    "🏁 پایان‌یافته: "+fmt(byStatus.FINISHED)+"\n"+
+    "✅ موفق: "+fmt(byOutcome.SUCCESS)+"\n"+
+    "❌ ناموفق: "+fmt(byOutcome.FAILED)+"\n"+
+    "📨 کل سیگنال‌های صادرشده: "+fmt(total?.n)+"\n\n"+
+    "📈 نسبت سود به ضرر (Profit Factor): "+pf+"\n"+
+    "خالص عملکرد: "+Number(perf?.net_r||0).toFixed(2)+"R"+
+    " | سیگنال‌های بسته‌شده: "+fmt(perf?.closed_count)+"\n\n"+
+    "محاسبه فقط بر اساس سیگنال‌های پایان‌یافته و نتیجه ثبت‌شده است؛ WATCH به‌تنهایی سیگنال معاملاتی محسوب نمی‌شود.";
+  return send(env,chat,textBody,{
+    inline_keyboard:[
+      [{text:"🔭 در حال رصد",callback_data:"sig:MONITORING"},{text:"🟡 منتظر شروع",callback_data:"sig:PENDING"}],
+      [{text:"🟢 شروع‌شده",callback_data:"sig:STARTED"},{text:"🏁 پایان‌یافته",callback_data:"sig:FINISHED"}],
+      [{text:"📨 همه سیگنال‌های صادرشده",callback_data:"sig:ALL"}],
+      [{text:"✅ موفق‌ها",callback_data:"sig:SUCCESS"},{text:"❌ ناموفق‌ها",callback_data:"sig:FAILED"}],
+      [{text:"♻️ ریست همه اطلاعات سیگنال",callback_data:"sigreset:ask"}],
+      [{text:"↩️ بازگشت",callback_data:"sig:BACK"}]
+    ]
+  });
+}
+async function signalList(env,chat,filter) {
+  const labels={MONITORING:"در حال رصد",PENDING:"منتظر شروع",STARTED:"شروع‌شده",FINISHED:"پایان‌یافته",SUCCESS:"موفق",FAILED:"ناموفق",ALL:"همه سیگنال‌های صادرشده"};
+  let sql="SELECT id,symbol,direction,status,outcome,entry_price,stop_loss,take_profit_1,exit_price,realized_r,created_at FROM signal_events";
+  const binds=[];
+  if(["MONITORING","PENDING","STARTED","FINISHED"].includes(filter)){sql+=" WHERE status=?";binds.push(filter);}
+  else if(filter==="SUCCESS"||filter==="FAILED"){sql+=" WHERE status='FINISHED' AND outcome=?";binds.push(filter);}
+  sql+=" ORDER BY created_at DESC LIMIT 12";
+  const r=await env.DB.prepare(sql).bind(...binds).all();
+  const items=r.results||[];
+  const lines=items.map(x=>{
+    return "#"+x.id+" | "+x.symbol+" | "+x.direction+
+      "\nوضعیت: "+(labels[x.status]||x.status)+
+      (x.outcome?" | "+(x.outcome==="SUCCESS"?"موفق":x.outcome==="FAILED"?"ناموفق":"خنثی"):"")+
+      "\nورود: "+(x.entry_price??"—")+" | حدضرر: "+(x.stop_loss??"—")+
+      " | هدف اول: "+(x.take_profit_1??"—")+
+      (x.exit_price!=null?"\nخروج: "+x.exit_price:"")+
+      (x.realized_r!=null?" | نتیجه: "+Number(x.realized_r).toFixed(2)+"R":"")+
+      "\nثبت: "+x.created_at;
+  });
+  return send(env,chat,"📋 "+(labels[filter]||filter)+"\n\n"+(lines.join("\n\n")||"موردی ثبت نشده است.")+
+    (items.length===12?"\n\nفقط ۱۲ مورد آخر نمایش داده شد.":""));
+}
 async function callback(env,q) {
   const id=String(q.from.id),chat=String(q.message?.chat?.id||""); await answer(env,q.id);
   const data=String(q.data||"");
@@ -181,6 +241,22 @@ async function callback(env,q) {
   }
   if(!(await isAdmin(env,id))) return send(env,chat,"این عملیات فقط در دسترس مدیر است.");
   const a=data.split(":"),action=a[0],value=a[1];
+  if(action==="sig"){
+    if(value==="BACK") return send(env,chat,"منوی مدیریت ADNANI FUTURES",ADMIN);
+    if(["MONITORING","PENDING","STARTED","FINISHED","SUCCESS","FAILED","ALL"].includes(value)) return signalList(env,chat,value);
+  }
+  if(action==="sigreset"&&value==="ask"){
+    return send(env,chat,"⚠️ تأیید نهایی ریست اطلاعات سیگنال‌ها\n\nتمام سیگنال‌های ثبت‌شده، وضعیت‌ها و آمار سود و ضرر حذف می‌شوند. تاریخچه اسکن بازار، فهرست ارزها، کاربران و اشتراک‌ها حذف نخواهند شد.",{
+      inline_keyboard:[[{text:"🗑 بله، همه سیگنال‌ها پاک شوند",callback_data:"sigreset:confirm"},{text:"لغو",callback_data:"sigreset:cancel"}]]
+    });
+  }
+  if(action==="sigreset"&&value==="cancel") return signalDashboard(env,chat,ADMIN);
+  if(action==="sigreset"&&value==="confirm"){
+    const before=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events").first();
+    await env.DB.prepare("DELETE FROM signal_events").run();
+    await audit(env,id,"SIGNALS_RESET",null,{deleted_count:Number(before?.n||0)});
+    return send(env,chat,"♻️ اطلاعات سیگنال‌ها پاک شد. تاریخچه اسکن بازار و اطلاعات اعضا دست‌نخورده باقی ماند.",ADMIN);
+  }
   if(action==="approve"||action==="reject") return decide(env,value,id,chat,action==="approve");
   if(action==="toggle"){
     await env.DB.prepare("UPDATE subscription_plans SET is_active=1-is_active,updated_at=? WHERE id=?").bind(now(),Number(value)).run();
@@ -311,7 +387,7 @@ export async function handleTelegramUpdate(update,env,ctx,manualScan) {
   const id=String(m.from.id),chat=String(m.chat.id),text=String(m.text||"").trim();
   await register(env,m);
   const admin=await isAdmin(env,id);
-  const features=admin?new Set(["status","watchlist","history","manual_scan","watch_alerts","priority","vip"]):await userFeatures(env,id);
+  const features=admin?new Set(["status","watchlist","history","manual_scan","watch_alerts","priority","vip","signals"]):await userFeatures(env,id);
   const keyboard=admin?ADMIN:userKeyboard(features);
   if(await textState(env,id,chat,text))return;
   const cmd=text.split(/\s+/)[0].split("@")[0].toLowerCase();
@@ -359,6 +435,10 @@ export async function handleTelegramUpdate(update,env,ctx,manualScan) {
     const limit=admin||features.has("extended_history")?20:5;
     const r=await env.DB.prepare("SELECT completed_at,scanned_count,status FROM scan_runs ORDER BY id DESC LIMIT ?").bind(limit).all();
     return send(env,chat,(r.results||[]).map(x=>x.completed_at+" | "+x.scanned_count+" | "+x.status).join("\n")||"تاریخچه خالی است.",keyboard);
+  }
+  if(text==="📊 بررسی سیگنال‌ها"||cmd==="/signals"){
+    if(!admin&&!features.has("signals"))return send(env,chat,"این قابلیت در طرح فعلی شما فعال نیست.",keyboard);
+    return signalDashboard(env,chat,keyboard);
   }
   if(text==="👤 اشتراک من"||cmd==="/mysub")return mySubscription(env,id,chat);
   if(text==="💎 طرح‌ها"||cmd==="/plans")return plans(env,chat,id);
