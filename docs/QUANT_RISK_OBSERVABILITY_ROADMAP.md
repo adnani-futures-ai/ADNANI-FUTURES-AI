@@ -26,11 +26,12 @@ News risk is not inferred from price data. An optional FinanceCalendar economic-
 
 ### Configure the optional economic calendar secret
 
-1. Create/verify a FinanceCalendar account and request a Free Developer API key using the provider's [API guide](https://www.financecalendar.com/api/) and [quickstart](https://www.financecalendar.com/api/cli/).
-2. In Cloudflare, open Workers & Pages → `adnani-kucoin-staging` → Settings → Variables and Secrets.
-3. Add a **Secret** named `FINANCE_CALENDAR_API_KEY` and paste the key directly into Cloudflare. Do not send it in Telegram/ChatGPT and do not commit it to Git.
-4. The Worker reads the secret at runtime. If it is absent or invalid, news risk remains UNKNOWN or uses a still-valid manual administrator override; it never silently assumes LOW.
-5. The Free Developer schedule allowance is documented as up to 10 successful responses/day and 100/month, with up to 20 events over the next seven UTC days. The 8-hour cache is designed for roughly 3 refreshes/day (about 90/month). Confirm the provider's current allowance and terms in its account before enabling.
+1. Review the provider's [API reference](https://www.financecalendar.com/api/reference/) and [service terms](https://www.financecalendar.com/api/terms/).
+2. Because ADNANI serves external subscribers and paid plans, use only a provider plan whose current licence explicitly permits customer-facing applications/services. The provider documents Free Developer as personal/internal/private-development use; do **not** use that tier for the live subscriber bot.
+3. In Cloudflare, open Workers & Pages → `adnani-kucoin-staging` → Settings → Variables and Secrets.
+4. Add a **Secret** named `FINANCE_CALENDAR_API_KEY` and paste the licensed key directly into Cloudflare. Do not send it in Telegram/ChatGPT and do not commit it to Git.
+5. The Worker reads the secret at runtime. If it is absent, invalid, stale or not licensed for the intended use, leave the integration disabled and use the audited manual override; missing evidence remains UNKNOWN and never silently becomes LOW.
+6. The eight-hour cache is deliberately conservative and makes at most three scheduled refreshes per day. Confirm the selected plan's quota, licence and attribution requirements before enabling. The API requires visible FinanceCalendar attribution and preserves publisher/source licensing information.
 
 
 The backtest walk-forward report now includes deterministic circular moving-block bootstrap confidence intervals for expectancy and win rate when at least 30 trades are available; smaller samples deliberately return no interval. The signal dashboard includes win rate (excluding neutral outcomes), expectancy, realized R, Profit Factor, maximum drawdown in R, average recorded quality score, regime breakdown and the latest batch's top quality-rejection reasons. Separate read-only reports group closed outcomes by symbol and strategy; rate/Profit Factor are labelled insufficient below 30 closed outcomes. It clearly states that R results exclude fees, funding and slippage.
