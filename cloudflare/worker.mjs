@@ -257,8 +257,11 @@ async function getNewsRiskState(env) {
   let events=null;
   const cacheFresh=!!cache&&Date.parse(cache.expires_at||"")>nowMs;
   if(cacheFresh&&cache.status==="ERROR"){
-    await env.DB.prepare("INSERT INTO news_risk_state (id,state,source,checked_at,expires_at,updated_by,updated_at) VALUES (1,'UNKNOWN','FINANCE_CALENDAR_ERROR',?,?,NULL,?) ON CONFLICT(id) DO UPDATE SET state='UNKNOWN',source='FINANCE_CALENDAR_ERROR',checked_at=excluded.checked_at,expires_at=excluded.expires_at,updated_by=NULL,updated_at=excluded.updated_at")
-      .bind(cache.fetched_at,cache.expires_at,nowIso).run();
+    const stateRow=await env.DB.prepare("SELECT state,source,expires_at FROM news_risk_state WHERE id=1").first();
+    if(stateRow?.state!=="UNKNOWN"||stateRow?.source!=="FINANCE_CALENDAR_ERROR"||stateRow?.expires_at!==cache.expires_at){
+      await env.DB.prepare("INSERT INTO news_risk_state (id,state,source,checked_at,expires_at,updated_by,updated_at) VALUES (1,'UNKNOWN','FINANCE_CALENDAR_ERROR',?,?,NULL,?) ON CONFLICT(id) DO UPDATE SET state='UNKNOWN',source='FINANCE_CALENDAR_ERROR',checked_at=excluded.checked_at,expires_at=excluded.expires_at,updated_by=NULL,updated_at=excluded.updated_at")
+        .bind(cache.fetched_at,cache.expires_at,nowIso).run();
+    }
     return "UNKNOWN";
   }
   if(cacheFresh&&cache.status==="OK"){
