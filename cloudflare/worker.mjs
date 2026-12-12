@@ -169,12 +169,41 @@ async function telegram(env, method, payload = {}) {
 }
 
 async function sendAdmin(env, message) {
-  if (!env.TELEGRAM_CHAT_ID) return;
-  await telegram(env, "sendMessage", {
-    chat_id: env.TELEGRAM_CHAT_ID,
-    text: message,
-    disable_web_page_preview: true,
-  });
+  if (!env.TELEGRAM_BOT_TOKEN) return;
+  const admins = await env.DB.prepare(
+    "SELECT chat_id FROM bot_admins ORDER BY claimed_at"
+  ).all();
+  const chats = new Set((admins.results || []).map((row) => String(row.chat_id)));
+  if (env.TELEGRAM_CHAT_ID) chats.add(String(env.TELEGRAM_CHAT_ID));
+  for (const chatId of chats) {
+    await telegram(env, "sendMessage", {
+      chat_id: chatId,
+      text: message,
+      disable_web_page_preview: true,
+    });
+  }
+}
+
+async function ensureTelegramWebhook(env) {
+  if (!env.TELEGRAM_BOT_TOKEN || !env.WEBHOOK_SECRET || !env.PUBLIC_BASE_URL) return;
+  const url = `${String(env.PUBLIC_BASE_URL).replace(/\\/$/, "")}/telegram`;
+  const info = await telegram(env, "getWebhookInfo");
+  if (info.url !== url) {
+    await telegram(env, "setWebhook", {
+      url,
+      secret_token: env.WEBHOOK_SECRET,
+      allowed_updates: ["message"],
+      drop_pending_updates: false,
+    });
+  }
+}
+
+async function registeredAdmin(env, senderId) {
+  if (adminIds(env).has(senderId)) return true;
+  const row = await env.DB.prepare(
+    "SELECT 1 AS allowed FROM bot_admins WHERE telegram_user_id = ? LIMIT 1"
+  ).bind(senderId).first();
+  return Boolean(row);
 }
 
 async function persistScan(env, report, status) {
@@ -195,6 +224,7 @@ async function persistScan(env, report, status) {
 }
 
 async function scheduledScan(env) {
+  await ensureTelegramWebhook(env);
   const report = await scanMarket();
   const incomplete = report.items.some((i) => i.status === "DATA_UNAVAILABLE");
   await persistScan(env, report, incomplete ? "COMPLETED_WITH_GAPS" : "COMPLETED");
@@ -226,11 +256,31 @@ async function command(update, env) {
   if (!message?.text || !message.from?.id) return;
   const chatId = String(message.chat?.id ?? "");
   const senderId = String(message.from.id);
-  if (!adminIds(env).has(senderId)) {
-    await telegram(env, "sendMessage", { chat_id: chatId, text: "دسترسی مجاز نیست." });
+  const parts = message.text.trim().split(/\s+/);
+  const cmd = parts[0].split("@")[0].toLowerCase();
+  if (cmd === "/claim") {
+    const existing = await env.DB.prepare("SELECT COUNT(*) AS count FROM bot_admins").first();
+    if (Number(existing?.count || 0) > 0) {
+      await telegram(env, "sendMessage", { chat_id: chatId, text: "مدیر سامانه قبلاً ثبت شده است." });
+      return;
+    }
+    if (!env.ADMIN_SETUP_CODE || parts.length !== 2 || parts[1] !== env.ADMIN_SETUP_CODE) {
+      await telegram(env, "sendMessage", { chat_id: chatId, text: "کد فعال‌سازی نامعتبر است." });
+      return;
+    }
+    await env.DB.prepare(
+      "INSERT INTO bot_admins (telegram_user_id, chat_id, claimed_at) VALUES (?, ?, ?)"
+    ).bind(senderId, chatId, new Date().toISOString()).run();
+    await telegram(env, "sendMessage", {
+      chat_id: chatId,
+      text: "دسترسی مدیر با موفقیت فعال شد. برای راهنما /help را بفرستید.",
+    });
     return;
   }
-  const cmd = message.text.trim().split(/\s+/)[0].split("@")[0].toLowerCase();
+  if (!(await registeredAdmin(env, senderId))) {
+    await telegram(env, "sendMessage", { chat_id: chatId, text: "دسترسی مجاز نیست. مدیر اصلی باید ابتدا /claim را اجرا کند." });
+    return;
+  }
   if (cmd === "/start" || cmd === "/help") {
     await telegram(env, "sendMessage", {
       chat_id: chatId,
