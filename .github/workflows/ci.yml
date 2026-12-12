@@ -70,7 +70,7 @@ jobs:
           print("All D1 migrations applied successfully to clean SQLite database")
           PY
       - name: Test isolated Cloudflare Worker runtime
-        run: node --test cloudflare/worker.test.mjs
+        run: node --test cloudflare/worker.test.mjs cloudflare/quant-engine.test.mjs
 
   live_kucoin_public:
     name: Live KuCoin public API verification
