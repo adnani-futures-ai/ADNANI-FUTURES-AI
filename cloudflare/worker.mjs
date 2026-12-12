@@ -227,6 +227,10 @@ async function command(update, env) {
   } else if (cmd === "/scan") {
     await telegram(env, "sendMessage", { chat_id: chatId, text: "اسکن KuCoin شروع شد؛ نتیجه پس از تکمیل ارسال می‌شود." });
     const report = await scheduledScan(env);
+    if (report.items.some((i) => i.status === "DATA_UNAVAILABLE")) {
+      await telegram(env, "sendMessage", { chat_id: chatId, text: "اسکن ناقص بود؛ برای جلوگیری از هشدار اشتباه، نتیجه WATCH منتشر نشد. پس از رفع خطای داده دوباره تلاش کنید." });
+      return;
+    }
     const lines = report.items.filter((i) => i.status.startsWith("WATCH_"))
       .map((i) => `${i.symbol}: ${i.status}`);
     await telegram(env, "sendMessage", { chat_id: chatId, text: lines.length ?
