@@ -146,6 +146,31 @@ test("pending long signal waits for entry and then starts", () => {
   assert.equal(evaluateSignalTransition(signal,{high:102,low:100.5}).status,"STARTED");
 });
 
+test("pending signals are invalidated when their setup loses confluence before entry", () => {
+  const signal={direction:"LONG",status:"PENDING",entry_price:101,stop_loss:99,take_profit_1:105};
+  const result=evaluateSignalTransition(signal,{high:100.8,low:100.1},{status:"NO_CONFLUENCE"});
+  assert.equal(result.status,"FINISHED");
+  assert.equal(result.outcome,"NEUTRAL");
+  assert.equal(result.reason,"invalidated_before_entry");
+  assert.equal(result.realizedR,null);
+});
+
+test("started signals are invalidated only after a confirmed 1h and 15m reversal", () => {
+  const signal={direction:"LONG",status:"STARTED",entry_price:101,stop_loss:99,take_profit_1:105};
+  const stillActive=evaluateSignalTransition(signal,{high:103,low:100.5},{status:"NO_CONFLUENCE",trends:{"1h":"BEARISH","15m":"BULLISH"}});
+  assert.equal(stillActive.status,"STARTED");
+  const invalid=evaluateSignalTransition(signal,{high:103,low:100.5,close:100.8},{status:"NO_CONFLUENCE",trends:{"1h":"BEARISH","15m":"BEARISH"}});
+  assert.equal(invalid.status,"FINISHED");
+  assert.equal(invalid.outcome,"NEUTRAL");
+  assert.equal(invalid.reason,"market_reversal_after_entry");
+});
+
+test("signal setup snapshots a bounded informational leverage value", () => {
+  const setup=buildSignalSetup({status:"WATCH_LONG",swingHigh:103,swingLow:100},7);
+  assert.equal(setup.leverage,7);
+  assert.equal(buildSignalSetup({status:"WATCH_LONG",swingHigh:103,swingLow:100},99).leverage,20);
+});
+
 test("same-candle stop and target ambiguity resolves conservatively as a loss", () => {
   const signal={direction:"LONG",status:"STARTED",entry_price:101,stop_loss:99,take_profit_1:105};
   const result=evaluateSignalTransition(signal,{high:106,low:98});
