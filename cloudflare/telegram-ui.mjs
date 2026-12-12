@@ -217,6 +217,21 @@ async function signalDashboard(env,chat,keyboard,isAdminUser=false) {
   let curve=0,peak=0,maxDrawdownR=0;
   for(const row of closedRows.results||[]){curve+=Number(row.realized_r||0);peak=Math.max(peak,curve);maxDrawdownR=Math.max(maxDrawdownR,peak-curve);}
   const regimeRows=await env.DB.prepare("SELECT market_regime,COUNT(*) AS n FROM signal_events WHERE status<>'MONITORING' GROUP BY market_regime ORDER BY n DESC").all();
+  const latestRun=await env.DB.prepare("SELECT id FROM scan_runs ORDER BY id DESC LIMIT 1").first();
+  const latestQualityRows=latestRun
+    ? await env.DB.prepare("SELECT quality_json FROM scan_items WHERE run_id=?").bind(latestRun.id).all()
+    : {results:[]};
+  const rejectionCounts=new Map();
+  let rejectedCandidates=0,eligibleCandidates=0;
+  for(const row of latestQualityRows.results||[]){
+    try{
+      const q=JSON.parse(row.quality_json||"{}");
+      if(q.eligible) eligibleCandidates++;
+      else rejectedCandidates++;
+      for(const reason of q.reasons||[]) rejectionCounts.set(reason,(rejectionCounts.get(reason)||0)+1);
+    }catch{rejectedCandidates++;}
+  }
+  const topRejections=[...rejectionCounts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,3);
   const pf=Number(perf?.gross_loss||0)>0
     ? (Number(perf.gross_profit||0)/Number(perf.gross_loss)).toFixed(2)
     : Number(perf?.gross_profit||0)>0 ? "بدون زیان ثبت‌شده" : "داده کافی نیست";
@@ -237,7 +252,9 @@ async function signalDashboard(env,chat,keyboard,isAdminUser=false) {
     "خالص عملکرد: "+Number(perf?.net_r||0).toFixed(2)+"R"+
     " | سیگنال‌های بسته‌شده: "+fmt(perf?.closed_count)+"\n"+
     "امتیاز کیفیت میانگین: "+(quality?.avg_score==null?"—":Number(quality.avg_score).toFixed(1)+"/100")+" | دارای امتیاز: "+fmt(quality?.scored_count)+"\n"+
-    "تفکیک رژیم بازار: "+(regimeRows.results||[]).map(x=>(x.market_regime||"UNKNOWN")+": "+fmt(x.n)).join(" | ")+"\n\n"+
+    "آخرین بسته: کاندیدای تأییدشده "+fmt(eligibleCandidates)+" | ردشده "+fmt(rejectedCandidates)+"\n"+
+    "دلایل پرتکرار رد: "+(topRejections.map(([reason,n])=>reason+" ("+fmt(n)+")").join("، ")||"موردی ثبت نشده")+
+    "\nتفکیک رژیم بازار: "+(regimeRows.results||[]).map(x=>(x.market_regime||"UNKNOWN")+": "+fmt(x.n)).join(" | ")+"\n\n"+
     "محاسبه فقط بر اساس سیگنال‌های پایان‌یافته و نتیجه ثبت‌شده است؛ WATCH به‌تنهایی سیگنال معاملاتی محسوب نمی‌شود. عملکرد R فعلاً پیش از کارمزد، فاندینگ و لغزش قیمت است. افت سرمایه بر مبنای منحنی تجمعی R محاسبه شده است.";
   return send(env,chat,textBody,{
     inline_keyboard:[
