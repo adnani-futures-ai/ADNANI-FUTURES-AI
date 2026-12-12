@@ -5,15 +5,15 @@ This document is the release checklist for the KuCoin-only rebuild. A green CI r
 ## Current verified staging state (2026-12-12)
 
 - Cloudflare Worker: `adnani-kucoin-staging`
-- Worker deployment: active, 100% traffic on the deployed version
 - Public endpoint: `https://adnani-kucoin-staging.tir140412.workers.dev`
 - D1 binding: `DB` → isolated `adnani-kucoin-staging`
 - Cron: every five minutes
-- D1 history: scheduled scan runs and per-symbol results are being persisted
-- Latest observed sample: ten contracts scanned; no DATA_UNAVAILABLE rows
-- Telegram: NOT ACTIVATED; obsolete `ADMIN_SETUP_CODE` removed; only `WEBHOOK_SECRET` retained; bot token/admin allow-list and end-to-end owner test are pending
-- Strategy validation: NOT_VALIDATED; current rolling out-of-sample sample produced zero baseline trades
-- Live trading: DISABLED; no exchange trading credentials or order execution
+- D1 history: scheduled scan runs and per-symbol results are being persisted.
+- Latest owner-provided Telegram test: `/start`, `/status`, `/scan`, `/watchlist` and `/history` returned responses; scan/history showed ten symbols and completed runs.
+- Telegram settings: `TELEGRAM_BOT_TOKEN` Secret, `WEBHOOK_SECRET` Secret, `PUBLIC_BASE_URL` and numeric `ADMIN_TELEGRAM_IDS` are configured on staging. Secret values are not readable and must never be copied into chat or GitHub.
+- Current scan outcome: no candidates passed the WATCH filters. This is a valid no-signal result, not evidence of a malfunction.
+- Strategy validation: `NOT_VALIDATED`; current rolling out-of-sample sample produced zero baseline trades.
+- Live trading: DISABLED; no exchange trading credentials or order execution.
 
 ## Mandatory release gates
 
@@ -27,24 +27,20 @@ This document is the release checklist for the KuCoin-only rebuild. A green CI r
 - [x] Dedicated Worker deployed.
 - [x] Dedicated D1 binding verified.
 - [x] Five-minute Cron verified.
-- [x] Verify health endpoint from an external GitHub Actions runner; the deployed Worker, D1 connection, signal-only mode and recent completed scan passed.
+- [x] External health probe verifies public endpoint, D1 connectivity, signal-only mode and a recent completed scan.
 - [ ] Inspect error logs and resource usage over a sustained observation window.
 - [ ] Verify migration replay and backup/restore drill.
 - [ ] Confirm rollback procedure and previous known-good deployment.
 
 ### C. Telegram
-- [x] Remove obsolete `ADMIN_SETUP_CODE` secret; retain only the webhook secret required by the current implementation.
-- [ ] Owner adds TELEGRAM_BOT_TOKEN as a Cloudflare Secret.
-- [ ] Owner adds numeric ADMIN_TELEGRAM_IDS as a plain-text variable.
-- [x] WEBHOOK_SECRET is installed in the staging Worker.
-- [x] PUBLIC_BASE_URL is configured in the staging Worker.
-- [ ] Register the Telegram webhook after the owner adds the bot token.
-- [x] External CI test confirms an unauthenticated POST to /telegram is rejected with HTTP 401.
-- [x] Remove the single-admin database constraint; migration `0002_allow_multiple_admins.sql` applied to staging and verified.
-- [x] Fix manual `/scan` response line breaks and add a regression test.
-- [ ] Confirm /start, /help, /status, /scan, /watchlist and /history end-to-end.
+- [x] `TELEGRAM_BOT_TOKEN` installed as a Cloudflare Secret (presence verified; value remains secret).
+- [x] Numeric `ADMIN_TELEGRAM_IDS` configured as a plain-text variable.
+- [x] `WEBHOOK_SECRET` and `PUBLIC_BASE_URL` configured.
+- [x] Owner-provided end-to-end replies verified for `/start`, `/status`, `/scan`, `/watchlist` and `/history`.
+- [ ] Verify `/help` explicitly.
 - [ ] Confirm unauthorized users cannot access admin commands.
 - [ ] Confirm delivery failure handling and duplicate update protection.
+- [ ] Confirm the active Telegram bot identity and ensure the legacy Worker is not serving an unintended second bot.
 
 Never request or store bot tokens in chat or GitHub.
 
@@ -67,19 +63,12 @@ Do not weaken signal filters to force trades or present an unvalidated strategy 
 
 ## Latest remediation (2026-12-12)
 
-- Fixed manual scan Telegram messages to use real line breaks rather than literal `\\n` text.
-- Added regression coverage for message formatting.
-- Removed the accidental single-admin uniqueness constraint from fresh installs and added migration `0002_allow_multiple_admins.sql` for existing databases.
-- Applied the D1 migration to staging; verified the obsolete index is absent and existing admin count is zero.
-- Deployed the corrected Worker while preserving existing D1, text and secret bindings, observability settings and the five-minute Cron.
-- CI run `48989960688` and PR run `48989963281` passed all five jobs on commit `453aecf17a06597fd0f655e2fdc47dcc5c976a80`.
-
-## Automated checks added
-
-- GitHub Actions job `External Cloudflare staging health` checks the public `/health` endpoint, exact KuCoin-only/signal-only identity, D1 connectivity and a completed scan no older than 20 minutes.
-- The same job sends an unauthenticated POST to `/telegram` and requires HTTP 401.
-- Both checks passed on commit `0716a65727d62028e52c7b32449bb004eb72c732` in CI run `48987271644` (all five jobs successful).
+- Fixed manual scan Telegram messages to use real line breaks and added regression coverage.
+- Removed the accidental single-admin uniqueness constraint and applied migration `0002_allow_multiple_admins.sql` to staging.
+- Deployed the corrected Worker while preserving D1, bindings, observability settings and the five-minute Cron.
+- CI external health and unauthenticated webhook rejection checks passed.
+- Owner subsequently confirmed Telegram command responses for `/start`, `/status`, `/scan`, `/watchlist` and `/history`.
 
 ## Current release decision
 
-**NO-GO for production release.** External staging health and unauthenticated webhook rejection are now verified. Telegram owner activation, sustained operations/restore drills, full review/security checks and statistical strategy validation remain blockers.
+**NO-GO for production release.** Staging and core Telegram commands are responding, but sustained operations/restore drills, full review/security checks, authorization-negative tests and statistical strategy validation remain blockers.
