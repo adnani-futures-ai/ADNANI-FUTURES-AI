@@ -65,19 +65,19 @@ async function status(env,chat,keyboard) {
   const w=await env.DB.prepare("SELECT COUNT(*) AS n FROM latest_watchlist").first();
   const ts=r?Date.parse(r.completed_at):NaN;
   const age=Number.isFinite(ts)?Math.max(0,Math.floor((Date.now()-ts)/60000)):null;
-  const fresh=!!r&&(r.status==="COMPLETED"||r.status==="COMPLETED_WITH_GAPS")&&age!==null&&age<=8;
-  const next=Number.isFinite(ts)?new Date(Math.ceil((Date.now()+1)/300000)*300000).toISOString():"پس از اولین اسکن";
+  const fresh=!!r&&(r.status==="COMPLETED"||r.status==="COMPLETED_WITH_GAPS")&&age!==null&&age<=3;
+  const next=Number.isFinite(ts)?new Date(Math.ceil((Date.now()+1)/60000)*60000).toISOString():"پس از اولین اسکن";
   const universe=Number(r?.universe_count||100),batch=Number(r?.scanned_count||0);
   const active=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events WHERE status IN ('MONITORING','PENDING','STARTED')").first();
   const rotatingPerBatch=Math.max(1,batch-Math.min(4,Number(active?.n||0)));
-  const minutes=Math.ceil(universe/rotatingPerBatch)*5;
+  const minutes=Math.ceil(universe/rotatingPerBatch);
   await send(env,chat,"📡 وضعیت رصد KuCoin Futures\n"+(!r?"⚪ هنوز اسکن ثبت نشده":r.status==="COMPLETED_WITH_GAPS"&&age!==null&&age<=8?"🟠 رصد فعال، اما بعضی نمادها خطای داده داشتند":fresh?"🟢 رصد فعال و داده تازه":"🟠 بسته اخیر دارای خطا یا داده قدیمی")+
     "\nآخرین بسته: "+(r?.completed_at||"نامشخص")+"\nسن داده: "+(age===null?"نامشخص":age+" دقیقه")+
     "\nقراردادهای واجد شرایط KuCoin: "+(r?.eligible_count??0)+"\nیونیورس منتخب در صف: "+universe+
     "\nبررسی‌شده در آخرین بسته: "+batch+"\nموارد WATCH فعلی: "+(w?.n??0)+
     "\nچرخش کامل یونیورس: حدود "+minutes+" دقیقه"+
     "\nبسته بعدی مورد انتظار: "+next+
-    "\nهر ۵ دقیقه یک بسته بررسی می‌شود؛ حداکثر ۴ سیگنال فعال برای پیگیری اولویت‌دار. این سامانه استریم لحظه‌ای دائمی نیست.",keyboard);
+    "\nهر دقیقه یک بسته بررسی می‌شود؛ حداکثر ۴ سیگنال فعال برای پیگیری اولویت‌دار. یک دور کامل یونیورس معمولاً حدود ۹ تا ۱۳ دقیقه طول می‌کشد. این سامانه استریم لحظه‌ای دائمی نیست.",keyboard);
 }
 async function plans(env,chat,userId) {
   const r=await env.DB.prepare("SELECT id,title,description,price_minor,currency,duration_days FROM subscription_plans WHERE is_active=1 ORDER BY price_minor,id").all();
