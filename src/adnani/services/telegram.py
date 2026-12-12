@@ -475,16 +475,48 @@ class TelegramControlPlane:
                 "📈 هنوز سیگنال زنده معتبر منتشر نمی‌شود. موتور فعلی آزمایشی است.",
                 markup,
             )
-        elif action == "settings":
+        elif action in ("setscaninterval", "setscanlimit"):
+            parts = raw_text.split()
+            if len(parts) != 2:
+                usage = (
+                    "/setscaninterval 300"
+                    if action == "setscaninterval"
+                    else "/setscanlimit 15"
+                )
+                await self.send_message(chat_id, f"نمونه اجرا: {usage}", markup)
+                return
+            key = (
+                "scan_interval_seconds"
+                if action == "setscaninterval"
+                else "scan_max_symbols"
+            )
+            try:
+                self.database.set_runtime_setting(key, int(parts[1]))
+            except ValueError as exc:
+                await self.send_message(chat_id, f"⛔ مقدار نامعتبر: {exc}", markup)
+                return
             await self.send_message(
                 chat_id,
-                f"⚙️ حداکثر ریسک برنامه‌ریزی‌شده: "
+                "✅ تنظیم ذخیره شد. اسکن‌گر در چرخه بعدی مقدار جدید را اعمال می‌کند.",
+                markup,
+            )
+        elif action == "settings":
+            scan_limit = self.database.get_runtime_setting(
+                "scan_max_symbols", settings.scan_max_symbols
+            )
+            scan_interval = self.database.get_runtime_setting(
+                "scan_interval_seconds", settings.scan_interval_seconds
+            )
+            await self.send_message(
+                chat_id,
+                f"⚙️ حداکثر ریسک برنامه‌ریزی‌شده بک‌تست: "
                 f"{settings.risk_per_trade_percent:g}%\n"
                 f"سقف اهرم بک‌تست: {settings.max_backtest_leverage:g}x\n"
-                f"حداکثر نماد در هر اسکن: {settings.scan_max_symbols}\n"
-                f"فاصله اسکن خودکار: {settings.scan_interval_seconds // 60} دقیقه\n"
+                f"حداکثر نماد در هر اسکن: {scan_limit}\n"
+                f"فاصله اسکن خودکار: {scan_interval // 60} دقیقه\n"
+                "تغییر اسکن: /setscaninterval 300 یا /setscanlimit 15\n"
                 "اجرای سفارش و تغییر لوریج وجود ندارد.",
-                self.admin_keyboard(),
+                markup,
             )
         elif action == "users":
             users = self.database.list_users()
@@ -555,6 +587,7 @@ class TelegramControlPlane:
                 chat_id,
                 "فرمان‌ها: /start /help /status /signals /scan /users /adduser ID "
                 "/removeuser ID /subscribe ID DAYS /unsubscribe ID /mysub /history "
-                "/backtest SYMBOL /backtests /verify SYMBOL /settings",
+                "/backtest SYMBOL /backtests /verify SYMBOL "
+                "/setscaninterval SECONDS /setscanlimit COUNT /settings",
                 markup,
             )
