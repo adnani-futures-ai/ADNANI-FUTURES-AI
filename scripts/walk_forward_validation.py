@@ -11,8 +11,22 @@ from adnani.engine.statistics import bootstrap_mean_interval
 
 FOLD_TEST_BARS = 960  # ten days of 15-minute bars per out-of-sample fold
 WARMUP_BARS = 120
+HIGHER_TIMEFRAME_WARMUP_BARS = 30
+BASE_INTERVAL_MS = 15 * 60_000
+HIGHER_TIMEFRAME_INTERVALS_MS = {"1h": 60 * 60_000, "4h": 4 * 60 * 60_000}
 PIVOT_WINDOWS = (1, 2, 3, 4)
 REWARD_RISK_MULTIPLES = (1.5, 1.8, 2.1)
+
+
+def higher_timeframe_history_start(end_ms: int, interval_ms: int) -> int:
+    """Include confirmed higher-timeframe history before the first OOS fold."""
+    if interval_ms not in HIGHER_TIMEFRAME_INTERVALS_MS.values():
+        raise ValueError("Unsupported higher-timeframe interval")
+    earliest_test_start = end_ms - 3 * FOLD_TEST_BARS * BASE_INTERVAL_MS
+    required_warmup_ms = HIGHER_TIMEFRAME_WARMUP_BARS * max(
+        HIGHER_TIMEFRAME_INTERVALS_MS.values()
+    )
+    return ((earliest_test_start - required_warmup_ms) // interval_ms) * interval_ms
 
 
 def summarize(result: dict) -> dict:
@@ -55,8 +69,12 @@ async def main(symbol: str) -> int:
     end_1h = now_ms // 3_600_000 * 3_600_000
     end_4h = now_ms // 14_400_000 * 14_400_000
     history_start_15m = end_15m - 32 * 24 * 60 * 60 * 1000
-    history_start_1h = end_1h - 32 * 24 * 60 * 60 * 1000
-    history_start_4h = end_4h - 32 * 24 * 60 * 60 * 1000
+    history_start_1h = higher_timeframe_history_start(
+        end_1h, HIGHER_TIMEFRAME_INTERVALS_MS["1h"]
+    )
+    history_start_4h = higher_timeframe_history_start(
+        end_4h, HIGHER_TIMEFRAME_INTERVALS_MS["4h"]
+    )
     candles = await provider.candles_range(
         symbol, "15m", history_start_15m, end_15m, max_bars=3_200
     )
@@ -170,7 +188,8 @@ async def main(symbol: str) -> int:
         "symbol": symbol,
         "method": (
             "Three chronological ten-day rolling out-of-sample folds; "
-            "120 prior candles are warmup only."
+            "120 prior 15-minute candles and 30 prior completed 4-hour candles "
+            "are warmup only."
         ),
         "data": {
             "15m_completed_candles": len(candles),
