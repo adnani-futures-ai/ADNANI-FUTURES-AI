@@ -139,6 +139,8 @@ class Database:
                     risk_reward REAL NOT NULL CHECK (risk_reward > 0),
                     trigger TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'CANDIDATE_NOT_LIVE',
+                    entry_touched_at TEXT,
+                    last_evaluated_candle_at INTEGER,
                     created_at TEXT NOT NULL
                 )
             """)
@@ -472,6 +474,146 @@ class Database:
                     now,
                 ),
             )
+
+    def record_candidate_entry_touch(
+        self, symbol: str, mark_price: float, observed_at: str | None = None
+    ) -> int:
+        """Mark eligible candidates as paper-entered when the entry trigger is touched."""
+        try:
+            price = float(mark_price)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Mark price must be a finite positive number") from exc
+        if not math.isfinite(price) or price <= 0:
+            raise ValueError("Mark price must be a finite positive number")
+        timestamp = observed_at or _utc_now().isoformat()
+        if not isinstance(timestamp, str) or not timestamp:
+            raise ValueError("Observation timestamp is required")
+        changed = 0
+        with self.session() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, side, entry FROM signal_candidates
+                WHERE symbol = ? AND status = 'CANDIDATE_NOT_LIVE'
+                """,
+                (symbol,),
+            ).fetchall()
+            for row in rows:
+                touched = (
+                    price >= row["entry"] if row["side"] == "LONG"
+                    else price <= row["entry"]
+                )
+                if not touched:
+                    continue
+                cursor = connection.execute(
+                    """
+                    UPDATE signal_candidates
+                    SET status = 'PAPER_ENTRY_TOUCHED', entry_touched_at = ?
+                    WHERE id = ? AND status = 'CANDIDATE_NOT_LIVE'
+                    """,
+                    (timestamp, row["id"]),
+                )
+                if cursor.rowcount:
+                    connection.execute(
+                        """
+                        INSERT INTO signal_candidate_events(
+                            candidate_id, event_type, details_json, created_at
+                        ) VALUES (?, 'PAPER_ENTRY_TOUCHED', ?, ?)
+                        """,
+                        (
+                            row["id"],
+                            json.dumps(
+                                {"mark_price": price, "observed_at": timestamp},
+                                separators=(",", ":"),
+                            ),
+                            timestamp,
+                        ),
+                    )
+                    changed += 1
+        return changed
+
+    def evaluate_paper_candidate_candle(
+        self, candidate_id: int, candle: dict
+    ) -> str:
+        """Evaluate one completed OHLC candle; simultaneous stop/target is ambiguous."""
+        if not isinstance(candle, dict):
+            raise ValueError("Candle must be an object")
+        try:
+            timestamp = int(candle["timestamp"])
+            high = float(candle["high"])
+            low = float(candle["low"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Candle timestamp/high/low are required") from exc
+        if timestamp <= 0 or not math.isfinite(high) or not math.isfinite(low):
+            raise ValueError("Invalid candle values")
+        if low <= 0 or high < low:
+            raise ValueError("Invalid candle high/low range")
+        now = _utc_now().isoformat()
+        with self.session() as connection:
+            row = connection.execute(
+                "SELECT * FROM signal_candidates WHERE id = ?", (candidate_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Unknown signal candidate")
+            if row["status"] != "PAPER_ENTRY_TOUCHED":
+                return row["status"]
+            if row["entry_touched_at"] is None:
+                return row["status"]
+            # A candle must begin after the entry observation, otherwise its
+            # OHLC sequence could include price action from before paper entry.
+            try:
+                entry_time = datetime.fromisoformat(row["entry_touched_at"])
+                candle_time = datetime.fromtimestamp(timestamp / 1000, timezone.utc)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("Invalid candidate/candle timestamp") from exc
+            if candle_time <= entry_time:
+                return row["status"]
+            if row["last_evaluated_candle_at"] is not None and timestamp <= row["last_evaluated_candle_at"]:
+                return row["status"]
+            if row["side"] == "LONG":
+                stop_hit = low <= row["stop_loss"]
+                target_hit = high >= row["take_profit"]
+            else:
+                stop_hit = high >= row["stop_loss"]
+                target_hit = low <= row["take_profit"]
+            if stop_hit and target_hit:
+                next_status, event_type = "PAPER_AMBIGUOUS", "PAPER_AMBIGUOUS"
+            elif stop_hit:
+                next_status, event_type = "PAPER_SL_HIT", "PAPER_SL_HIT"
+            elif target_hit:
+                next_status, event_type = "PAPER_TP_HIT", "PAPER_TP_HIT"
+            else:
+                connection.execute(
+                    """
+                    UPDATE signal_candidates SET last_evaluated_candle_at = ?
+                    WHERE id = ?
+                    """,
+                    (timestamp, candidate_id),
+                )
+                return row["status"]
+            connection.execute(
+                """
+                UPDATE signal_candidates
+                SET status = ?, last_evaluated_candle_at = ?
+                WHERE id = ? AND status = 'PAPER_ENTRY_TOUCHED'
+                """,
+                (next_status, timestamp, candidate_id),
+            )
+            connection.execute(
+                """
+                INSERT INTO signal_candidate_events(
+                    candidate_id, event_type, details_json, created_at
+                ) VALUES (?, ?, ?, ?)
+                """,
+                (
+                    candidate_id, event_type,
+                    json.dumps(
+                        {"candle_timestamp": timestamp, "high": high, "low": low},
+                        separators=(",", ":"),
+                    ),
+                    now,
+                ),
+            )
+            return next_status
 
     def get_recent_signal_candidates(self, limit: int = 10) -> list[dict]:
         if not 1 <= limit <= 100:
