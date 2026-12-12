@@ -26,23 +26,23 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 - Fewer than 100 trades is marked INSUFFICIENT_SAMPLE. Walk-forward and out-of-sample validation remain outstanding.
 
 ## Telegram control plane
-- Webhook: `POST /api/v1/telegram/webhook`.
-- Telegram secret header is checked against `TELEGRAM_WEBHOOK_SECRET`.
-- Administrators are configured by comma-separated numeric IDs in `ADMIN_TELEGRAM_IDS`.
+- Webhook mode: `POST /api/v1/telegram/webhook`, protected by `TELEGRAM_WEBHOOK_SECRET`.
+- Polling mode: long polling with `getUpdates`; no public HTTPS hostname is required.
+- Choose exactly one mode. Telegram does not permit webhook and polling to run simultaneously.
+- Numeric admin allowlist is configured in `ADMIN_TELEGRAM_IDS`.
 - Commands: `/start`, `/help`, `/status`, `/signals`, `/scan`, `/users`, `/adduser ID`, `/removeuser ID`, `/subscribe ID DAYS`, `/unsubscribe ID`, `/settings`.
-- New users are recorded as inactive. Administrators explicitly activate accounts and subscriptions.
+- Unknown users are recorded inactive. Administrators explicitly activate accounts and subscriptions.
 - Subscriptions default to 30 days and can be set from 1 to 3650 days; expired subscriptions are denied automatically.
-- SQLite stores user records and admin audit events. Admin-only commands and callbacks are checked server-side.
+- SQLite stores user records and admin audit events. Telegram update IDs are deduplicated and failed updates can be retried.
 
 ## Docker deployment
-1. Copy `.env.example` to `.env` and fill the Telegram token, webhook secret and numeric admin ID.
-2. Set `PUBLIC_BASE_URL` to the public HTTPS hostname that will route to this service.
-3. Run `docker compose up -d --build`, then check `docker compose ps` and `docker compose logs -f adnani`.
-4. Put a TLS reverse proxy or Cloudflare Tunnel in front of the service. Compose binds port 8000 to localhost only.
-5. After HTTPS is reachable, run `docker compose exec adnani python scripts/register_webhook.py`.
-6. The named Docker volume `adnani_data` stores SQLite data across container replacements. Back it up before upgrades.
+1. Copy `.env.example` to `.env`, then set the Telegram token, webhook secret (webhook mode only) and numeric admin ID.
+2. Build and start the API: `docker compose up -d --build adnani`.
+3. For polling mode, start the additional worker: `docker compose --profile polling up -d telegram-poller`. Do not register a webhook while polling.
+4. For webhook mode, provide a public HTTPS reverse proxy or Cloudflare Tunnel, set `PUBLIC_BASE_URL`, then run `docker compose exec adnani python scripts/register_webhook.py`.
+5. Check `docker compose ps` and `docker compose logs -f adnani`. Back up the named `adnani_data` volume before upgrades.
 
-Do not expose port 8000 directly to the public internet. Use HTTPS and preserve the Telegram webhook secret header.
+Compose binds port 8000 to localhost only. Do not expose it directly to the public internet.
 
 ## Local setup
 Python 3.12+:
@@ -54,7 +54,7 @@ cp .env.example .env
 uvicorn adnani.main:app --host 0.0.0.0 --port 8000
 ```
 
-Configure `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `ADMIN_TELEGRAM_IDS`, `PUBLIC_BASE_URL`, `DATABASE_URL` and optional `SCAN_MAX_SYMBOLS` in deployment secrets or a private local `.env`. Never commit credentials.
+Configure `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (webhook mode), `ADMIN_TELEGRAM_IDS`, `PUBLIC_BASE_URL`, `DATABASE_URL` and optional `SCAN_MAX_SYMBOLS` in deployment secrets or a private local `.env`. Never commit credentials.
 
 ## Safety and release gates
 - Research timeframes: 4H, 1H and 15M; planned risk is capped at 1%.

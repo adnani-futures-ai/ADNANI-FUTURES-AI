@@ -29,5 +29,27 @@ services:
       retries: 3
       start_period: 20s
 
+  telegram-poller:
+    image: adnani-futures-ai:local
+    profiles: ["polling"]
+    command: ["python", "scripts/telegram_polling.py"]
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: sqlite:////data/adnani.db
+    volumes:
+      - adnani_data:/data
+    depends_on:
+      adnani:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
 volumes:
   adnani_data:
