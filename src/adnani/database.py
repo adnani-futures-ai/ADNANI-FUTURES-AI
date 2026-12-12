@@ -517,27 +517,42 @@ class Database:
                 )
                 if not touched:
                     continue
+                target_already_crossed = (
+                    price >= row["take_profit"] if row["side"] == "LONG"
+                    else price <= row["take_profit"]
+                )
+                next_status = (
+                    "PAPER_AMBIGUOUS" if target_already_crossed
+                    else "PAPER_ENTRY_TOUCHED"
+                )
+                event_type = (
+                    "PAPER_AMBIGUOUS" if target_already_crossed
+                    else "PAPER_ENTRY_TOUCHED"
+                )
                 cursor = connection.execute(
                     """
                     UPDATE signal_candidates
-                    SET status = 'PAPER_ENTRY_TOUCHED', entry_touched_at = ?
+                    SET status = ?, entry_touched_at = ?
                     WHERE id = ? AND status = 'CANDIDATE_NOT_LIVE'
                     """,
-                    (timestamp, row["id"]),
+                    (next_status, timestamp, row["id"]),
                 )
                 if cursor.rowcount:
+                    details = {
+                        "mark_price": price,
+                        "observed_at": timestamp,
+                    }
+                    if target_already_crossed:
+                        details["reason"] = "entry_and_target_crossed_in_same_observation"
                     connection.execute(
                         """
                         INSERT INTO signal_candidate_events(
                             candidate_id, event_type, details_json, created_at
-                        ) VALUES (?, 'PAPER_ENTRY_TOUCHED', ?, ?)
+                        ) VALUES (?, ?, ?, ?)
                         """,
                         (
-                            row["id"],
-                            json.dumps(
-                                {"mark_price": price, "observed_at": timestamp},
-                                separators=(",", ":"),
-                            ),
+                            row["id"], event_type,
+                            json.dumps(details, separators=(",", ":")),
                             timestamp,
                         ),
                     )
