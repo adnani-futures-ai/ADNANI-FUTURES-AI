@@ -378,7 +378,7 @@ async function command(update, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (request.method === "GET" && url.pathname === "/health") {
+    if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
       const latest = await env.DB.prepare(
         "SELECT completed_at, scanned_count, status FROM scan_runs ORDER BY id DESC LIMIT 1"
       ).first();
