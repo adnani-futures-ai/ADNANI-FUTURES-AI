@@ -127,3 +127,23 @@ def test_scan_history_rejects_invalid_limit(tmp_path):
     db.initialize()
     with pytest.raises(ValueError):
         db.get_recent_scans(0)
+
+def test_backtest_runs_are_persisted_and_listed(tmp_path):
+    db = Database(tmp_path / "backtests.sqlite3")
+    db.initialize()
+    first = db.save_backtest_run({
+        "symbol": "XBTUSDTM",
+        "status": "INSUFFICIENT_SAMPLE",
+        "trades": 12,
+        "net_return_pct": 1.25,
+    })
+    second = db.save_backtest_run({
+        "symbol": "ETHUSDTM",
+        "status": "INSUFFICIENT_SAMPLE",
+        "trades": 8,
+        "net_return_pct": -0.5,
+    })
+    assert second > first
+    history = db.get_recent_backtests(2)
+    assert [item["symbol"] for item in history] == ["ETHUSDTM", "XBTUSDTM"]
+    assert history[0]["net_return_pct"] == -0.5
