@@ -317,7 +317,7 @@ async function command(update, env) {
   if (cmd === "/start" || cmd === "/help") {
     await telegram(env, "sendMessage", {
       chat_id: chatId,
-      text: "مرکز فرماندهی ADNANI FUTURES\n/status وضعیت سامانه\n/scan اجرای اسکن\n/history آخرین اسکن‌ها\n\nفقط داده عمومی KuCoin و هشدار WATCH؛ هیچ معامله‌ای اجرا نمی‌شود.",
+      text: "مرکز فرماندهی ADNANI FUTURES\n/status وضعیت سامانه\n/scan اجرای اسکن\n/watchlist فهرست پایش فعلی\n/history آخرین اسکن‌ها\n\nفقط داده عمومی KuCoin و هشدار WATCH؛ هیچ معامله‌ای اجرا نمی‌شود.",
     });
   } else if (cmd === "/status") {
     const row = await env.DB.prepare("SELECT completed_at, scanned_count FROM scan_runs ORDER BY id DESC LIMIT 1").first();
