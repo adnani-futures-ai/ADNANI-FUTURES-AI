@@ -33,9 +33,24 @@ async def main() -> int:
             failures.append(f"candles {interval}")
             print(f"FAIL candles {interval}: {type(exc).__name__}")
 
+    try:
+        funding = await provider.funding_history(
+            symbol,
+            1_000,
+            1_000 + 24 * 60 * 60 * 1000,
+        )
+        if funding:
+            print(f"PASS historical funding: {len(funding)} records")
+        else:
+            failures.append("historical funding")
+            print("FAIL historical funding: empty response")
+    except Exception as exc:
+        failures.append("historical funding")
+        print(f"FAIL historical funding: {type(exc).__name__}")
+
     checks = (
         ("mark price", provider.mark_price(symbol)),
-        ("funding rate", provider.funding_rate(symbol)),
+        ("current funding rate", provider.funding_rate(symbol)),
         ("order book depth20", provider.order_book(symbol, 20)),
         ("recent public trades", provider.recent_trades(symbol)),
     )

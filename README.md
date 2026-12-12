@@ -4,7 +4,7 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 
 ## Exchange and market data
 - Public KuCoin Futures API only: `https://api-futures.kucoin.com`.
-- Active contracts, candles, mark/index price, current funding, partial order-book snapshots and recent public trades.
+- Active contracts, candles, mark/index price, current funding, historical funding, partial order-book snapshots and recent public trades.
 - Symbols use KuCoin contract notation such as `XBTUSDTM` and `ETHUSDTM`.
 - Legacy Toobit adapter has been removed from this branch.
 - Order-book imbalance is based on a single REST snapshot; recent-trade delta covers at most 100 trades. Neither is cumulative CVD or a real-time order-flow stream.
@@ -19,11 +19,13 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 
 ## Prototype backtest
 - API: `GET /api/v1/backtest/run?symbol=XBTUSDTM&interval=1h&limit=500`.
-- Uses KuCoin contract taker-fee metadata and configurable assumed slippage.
-- Reports trade count, win rate, profit factor, expectancy in R, net return and maximum drawdown.
-- Risk sizing uses the configured risk percentage (maximum 1%) and includes estimated stop slippage and round-trip fees.
+- Uses each KuCoin contract's taker fee, multiplier, lot size and leverage ceiling.
+- Uses historical public funding rates. Funding cashflows are estimated from the last fully completed candle close before settlement, not exact historical mark prices.
+- Uses configurable slippage and caps planned risk at the configured maximum (1% default).
+- Position size is bounded by both risk budget and a maximum 20x leverage cap.
+- Reports win rate, profit factor, expectancy in R, net return and maximum drawdown.
 - If stop and target are both touched within one candle, the simulation assumes the stop was hit first.
-- Historical funding cashflows are not yet included. The engine is a baseline research harness, not proof of strategy profitability.
+- Funding events inside the exit candle are excluded because candle data cannot establish intrabar event ordering.
 - Fewer than 100 trades is marked INSUFFICIENT_SAMPLE. Walk-forward and out-of-sample validation remain outstanding.
 
 ## KuCoin live connectivity check
@@ -31,7 +33,7 @@ After installing the project, run:
 ```bash
 python scripts/verify_kucoin_public.py
 ```
-This read-only script checks active contracts, 15M/1H/4H candles, mark price, funding, order-book depth20 and recent public trades. It needs no exchange credentials. A failure is a release blocker, especially for USDT-M order-book compatibility.
+This read-only script checks active contracts, 15M/1H/4H candles, mark price, current and historical funding, order-book depth20 and recent public trades. It needs no exchange credentials. A failure is a release blocker, especially for USDT-M order-book compatibility.
 
 ## Telegram control plane
 - Webhook mode: `POST /api/v1/telegram/webhook`, protected by `TELEGRAM_WEBHOOK_SECRET`.
@@ -60,7 +62,7 @@ This mode uses Telegram long polling, so it does not need a domain or public HTT
    cp .env.example .env
    nano .env
    ```
-4. In `.env`, set `TELEGRAM_BOT_TOKEN` and your numeric `ADMIN_TELEGRAM_IDS`. Leave the webhook secret blank when using polling mode.
+4. In `.env`, set `TELEGRAM_BOT_TOKEN`, your numeric `ADMIN_TELEGRAM_IDS`, and optional `MAX_BACKTEST_LEVERAGE=20`. Leave the webhook secret blank when using polling mode.
 5. Start the service:
    ```bash
    tmux new -s adnani
@@ -91,10 +93,10 @@ cp .env.example .env
 uvicorn adnani.main:app --host 0.0.0.0 --port 8000
 ```
 
-Configure `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (webhook mode), `ADMIN_TELEGRAM_IDS`, `PUBLIC_BASE_URL`, `DATABASE_URL` and optional `SCAN_MAX_SYMBOLS` in deployment secrets or a private local `.env`. Never commit credentials.
+Configure `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (webhook mode), `ADMIN_TELEGRAM_IDS`, `PUBLIC_BASE_URL`, `DATABASE_URL`, `MAX_BACKTEST_LEVERAGE` and optional `SCAN_MAX_SYMBOLS` in deployment secrets or a private local `.env`. Never commit credentials.
 
 ## Safety and release gates
 - Research timeframes: 4H, 1H and 15M; planned risk is capped at 1%.
 - Signal-only: no order placement, account access, leverage changes, transfers or withdrawals.
 - No confidence percentage until statistical calibration and independent validation.
-- Do not deploy until CI passes, live KuCoin endpoints and USDT-M order-book support are verified, historical funding is included in backtests, walk-forward and out-of-sample tests pass, and monitoring/security/backup/rollback procedures are ready.
+- Do not deploy until CI passes, live KuCoin endpoints and USDT-M order-book support are verified, funding alignment is reviewed, walk-forward and out-of-sample tests pass, and monitoring/security/backup/rollback procedures are ready.

@@ -47,7 +47,7 @@ def test_contract_multiplier_and_leverage_cap_limit_position_size():
         assert trade["notional_usdt"] > 0
 
 
-def test_funding_changes_long_and_short_cashflows():
+def test_funding_changes_long_cashflow():
     candles = _uptrend_candles()
     no_funding = run_backtest(
         candles,
@@ -81,9 +81,9 @@ def test_funding_is_included_in_stop_risk_sizing():
         index for index, candle in enumerate(candles)
         if candle["timestamp"] == trade["entry_timestamp"]
     )
-    candles[entry_index]["low"] = trade["stop_loss"] - 1
-    candles[entry_index]["high"] = trade["take_profit"] + 1
-    event_timestamp = candles[entry_index]["timestamp"] + 2 * 3_600_000
+    exit_index = entry_index + 2
+    candles[exit_index]["low"] = trade["stop_loss"] - 1
+    event_timestamp = candles[entry_index + 1]["timestamp"]
     result = run_backtest(
         candles,
         fee_bps=6,
@@ -91,8 +91,10 @@ def test_funding_is_included_in_stop_risk_sizing():
         max_holding_bars=10,
         funding_history=[{"timestamp": event_timestamp, "funding_rate": 0.01}],
     )
-    assert result["trade_history"][0]["exit_reason"] == "STOP_LOSS"
-    assert result["trade_history"][0]["return_r"] >= -1.0001
+    stop_trade = result["trade_history"][0]
+    assert stop_trade["exit_reason"] == "STOP_LOSS"
+    assert stop_trade["funding_cashflow"] < 0
+    assert stop_trade["return_r"] >= -1.0001
 
 
 def test_backtest_rejects_invalid_candles():
