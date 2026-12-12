@@ -87,7 +87,13 @@ async function candles(symbol, timeframe) {
     if (!Array.isArray(r) || r.length < 6) throw new Error("Malformed candle row");
     let timestamp = Number(r[0]);
     if (timestamp < 100_000_000_000) timestamp *= 1000;
-    return { timestamp, open: Number(r[1]), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]), volume: Number(r[5]) };
+    const row = { timestamp, open: Number(r[1]), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]), volume: Number(r[5]) };
+    if (!Number.isFinite(row.timestamp) || ![row.open, row.high, row.low, row.close].every((v) => Number.isFinite(v) && v > 0) ||
+        row.high < Math.max(row.open, row.close, row.low) || row.low > Math.min(row.open, row.close, row.high) ||
+        !Number.isFinite(row.volume) || row.volume < 0) {
+      throw new Error("Invalid KuCoin candle values");
+    }
+    return row;
   }).filter((r) => r.timestamp + intervalMs <= now)
     .sort((a, b) => a.timestamp - b.timestamp);
   const unique = [];
@@ -111,7 +117,7 @@ export function selectContracts(contracts) {
   if (!Array.isArray(contracts)) throw new Error("Malformed active-contract response");
   return contracts.filter((c) =>
     c && typeof c.symbol === "string" && /^[A-Z0-9]+USDTM$/.test(c.symbol) &&
-    c.quoteCurrency === "USDT" && c.settleCurrency === "USDT" && c.status === "Open" &&
+    c.quoteCurrency === "USDT" && c.settleCurrency === "USDT" && (c.status ?? "Open") === "Open" &&
     finitePositive(c.turnoverOf24h)
   ).sort((a, b) => Number(b.turnoverOf24h) - Number(a.turnoverOf24h)).slice(0, 8);
 }
