@@ -144,6 +144,19 @@ class Database:
                     created_at TEXT NOT NULL
                 )
             """)
+            candidate_columns = {
+                row["name"] for row in connection.execute(
+                    "PRAGMA table_info(signal_candidates)"
+                )
+            }
+            if "entry_touched_at" not in candidate_columns:
+                connection.execute(
+                    "ALTER TABLE signal_candidates ADD COLUMN entry_touched_at TEXT"
+                )
+            if "last_evaluated_candle_at" not in candidate_columns:
+                connection.execute(
+                    "ALTER TABLE signal_candidates ADD COLUMN last_evaluated_candle_at INTEGER"
+                )
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS signal_candidate_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
