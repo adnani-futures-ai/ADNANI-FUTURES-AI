@@ -524,7 +524,7 @@ async function scanMarket(env = {}, offset = 0) {
     });
     if (item.quality.eligible) acceptedCandidates.push({ symbol: item.symbol, direction });
   }
-  return { scanned: selected.length, eligibleCount, universeCount, batchOffset: batch.offset,
+  return { scanned: selected.length, eligibleCount, universeCount: universe.length, batchOffset: batch.offset,
     nextOffset: batch.nextOffset, rotatingCount: batch.items.length, activeSignalCount: activeContracts.length,
     items: results, completedAt: new Date().toISOString() };
 }
