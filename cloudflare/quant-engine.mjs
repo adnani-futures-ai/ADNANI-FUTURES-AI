@@ -130,9 +130,14 @@ export function scoreSignalQuality(input = {}) {
   if (news === "LOW" || news === "NONE") score += 8;
   else if (news === "HIGH" || news === "CRITICAL") reasons.push("ریسک خبری بالا یا بحرانی است");
   else reasons.push("وضعیت ریسک خبری نامشخص است");
+  const correlationRisk = input.correlationRisk;
+  if (correlationRisk === "LOW" || correlationRisk === "NONE") score += 8;
+  else if (correlationRisk === "HIGH") reasons.push("همبستگی زیاد با موقعیت هم‌جهت فعال شناسایی شد");
+  else reasons.push("ریسک همبستگی قابل ارزیابی نیست");
   const hardBlockers = [];
   if (input.falseBreakout?.detected) hardBlockers.push("FALSE_BREAKOUT");
   if (news === "HIGH" || news === "CRITICAL") hardBlockers.push("NEWS_RISK");
+  if (correlationRisk === "HIGH") hardBlockers.push("HIGH_CORRELATION");
   if (Number.isFinite(age) && age > 120) hardBlockers.push("STALE_DATA");
   if (Number.isFinite(spread) && spread > 0.15) hardBlockers.push("WIDE_SPREAD");
   if (Number.isFinite(rr) && rr < 2) hardBlockers.push("LOW_RISK_REWARD");
