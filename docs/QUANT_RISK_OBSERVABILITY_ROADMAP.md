@@ -44,7 +44,7 @@ The WATCH notification helper now counts successful deliveries separately from a
 3. **Per-symbol/per-strategy performance:** add stable strategy identifiers and breakdowns with adequate sample counts and uncertainty ranges.
 4. **Operational alerting:** add deduplicated alerts for missed cron cycles, stale market data, API degradation, repeated failures, migration mismatch and recovery.
 5. **Telegram research views:** expose read-only regime, quality rejection reasons, liquidity and correlation explanations without giving members access to admin controls.
-6. **Release:** apply the new migrations only to staging after CI passes; then verify real Telegram admin/member interactions, scan behavior and database writes before any promotion.
+6. **Release:** apply the new migrations only to staging after CI passes; then use the administrator-only `🔔 تست اعلان` button to verify a real chat-level send, verify member `/start` and subscription callbacks, inspect scan behavior and database writes before any promotion.
 
 ## Validation requirements
 
