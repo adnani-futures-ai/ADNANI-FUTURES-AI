@@ -2,6 +2,7 @@ import httpx
 
 from adnani.config import settings
 from adnani.database import Database
+from adnani.services.scanner import MarketScanner
 
 
 class TelegramControlPlane:
@@ -12,10 +13,12 @@ class TelegramControlPlane:
         token: str | None = None,
         admin_ids: set[int] | None = None,
         database: Database | None = None,
+        scanner: MarketScanner | None = None,
     ):
         self.token = settings.telegram_bot_token if token is None else token
         self.admin_ids = settings.admin_ids if admin_ids is None else admin_ids
         self.database = database or Database()
+        self.scanner = scanner or MarketScanner()
         self.base_url = f"https://api.telegram.org/bot{self.token}"
 
     async def _call(self, method: str, payload: dict) -> dict:
@@ -164,16 +167,30 @@ class TelegramControlPlane:
                 "Exchange: KuCoin Classic Futures USDT-M\n"
                 "داده: عمومی و فقط‌خواندنی\n"
                 "اجرای سفارش: غیرفعال\n"
-                "اسکن خودکار: در حال توسعه و هنوز فعال نیست.",
+                "اسکن: فهرست مراقبت چندتایم‌فریمی، بدون صدور سیگنال.",
                 markup,
             )
         elif action == "scan":
             await self.send_message(
                 chat_id,
-                "⏳ اسکن معاملاتی هنوز فعال نیست؛ استراتژی باید قبل از انتشار "
-                "سیگنال اعتبارسنجی شود.",
+                "⏳ اسکن بازار شروع شد؛ فقط نمادهای دارای گردش مالی معتبر بررسی می‌شوند.",
                 self.admin_keyboard(),
             )
+            result = await self.scanner.scan(settings.scan_max_symbols)
+            rows = ["📡 نتیجه اسکن KuCoin", f"قراردادهای بررسی‌شده: {result['scanned']}"]
+            for item in result["watchlist"][:12]:
+                trends = item.get("trend", {})
+                rows.append(
+                    f"{item['symbol']} | {item['status']} | "
+                    f"4H:{trends.get('4h', '-')} 1H:{trends.get('1h', '-')} "
+                    f"15m:{trends.get('15m', '-')}"
+                )
+            if result["unavailable"]:
+                rows.append(f"داده ناقص/ناموجود: {len(result['unavailable'])} نماد")
+            if not result["watchlist"]:
+                rows.append("مورد واجد شرایطی در فهرست مراقبت پیدا نشد.")
+            rows.append("این خروجی سیگنال ورود نیست و Entry/TP/SL صادر نمی‌کند.")
+            await self.send_message(chat_id, "\n".join(rows), self.admin_keyboard())
         elif action == "signals":
             await self.send_message(
                 chat_id,
@@ -185,6 +202,7 @@ class TelegramControlPlane:
                 chat_id,
                 f"⚙️ حداکثر ریسک برنامه‌ریزی‌شده: "
                 f"{settings.risk_per_trade_percent:g}%\n"
+                f"حداکثر نماد در هر اسکن: {settings.scan_max_symbols}\n"
                 "اجرای سفارش و تغییر لوریج وجود ندارد.",
                 self.admin_keyboard(),
             )

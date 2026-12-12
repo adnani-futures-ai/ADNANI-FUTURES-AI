@@ -4,9 +4,11 @@ from fastapi import APIRouter, HTTPException, Query
 import httpx
 
 from adnani.services.kucoin import KuCoinPublicMarketData
+from adnani.services.scanner import MarketScanner
 
 router = APIRouter(tags=["market"])
 provider = KuCoinPublicMarketData()
+scanner = MarketScanner(provider)
 
 
 @router.get("/market/contracts")
@@ -58,5 +60,13 @@ async def order_book(
 async def recent_trades(symbol: str = Query(pattern=r"^[A-Z0-9]+USDTM$")):
     try:
         return await provider.recent_trades(symbol)
+    except (ValueError, httpx.HTTPError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/market/scan")
+async def scan_market(limit: int = Query(15, ge=1, le=50)):
+    try:
+        return await scanner.scan(limit)
     except (ValueError, httpx.HTTPError) as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
