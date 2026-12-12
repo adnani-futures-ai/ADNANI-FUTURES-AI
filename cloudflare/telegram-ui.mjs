@@ -163,14 +163,19 @@ async function adminUsers(env,chat) {
 }
 async function newsRiskPanel(env,chat) {
   const row=await env.DB.prepare("SELECT state,source,checked_at,expires_at,updated_by FROM news_risk_state WHERE id=1").first();
+  const cache=await env.DB.prepare("SELECT events_json,status,fetched_at,expires_at FROM news_risk_cache WHERE id=1").first();
   const valid=!!row?.expires_at&&Date.parse(row.expires_at)>Date.now();
   const state=valid?row.state:"UNKNOWN";
-  const labels={UNKNOWN:"نامشخص / مسدود",LOW:"کم‌ریسک با تأیید مدیر",HIGH:"ریسک بالا",CRITICAL:"ریسک بحرانی"};
+  const labels={UNKNOWN:"نامشخص / مسدود",LOW:"کم‌ریسک",HIGH:"ریسک بالا",CRITICAL:"ریسک بحرانی"};
+  let upcoming=[];
+  try{upcoming=JSON.parse(cache?.events_json||"[]").filter(e=>Date.parse(e.timestamp)>=Date.now()-30*60_000).sort((a,b)=>Date.parse(a.timestamp)-Date.parse(b.timestamp)).slice(0,3);}catch{upcoming=[];}
+  const eventText=upcoming.length?"\nرویدادهای مهم بعدی:\n"+upcoming.map(e=>"• "+e.name+" | "+e.timestamp+" | "+(e.country||"")).join("\n"):"";
   return send(env,chat,"📰 کنترل ریسک خبری\nوضعیت فعلی: "+(labels[state]||state)+
     "\nمنبع: "+(row?.source||"ثبت نشده")+
     "\nآخرین بررسی: "+(row?.checked_at||"ثبت نشده")+
     "\nاعتبار تا: "+(valid?row.expires_at:"منقضی / نامشخص")+
-    "\n\nاین کنترل دستی است، نه فید خودکار اخبار. فقط پس از بررسی تقویم اقتصادی و اخبار معتبر، وضعیت کم‌ریسک را انتخاب کنید. وضعیت کم‌ریسک پس از ۳۰ دقیقه منقضی می‌شود؛ وضعیت نامشخص مانع صدور سیگنال جدید است.",{
+    eventText+
+    "\n\nمنبع تقویم اقتصادی خودکار در صورت تنظیم Secret مربوطه فعال می‌شود. در نبود منبع معتبر، وضعیت نامشخص می‌ماند و سیگنال جدید صادر نمی‌شود. انتخاب دستی مدیر فقط موقت است: کم‌ریسک ۳۰ دقیقه و ریسک بالا/بحرانی ۶۰ دقیقه.",{
       inline_keyboard:[
         [{text:"🟢 کم‌ریسک، ۳۰ دقیقه",callback_data:"newsrisk_set:LOW"}],
         [{text:"🟠 ریسک بالا، ۶۰ دقیقه",callback_data:"newsrisk_set:HIGH"}],
