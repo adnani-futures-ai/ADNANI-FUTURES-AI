@@ -128,8 +128,10 @@ jobs:
                   raise SystemExit(f"Health check failed: {key}={actual!r}, expected {expected!r}")
 
           scan = data.get("lastScan")
-          if not isinstance(scan, dict) or scan.get("status") != "COMPLETED":
-              raise SystemExit("Health check failed: no completed scheduled scan is recorded")
+          if not isinstance(scan, dict) or scan.get("status") not in {"COMPLETED", "COMPLETED_WITH_GAPS"}:
+              raise SystemExit("Health check failed: no recent scheduled scan batch is recorded")
+          if int(scan.get("scanned_count", 0)) < 1 or int(scan.get("eligible_count", 0)) < 61:
+              raise SystemExit("Health check failed: scan batch or eligible KuCoin universe is too small")
 
           completed = datetime.fromisoformat(scan["completed_at"].replace("Z", "+00:00"))
           age_seconds = (datetime.now(timezone.utc) - completed).total_seconds()
