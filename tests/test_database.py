@@ -148,3 +148,20 @@ def test_backtest_runs_are_persisted_and_listed(tmp_path):
     history = db.get_recent_backtests(2)
     assert [item["symbol"] for item in history] == ["ETHUSDTM", "XBTUSDTM"]
     assert history[0]["net_return_pct"] == -0.5
+
+def test_scanner_notification_state_persists_until_delivery(tmp_path):
+    db = Database(tmp_path / "notification-state.sqlite3")
+    db.initialize()
+    assert db.get_scanner_notification_state() == {}
+    watch = {"XBTUSDTM": "WATCH_LONG", "ETHUSDTM": "WATCH_SHORT"}
+    db.set_scanner_notification_state(watch)
+    assert db.get_scanner_notification_state() == watch
+    db.set_scanner_notification_state({})
+    assert db.get_scanner_notification_state() == {}
+
+
+def test_scanner_notification_state_rejects_invalid_status(tmp_path):
+    db = Database(tmp_path / "notification-invalid.sqlite3")
+    db.initialize()
+    with pytest.raises(ValueError):
+        db.set_scanner_notification_state({"XBTUSDTM": "NO_CONFLUENCE"})
