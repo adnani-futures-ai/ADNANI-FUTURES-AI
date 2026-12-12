@@ -92,3 +92,37 @@ def test_subscription_defaults_to_thirty_days(tmp_path):
     expiry = datetime.fromisoformat(db.get_user(444)["subscription_expires_at"])
     remaining = expiry - before
     assert timedelta(days=29, hours=23) < remaining <= timedelta(days=30, seconds=1)
+
+def test_scan_runs_are_persisted_with_summary_and_payload(tmp_path):
+    db = Database(tmp_path / "scans.sqlite3")
+    db.initialize()
+    first_id = db.save_scan_run({
+        "status": "COMPLETED",
+        "scanned": 3,
+        "watchlist": [
+            {"symbol": "XBTUSDTM", "status": "WATCH_LONG"},
+            {"symbol": "ETHUSDTM", "status": "NO_CONFLUENCE"},
+        ],
+        "unavailable": [{"symbol": "SOLUSDTM"}],
+    })
+    second_id = db.save_scan_run({
+        "status": "COMPLETED",
+        "scanned": 1,
+        "watchlist": [],
+        "unavailable": [],
+    })
+    assert second_id > first_id
+    latest = db.get_latest_scan()
+    assert latest["id"] == second_id
+    assert latest["payload"]["scanned"] == 1
+    history = db.get_recent_scans(2)
+    assert [item["id"] for item in history] == [second_id, first_id]
+    assert history[1]["watch_count"] == 1
+    assert history[1]["unavailable_count"] == 1
+
+
+def test_scan_history_rejects_invalid_limit(tmp_path):
+    db = Database(tmp_path / "scan-limit.sqlite3")
+    db.initialize()
+    with pytest.raises(ValueError):
+        db.get_recent_scans(0)
