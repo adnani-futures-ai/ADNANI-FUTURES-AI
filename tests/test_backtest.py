@@ -131,6 +131,15 @@ def test_backtest_rejects_missing_candle_intervals():
         run_backtest(candles, fee_bps=6, expected_interval_ms=3_600_000)
 
 
+def test_ema_series_uses_exponential_smoothing():
+    from adnani.engine.backtest import _ema_series
+
+    values = [1.0, 2.0, 3.0, 4.0, 5.0]
+    result = _ema_series(values, 3)
+    assert result[:2] == [None, None]
+    assert result[2:] == pytest.approx([2.0, 3.0, 4.0])
+
+
 def test_backtest_rejects_invalid_candles():
     candles = _uptrend_candles()
     candles[10]["high"] = 1
