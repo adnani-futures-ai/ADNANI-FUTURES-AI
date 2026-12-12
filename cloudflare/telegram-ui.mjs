@@ -107,6 +107,15 @@ function userKeyboard(features) {
   if(!features.has("signals")) rows[2]=[];
   return {keyboard:rows.filter(x=>x.length),resize_keyboard:true,is_persistent:true};
 }
+export async function notifySignalSubscribers(env,text) {
+  const r=await env.DB.prepare("SELECT DISTINCT u.chat_id FROM bot_users u JOIN user_subscriptions s ON s.telegram_user_id=u.telegram_user_id JOIN subscription_plans p ON p.id=s.plan_id WHERE u.status='ACTIVE' AND s.status='ACTIVE' AND s.expires_at>? AND p.features_json LIKE '%signals%'").bind(now()).all();
+  let delivered=0;
+  for(const u of r.results||[]) {
+    try { await send(env,u.chat_id,text); delivered++; }
+    catch(error) { console.error("Subscriber signal notification failed"); }
+    if(delivered>0&&delivered%20===0) await new Promise(resolve=>setTimeout(resolve,1000));
+  }
+}
 export async function notifyWatchSubscribers(env,text) {
   const r=await env.DB.prepare("SELECT DISTINCT u.chat_id FROM bot_users u JOIN user_subscriptions s ON s.telegram_user_id=u.telegram_user_id JOIN subscription_plans p ON p.id=s.plan_id WHERE u.status='ACTIVE' AND s.status='ACTIVE' AND s.expires_at>? AND p.features_json LIKE '%watch_alerts%'").bind(now()).all();
   let delivered=0;
@@ -216,7 +225,7 @@ async function signalList(env,chat,filter,page=0) {
   const where=filter==="ALL"?" WHERE status<>'MONITORING'":
     ["MONITORING","PENDING","STARTED","FINISHED"].includes(filter)?" WHERE status=?":
     ["SUCCESS","FAILED"].includes(filter)?" WHERE status='FINISHED' AND outcome=?":" WHERE 1=0";
-  let sql="SELECT id,symbol,direction,status,outcome,entry_price,stop_loss,take_profit_1,exit_price,realized_r,created_at,updated_at FROM signal_events"+where;
+  let sql="SELECT id,symbol,direction,status,outcome,entry_price,stop_loss,take_profit_1,leverage,exit_price,realized_r,reason,created_at,updated_at FROM signal_events"+where;
   const binds=[];
   if(["MONITORING","PENDING","STARTED","FINISHED"].includes(filter)) binds.push(filter);
   else if(filter==="SUCCESS"||filter==="FAILED") binds.push(filter);
@@ -226,14 +235,26 @@ async function signalList(env,chat,filter,page=0) {
   sql+=" ORDER BY created_at DESC LIMIT ? OFFSET ?";
   const r=await env.DB.prepare(sql).bind(...binds,pageSize,current*pageSize).all();
   const items=r.results||[];
+  const reasonLabels={
+    invalidated_before_entry:"شرایط ورود پیش از فعال‌شدن از بین رفت",
+    market_reversal_after_entry:"بازگشت تأییدشده ساختار بازار پس از ورود",
+    market_structure_invalidated_after_entry:"ساختار بازار پس از ورود بی‌اعتبار شد",
+    stop_loss_hit:"حد ضرر فعال شد",
+    take_profit_1_hit:"حد سود فعال شد",
+    confluence_lost_before_issue:"هم‌جهتی تایم‌فریم‌ها از بین رفت پیش از صدور"
+  };
   const lines=items.map(x=>{
-    return "#"+x.id+" | "+x.symbol+" | "+x.direction+
-      "\nوضعیت: "+(labels[x.status]||x.status)+
-      (x.outcome?" | "+(x.outcome==="SUCCESS"?"موفق":x.outcome==="FAILED"?"ناموفق":"خنثی"):"")+
-      "\nورود: "+(x.entry_price??"—")+" | حدضرر: "+(x.stop_loss??"—")+
-      " | هدف اول: "+(x.take_profit_1??"—")+
-      (x.exit_price!=null?"\nخروج: "+x.exit_price:"")+
+    const direction=x.direction==="LONG"?"🟢 ▲ LONG":"🔴 ▼ SHORT";
+    return "#"+x.id+" | "+x.symbol+
+      "\n"+direction+" | "+(labels[x.status]||x.status)+
+      (x.outcome?" | "+(x.outcome==="SUCCESS"?"موفق":x.outcome==="FAILED"?"ناموفق":"بی‌اعتبار/خنثی"):"")+
+      "\nEnter: "+(x.entry_price??"—")+
+      "\nStop: "+(x.stop_loss??"—")+
+      "\nTake profit: "+(x.take_profit_1??"—")+
+      "\nLeverage: "+(x.leverage??3)+"x"+
+      (x.exit_price!=null?"\nقیمت خروج/ابطال: "+x.exit_price:"")+
       (x.realized_r!=null?" | نتیجه: "+Number(x.realized_r).toFixed(2)+"R":"")+
+      (x.status==="FINISHED"?"\nعلت پایان: "+(reasonLabels[x.reason]||x.reason||"ثبت نشده"):"")+
       "\nثبت: "+x.created_at+"\nآخرین بررسی قیمت: "+x.updated_at;
   });
   const nav=[];
