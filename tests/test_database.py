@@ -266,3 +266,60 @@ def test_invalid_or_non_live_candidates_are_not_recorded(tmp_path):
     invalid = _research_scan(entry=95.0, stop=100.0, target=110.0)
     db.save_scan_run(invalid)
     assert db.get_recent_signal_candidates() == []
+
+
+def test_paper_candidate_requires_entry_touch_and_records_take_profit(tmp_path):
+    db = Database(tmp_path / "paper-lifecycle.sqlite3")
+    db.initialize()
+    db.save_scan_run(_research_scan())
+    candidate = db.get_recent_signal_candidates()[0]
+
+    assert db.record_candidate_entry_touch("XBTUSDTM", 99.0) == 0
+    assert db.get_recent_signal_candidates()[0]["status"] == "CANDIDATE_NOT_LIVE"
+    assert db.record_candidate_entry_touch("XBTUSDTM", 100.0) == 1
+    assert db.get_recent_signal_candidates()[0]["status"] == "PAPER_ENTRY_TOUCHED"
+
+    candle_time = int((_utc_now() + timedelta(minutes=30)).timestamp() * 1000)
+    status = db.evaluate_paper_candidate_candle(
+        candidate["id"],
+        {"timestamp": candle_time, "high": 110.0, "low": 101.0},
+    )
+    assert status == "PAPER_TP_HIT"
+    events = db.get_signal_candidate_events(candidate["id"])
+    assert [event["event_type"] for event in events] == [
+        "ISSUED", "PAPER_ENTRY_TOUCHED", "PAPER_TP_HIT"
+    ]
+
+
+def test_paper_candidate_marks_same_candle_stop_and_target_as_ambiguous(tmp_path):
+    db = Database(tmp_path / "paper-ambiguous.sqlite3")
+    db.initialize()
+    db.save_scan_run(_research_scan())
+    candidate = db.get_recent_signal_candidates()[0]
+    db.record_candidate_entry_touch("XBTUSDTM", 100.0)
+
+    candle_time = int((_utc_now() + timedelta(minutes=30)).timestamp() * 1000)
+    status = db.evaluate_paper_candidate_candle(
+        candidate["id"],
+        {"timestamp": candle_time, "high": 110.0, "low": 94.0},
+    )
+    assert status == "PAPER_AMBIGUOUS"
+    assert db.evaluate_paper_candidate_candle(
+        candidate["id"],
+        {"timestamp": candle_time + 900_000, "high": 111.0, "low": 93.0},
+    ) == "PAPER_AMBIGUOUS"
+
+
+def test_paper_candidate_ignores_candle_that_started_before_entry(tmp_path):
+    db = Database(tmp_path / "paper-candle-order.sqlite3")
+    db.initialize()
+    db.save_scan_run(_research_scan())
+    candidate = db.get_recent_signal_candidates()[0]
+    db.record_candidate_entry_touch("XBTUSDTM", 100.0)
+
+    candle_time = int((_utc_now() - timedelta(minutes=5)).timestamp() * 1000)
+    status = db.evaluate_paper_candidate_candle(
+        candidate["id"],
+        {"timestamp": candle_time, "high": 111.0, "low": 94.0},
+    )
+    assert status == "PAPER_ENTRY_TOUCHED"
