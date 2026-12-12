@@ -21,7 +21,7 @@ The scanner can run without Telegram credentials. To enable the Telegram command
 4. Send the bot this one-time command: `/claim YOUR_ONE_TIME_SETUP_CODE`. The first successful claim is stored in the isolated D1 database and becomes the administrator. No Telegram user ID needs to be shared in chat.
 5. Send `/help` to view the supported commands.
 
-The one-time setup code is supplied separately to the project owner. The claim command is disabled after an administrator has been registered.
+Only the configured numeric Telegram user ID is authorized. The bot token remains a Cloudflare Secret and must never be committed or pasted into a chat.
 
 ## Commands
 
