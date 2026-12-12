@@ -364,3 +364,25 @@ async def test_subscriber_can_view_research_candidates_from_latest_scan(tmp_path
     assert "Stop: 95.0" in reply
     assert "Take: 109.0" in reply
     assert "تأییدنشده" in reply
+
+
+@pytest.mark.asyncio
+async def test_subscriber_can_view_paper_performance_without_admin_access(tmp_path):
+    db = Database(tmp_path / "paper-performance-telegram.sqlite3")
+    db.initialize()
+    db.set_user_access(123, 999, active=True, subscribed=True)
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
+    bot.send_message = AsyncMock()
+
+    await bot.handle_update({
+        "message": {
+            "from": {"id": 999},
+            "chat": {"id": 999},
+            "text": "/performance",
+        }
+    })
+
+    reply = bot.send_message.await_args.args[1]
+    assert "عملکرد معاملات فرضی" in reply
+    assert "هنوز داده کافی نیست" in reply
+    assert "سود دلاری نیست" in reply
