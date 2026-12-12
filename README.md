@@ -24,7 +24,7 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 - The backtest now simulates the same structure trigger as its primary strategy and retains EMA 8/34 only as a comparison baseline.
 
 ## Prototype backtest
-- API: `GET /api/v1/backtest/run?symbol=XBTUSDTM&interval=1h&limit=500`.
+- API: `GET /api/v1/backtest/run?symbol=XBTUSDTM&limit=500`.
 - Uses each KuCoin contract's taker fee, multiplier, lot size, leverage ceiling, risk limit and market-order quantity cap.
 - Uses historical public funding rates. Funding cashflows are estimated from the last fully completed candle close before settlement, not exact historical mark prices.
 - Uses configurable slippage and caps planned risk at the configured maximum (1% default).
