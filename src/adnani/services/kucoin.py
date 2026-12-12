@@ -190,8 +190,11 @@ class KuCoinPublicMarketData:
 
         raw_rows = []
         cursor = start_ms
+        # KuCoin Futures returns at most 200 candles per request. Keep a
+        # margin below that cap so pagination remains deterministic.
+        page_size = 180
         while cursor < end_ms:
-            page_end = min(end_ms, cursor + 60 * interval_ms)
+            page_end = min(end_ms, cursor + page_size * interval_ms)
             params = {
                 "symbol": symbol,
                 "granularity": INTERVAL_MINUTES[interval],
