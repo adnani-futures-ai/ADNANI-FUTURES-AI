@@ -158,7 +158,9 @@ def run_backtest(
             stop_hit = lows[cursor] <= stop if direction == 1 else highs[cursor] >= stop
             target_hit = highs[cursor] >= target if direction == 1 else lows[cursor] <= target
             if stop_hit:
-                exit_index, raw_exit, exit_reason = cursor, stop, "STOP_LOSS"
+                candle_open = float(candles[cursor]["open"])
+                raw_exit = min(stop, candle_open) if direction == 1 else max(stop, candle_open)
+                exit_index, exit_reason = cursor, "STOP_LOSS"
                 break
             if target_hit:
                 exit_index, raw_exit, exit_reason = cursor, target, "TAKE_PROFIT"
@@ -215,7 +217,8 @@ def run_backtest(
         funding_pnl = quantity * funding_per_contract
         total_fees = entry_fee + exit_fee
         net_pnl = gross_pnl - total_fees + funding_pnl
-        r_multiple = net_pnl / risk_cash if risk_cash else 0.0
+        planned_risk = loss_per_contract * quantity
+        r_multiple = net_pnl / planned_risk if planned_risk else 0.0
         equity_before = equity
         notional = quantity * contract_multiplier * entry
         actual_leverage = notional / equity_before
@@ -239,6 +242,10 @@ def run_backtest(
             "notional_usdt": round(notional, 8),
             "actual_leverage": round(actual_leverage, 6),
             "fees_paid": round(total_fees, 8),
+            "planned_stop_risk_usdt": round(planned_risk, 8),
+            "risk_budget_utilization_pct": round(
+                planned_risk / risk_cash * 100, 6
+            ) if risk_cash else 0.0,
             "funding_cashflow": round(funding_pnl, 8),
             "funding_events": len(trade_funding),
             "net_pnl": round(net_pnl, 8),

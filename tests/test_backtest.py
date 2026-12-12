@@ -138,3 +138,48 @@ def test_backtest_rejects_invalid_funding_history():
             fee_bps=6,
             funding_history=[{"timestamp": 1, "funding_rate": 0.001}],
         )
+
+
+
+def test_r_multiple_uses_actual_position_risk_after_quantity_caps():
+    result = run_backtest(
+        _uptrend_candles(),
+        fee_bps=6,
+        contract_multiplier=0.001,
+        max_leverage=1,
+        max_contracts=2,
+    )
+    trade = result["trade_history"][0]
+    assert trade["planned_stop_risk_usdt"] > 0
+    assert trade["risk_budget_utilization_pct"] < 100
+    expected_r = trade["net_pnl"] / trade["planned_stop_risk_usdt"]
+    assert trade["return_r"] == pytest.approx(expected_r)
+
+
+def test_stop_exit_accounts_for_gap_beyond_stop():
+    candles = _uptrend_candles()
+    initial = run_backtest(
+        candles,
+        fee_bps=0,
+        slippage_bps=0,
+        contract_multiplier=0.001,
+        max_holding_bars=10,
+    )
+    trade = initial["trade_history"][0]
+    entry_index = next(
+        index for index, candle in enumerate(candles)
+        if candle["timestamp"] == trade["entry_timestamp"]
+    )
+    candles[entry_index + 2]["open"] = trade["stop_loss"] - 5
+    candles[entry_index + 2]["low"] = trade["stop_loss"] - 6
+    candles[entry_index + 2]["high"] = candles[entry_index + 2]["open"] + 1
+    result = run_backtest(
+        candles,
+        fee_bps=0,
+        slippage_bps=0,
+        contract_multiplier=0.001,
+        max_holding_bars=10,
+    )
+    stop_trade = result["trade_history"][0]
+    assert stop_trade["exit_reason"] == "STOP_LOSS"
+    assert stop_trade["exit_price"] < stop_trade["stop_loss"]
