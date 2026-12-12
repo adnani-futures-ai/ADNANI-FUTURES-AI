@@ -10,7 +10,11 @@ from adnani.services.kucoin import KuCoinPublicMarketData
 
 router = APIRouter(tags=["backtest"])
 provider = KuCoinPublicMarketData()
-INTERVAL_MS = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000}
+BASE_INTERVAL_MS = 900_000
+HIGHER_TIMEFRAMES = {
+    "1h": {"interval_ms": 3_600_000},
+    "4h": {"interval_ms": 14_400_000},
+}
 
 
 def _summary(result: dict) -> dict:
@@ -25,14 +29,15 @@ def _summary(result: dict) -> dict:
 @router.get("/backtest/run")
 async def run_symbol_backtest(
     symbol: str = Query(pattern=r"^[A-Z0-9]+USDTM$"),
-    interval: str = Query("1h", pattern=r"^(15m|1h|4h)$"),
     limit: int = Query(500, ge=300, le=500),
     slippage_bps: float = Query(2.0, ge=0, le=100),
 ):
     try:
-        contracts, candles = await asyncio.gather(
+        contracts, base_candles, candles_1h, candles_4h = await asyncio.gather(
             provider.active_contracts(),
-            provider.candles(symbol, interval, limit),
+            provider.candles(symbol, "15m", limit),
+            provider.candles(symbol, "1h", 500),
+            provider.candles(symbol, "4h", 500),
         )
         contract = next((item for item in contracts if item.get("symbol") == symbol), None)
         if contract is None:
@@ -66,12 +71,22 @@ async def run_symbol_backtest(
 
         funding = await provider.funding_history(
             symbol,
-            candles[0]["timestamp"],
-            candles[-1]["timestamp"],
+            base_candles[0]["timestamp"],
+            base_candles[-1]["timestamp"],
         )
         if not funding:
             raise ValueError("No historical public funding records for selected candle window")
 
+        higher = {
+            "1h": {
+                "candles": candles_1h,
+                "interval_ms": HIGHER_TIMEFRAMES["1h"]["interval_ms"],
+            },
+            "4h": {
+                "candles": candles_4h,
+                "interval_ms": HIGHER_TIMEFRAMES["4h"]["interval_ms"],
+            },
+        }
         parameters = {
             "fee_bps": fee_rate * 10_000,
             "slippage_bps": slippage_bps,
@@ -79,26 +94,33 @@ async def run_symbol_backtest(
             "contract_multiplier": multiplier,
             "lot_size": lot_size,
             "max_leverage": min(contract_max_leverage, settings.max_backtest_leverage),
-            "expected_interval_ms": INTERVAL_MS[interval],
+            "expected_interval_ms": BASE_INTERVAL_MS,
             "max_position_notional": max_position_notional,
             "max_contracts": max_contracts,
         }
+        full_mtf = run_backtest(
+            base_candles,
+            funding_history=funding,
+            strategy="multi_timeframe_structure",
+            higher_timeframes=higher,
+            **parameters,
+        )
         full_structure = run_backtest(
-            candles,
+            base_candles,
             funding_history=funding,
             strategy="price_structure",
             **parameters,
         )
         full_ema = run_backtest(
-            candles,
+            base_candles,
             funding_history=funding,
             strategy="ema_baseline",
             **parameters,
         )
 
-        split_index = int(len(candles) * 0.7)
-        training_candles = candles[:split_index]
-        test_candles = candles[split_index - 60:]
+        split_index = int(len(base_candles) * 0.7)
+        training_candles = base_candles[:split_index]
+        test_candles = base_candles[split_index - 60:]
         training_funding = [
             item for item in funding
             if training_candles[0]["timestamp"] <= item["timestamp"]
@@ -112,26 +134,41 @@ async def run_symbol_backtest(
         if not training_funding or not test_funding:
             raise ValueError("Funding history does not cover both chronological test windows")
 
-        structure_in = run_backtest(
+        in_mtf = run_backtest(
+            training_candles,
+            funding_history=training_funding,
+            strategy="multi_timeframe_structure",
+            higher_timeframes=higher,
+            **parameters,
+        )
+        out_mtf = run_backtest(
+            test_candles,
+            funding_history=test_funding,
+            start_index=60,
+            strategy="multi_timeframe_structure",
+            higher_timeframes=higher,
+            **parameters,
+        )
+        in_structure = run_backtest(
             training_candles,
             funding_history=training_funding,
             strategy="price_structure",
             **parameters,
         )
-        structure_out = run_backtest(
+        out_structure = run_backtest(
             test_candles,
             funding_history=test_funding,
             start_index=60,
             strategy="price_structure",
             **parameters,
         )
-        ema_in = run_backtest(
+        in_ema = run_backtest(
             training_candles,
             funding_history=training_funding,
             strategy="ema_baseline",
             **parameters,
         )
-        ema_out = run_backtest(
+        out_ema = run_backtest(
             test_candles,
             funding_history=test_funding,
             start_index=60,
@@ -140,24 +177,30 @@ async def run_symbol_backtest(
         )
         return {
             "symbol": symbol,
-            "interval": interval,
+            "base_timeframe": "15m",
+            "higher_timeframes": ["1h", "4h"],
             "fee_source": "KuCoin active-contract takerFeeRate",
             "funding_source": "KuCoin public funding history",
-            **full_structure,
+            **full_mtf,
             "chronological_holdout": {
                 "split": "70% earlier candles / 30% later candles",
-                "split_timestamp": candles[split_index]["timestamp"],
+                "split_timestamp": base_candles[split_index]["timestamp"],
                 "warmup_bars_for_out_of_sample": 60,
                 "parameters_changed_after_split": False,
-                "price_structure": {
+                "multi_timeframe_structure": {
+                    "full_sample": _summary(full_mtf),
+                    "in_sample": _summary(in_mtf),
+                    "out_of_sample": _summary(out_mtf),
+                },
+                "single_timeframe_structure": {
                     "full_sample": _summary(full_structure),
-                    "in_sample": _summary(structure_in),
-                    "out_of_sample": _summary(structure_out),
+                    "in_sample": _summary(in_structure),
+                    "out_of_sample": _summary(out_structure),
                 },
                 "ema_baseline_comparator": {
                     "full_sample": _summary(full_ema),
-                    "in_sample": _summary(ema_in),
-                    "out_of_sample": _summary(ema_out),
+                    "in_sample": _summary(in_ema),
+                    "out_of_sample": _summary(out_ema),
                 },
                 "warning": (
                     "Fixed-parameter chronological holdout only; it is not a walk-forward "
