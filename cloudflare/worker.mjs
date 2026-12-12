@@ -475,7 +475,7 @@ async function scanMarket(env = {}, offset = 0) {
     if (!item || item.status === "DATA_UNAVAILABLE" || !item.marketContext) continue;
     const direction = item.status === "WATCH_LONG" ? "LONG" : item.status === "WATCH_SHORT" ? "SHORT" : null;
     if (!direction) continue;
-    let correlationRisk = activeRows.length ? "LOW" : "NONE";
+    let correlationRisk = (activeRows.results || []).length ? "LOW" : "NONE";
     let maxCorrelation = null;
     let correlatedSymbol = null;
     let correlationUnknown = false;
