@@ -42,15 +42,17 @@ async def run_scanner_worker() -> None:
     database.initialize()
     scanner = MarketScanner()
     bot = TelegramControlPlane(database=database, scanner=scanner)
-    print(
-        "ADNANI scheduled scanner started: "
-        f"every {settings.scan_interval_seconds} seconds, "
-        f"up to {settings.scan_max_symbols} contracts."
-    )
+    print("ADNANI scheduled scanner started.")
 
     while True:
+        scan_limit = database.get_runtime_setting(
+            "scan_max_symbols", settings.scan_max_symbols
+        )
+        scan_interval = database.get_runtime_setting(
+            "scan_interval_seconds", settings.scan_interval_seconds
+        )
         try:
-            result = await scanner.scan(settings.scan_max_symbols)
+            result = await scanner.scan(scan_limit)
         except Exception as exc:
             result = {
                 "status": "ERROR",
@@ -89,7 +91,7 @@ async def run_scanner_worker() -> None:
             f"scanned={result.get('scanned', 0)} | "
             f"watch_changes={len(changes)}"
         )
-        await asyncio.sleep(settings.scan_interval_seconds)
+        await asyncio.sleep(scan_interval)
 
 
 if __name__ == "__main__":
