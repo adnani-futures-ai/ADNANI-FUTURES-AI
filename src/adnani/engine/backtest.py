@@ -68,6 +68,7 @@ def run_backtest(
     lot_size: float = 1.0,
     max_leverage: float = 20.0,
     funding_history: list[dict] | None = None,
+    expected_interval_ms: int | None = None,
 ) -> dict:
     """Research baseline using linear USDT-M contract multipliers and historical funding."""
     timestamps, highs, lows, closes = _validate_candles(candles)
@@ -91,13 +92,17 @@ def run_backtest(
     if contract_multiplier <= 0 or lot_size <= 0 or not 1 <= max_leverage <= 125:
         raise ValueError("Invalid contract multiplier, lot size or leverage cap")
 
-    funding = _normalize_funding(funding_history, timestamps)
-    candle_interval_ms = int(median(
-        b - a for a, b in zip(timestamps, timestamps[1:])
-    ))
+    intervals = [b - a for a, b in zip(timestamps, timestamps[1:])]
+    candle_interval_ms = int(median(intervals))
     if candle_interval_ms <= 0:
         raise ValueError("Invalid candle interval for funding alignment")
+    if expected_interval_ms is not None:
+        if expected_interval_ms <= 0 or any(
+            gap > expected_interval_ms * 1.5 for gap in intervals
+        ):
+            raise ValueError("Candle history has missing intervals; backtest rejected")
 
+    funding = _normalize_funding(funding_history, timestamps)
     fee_rate = fee_bps / 10_000
     slip_rate = slippage_bps / 10_000
     equity = initial_equity
@@ -263,7 +268,7 @@ def run_backtest(
         ),
         "intrabar_policy": (
             "Stop is assumed first if stop and target are both touched in one candle; "
-            "funding events within the exit candle are excluded because intrabar order is unknown."
+            "funding events inside the exit candle are excluded because intrabar order is unknown."
         ),
         "validation_warning": (
             "Prototype baseline only. No walk-forward split, out-of-sample test "

@@ -3,12 +3,12 @@ import pytest
 from adnani.engine.backtest import run_backtest
 
 
-def _uptrend_candles(count=180):
+def _uptrend_candles(count=180, interval_ms=3_600_000):
     rows = []
     for index in range(count):
         close = 100 + index * 0.2
         rows.append({
-            "timestamp": 1_700_000_000_000 + index * 3_600_000,
+            "timestamp": 1_700_000_000_000 + index * interval_ms,
             "open": close - 0.05,
             "high": close + 0.5,
             "low": close - 0.5,
@@ -95,6 +95,13 @@ def test_funding_is_included_in_stop_risk_sizing():
     assert stop_trade["exit_reason"] == "STOP_LOSS"
     assert stop_trade["funding_cashflow"] < 0
     assert stop_trade["return_r"] >= -1.0001
+
+
+def test_backtest_rejects_missing_candle_intervals():
+    candles = _uptrend_candles()
+    candles[80]["timestamp"] += 3_600_000
+    with pytest.raises(ValueError, match="missing intervals"):
+        run_backtest(candles, fee_bps=6, expected_interval_ms=3_600_000)
 
 
 def test_backtest_rejects_invalid_candles():
