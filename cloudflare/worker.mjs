@@ -266,6 +266,10 @@ async function command(update, env) {
   const parts = message.text.trim().split(/\s+/);
   const cmd = parts[0].split("@")[0].toLowerCase();
   if (cmd === "/claim") {
+    if (message.chat?.type !== "private") {
+      await telegram(env, "sendMessage", { chat_id: chatId, text: "ثبت مدیر فقط در گفت‌وگوی خصوصی با ربات مجاز است." });
+      return;
+    }
     const existing = await env.DB.prepare("SELECT COUNT(*) AS count FROM bot_admins").first();
     if (Number(existing?.count || 0) > 0) {
       await telegram(env, "sendMessage", { chat_id: chatId, text: "مدیر سامانه قبلاً ثبت شده است." });
