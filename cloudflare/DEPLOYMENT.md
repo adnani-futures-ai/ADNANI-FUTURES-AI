@@ -22,7 +22,7 @@ The market scanner and D1 history work without Telegram credentials. Telegram is
 5. Open the bot in Telegram and send `/start`. The sender's numeric ID must match `ADMIN_TELEGRAM_IDS`. The private chat ID is then saved in the dedicated D1 `bot_admins` table.
 6. Send `/help`, then test `/status` and `/scan`. Verify that the bot replies before treating Telegram as operational.
 
-The webhook checks Telegram's `X-Telegram-Bot-Api-Secret-Token` header against the Cloudflare Secret `WEBHOOK_SECRET`. Do not expose this secret. The bot does not support the old `/claim` setup flow. The legacy `ADMIN_SETUP_CODE` secret is not used by the current Worker code and must not be treated as an activation credential.
+The webhook checks Telegram's `X-Telegram-Bot-Api-Secret-Token` header against the Cloudflare Secret `WEBHOOK_SECRET`. Do not expose this secret. The bot does not support the old `/claim` setup flow. The obsolete `ADMIN_SETUP_CODE` secret has been removed from the staging Worker and must not be recreated.
 
 ## Commands
 
