@@ -309,32 +309,15 @@ async function command(update, env) {
   const senderId = String(message.from.id);
   const parts = message.text.trim().split(/\s+/);
   const cmd = parts[0].split("@")[0].toLowerCase();
-  if (cmd === "/claim") {
-    if (message.chat?.type !== "private") {
-      await telegram(env, "sendMessage", { chat_id: chatId, text: "ثبت مدیر فقط در گفت‌وگوی خصوصی با ربات مجاز است." });
-      return;
-    }
-    const existing = await env.DB.prepare("SELECT COUNT(*) AS count FROM bot_admins").first();
-    if (Number(existing?.count || 0) > 0) {
-      await telegram(env, "sendMessage", { chat_id: chatId, text: "مدیر سامانه قبلاً ثبت شده است." });
-      return;
-    }
-    if (!env.ADMIN_SETUP_CODE || parts.length !== 2 || parts[1] !== env.ADMIN_SETUP_CODE) {
-      await telegram(env, "sendMessage", { chat_id: chatId, text: "کد فعال‌سازی نامعتبر است." });
-      return;
-    }
-    await env.DB.prepare(
-      "INSERT INTO bot_admins (telegram_user_id, chat_id, claimed_at) VALUES (?, ?, ?)"
-    ).bind(senderId, chatId, new Date().toISOString()).run();
-    await telegram(env, "sendMessage", {
-      chat_id: chatId,
-      text: "دسترسی مدیر با موفقیت فعال شد. برای راهنما /help را بفرستید.",
-    });
+
+  if (!(await registeredAdmin(env, senderId))) {
+    await telegram(env, "sendMessage", { chat_id: chatId, text: "دسترسی مجاز نیست. شناسه عددی مدیر باید در تنظیمات Worker ثبت شود." });
     return;
   }
-  if (!(await registeredAdmin(env, senderId))) {
-    await telegram(env, "sendMessage", { chat_id: chatId, text: "دسترسی مجاز نیست. مدیر اصلی باید ابتدا /claim را اجرا کند." });
-    return;
+  if (adminIds(env).has(senderId)) {
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO bot_admins (telegram_user_id, chat_id, claimed_at) VALUES (?, ?, ?)"
+    ).bind(senderId, chatId, new Date().toISOString()).run();
   }
   if (cmd === "/start" || cmd === "/help") {
     await telegram(env, "sendMessage", {
