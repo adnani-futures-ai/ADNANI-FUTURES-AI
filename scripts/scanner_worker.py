@@ -48,15 +48,17 @@ async def run_scanner_worker() -> None:
         previous_watch = _watch_map(previous["payload"] if previous else None)
         current_watch = _watch_map(result)
         changed_symbols = sorted(set(previous_watch) | set(current_watch))
-        changes = [
-            (symbol, previous_watch.get(symbol), current_watch.get(symbol))
-            for symbol in changed_symbols
-            if previous_watch.get(symbol) != current_watch.get(symbol)
-        ]
-        changes = [
-            item for item in changes
-            if item[1] is not None or item[2] is not None
-        ]
+        changes = []
+        if result.get("status") == "COMPLETED":
+            changes = [
+                (symbol, previous_watch.get(symbol), current_watch.get(symbol))
+                for symbol in changed_symbols
+                if previous_watch.get(symbol) != current_watch.get(symbol)
+            ]
+            changes = [
+                item for item in changes
+                if item[1] is not None or item[2] is not None
+            ]
 
         if changes and settings.admin_ids:
             lines = [
