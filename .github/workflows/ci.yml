@@ -71,6 +71,47 @@ jobs:
           fi
           exit "$result"
 
+  staging_health:
+    name: External Cloudflare staging health
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify deployed Worker, D1 and recent scheduled scan
+        env:
+          HEALTH_URL: https://adnani-kucoin-staging.tir140412.workers.dev/health
+        run: |
+          curl --fail --silent --show-error --retry 3 --retry-delay 2 --max-time 15 "$HEALTH_URL" -o health.json
+          python - <<'PY'
+          import json
+          from datetime import datetime, timezone
+
+          with open("health.json", encoding="utf-8") as handle:
+              data = json.load(handle)
+
+          required = {
+              "ok": True,
+              "service": "adnani-kucoin-staging",
+              "exchange": "kucoin-classic-futures-usdtm",
+              "mode": "signal-only",
+              "database": "connected",
+          }
+          for key, expected in required.items():
+              actual = data.get(key)
+              if actual != expected:
+                  raise SystemExit(f"Health check failed: {key}={actual!r}, expected {expected!r}")
+
+          scan = data.get("lastScan")
+          if not isinstance(scan, dict) or scan.get("status") != "COMPLETED":
+              raise SystemExit("Health check failed: no completed scheduled scan is recorded")
+
+          completed = datetime.fromisoformat(scan["completed_at"].replace("Z", "+00:00"))
+          age_seconds = (datetime.now(timezone.utc) - completed).total_seconds()
+          if age_seconds < -120 or age_seconds > 1200:
+              raise SystemExit(f"Health check failed: last scan age is {age_seconds:.0f}s")
+
+          print(f"Cloudflare staging healthy; latest scan age={age_seconds:.0f}s; scanned={scan.get('scanned_count')}")
+          PY
+
   docker_build:
     name: Docker image and Compose configuration
     runs-on: ubuntu-22.04
