@@ -1,0 +1,244 @@
+const MAIN = {
+  keyboard: [
+    [{ text: "📡 وضعیت رصد" }, { text: "🔎 اسکن اکنون" }],
+    [{ text: "🎯 فهرست پایش" }, { text: "🕘 تاریخچه" }],
+    [{ text: "👤 اشتراک من" }, { text: "💎 طرح‌ها" }],
+    [{ text: "🆘 راهنما" }]
+  ],
+  resize_keyboard: true,
+  is_persistent: true
+};
+const ADMIN = {
+  keyboard: [
+    [{ text: "📡 وضعیت رصد" }, { text: "🔎 اسکن اکنون" }],
+    [{ text: "🎯 فهرست پایش" }, { text: "🕘 تاریخچه" }],
+    [{ text: "👥 کاربران" }, { text: "🛂 درخواست‌ها" }],
+    [{ text: "💎 تعرفه‌ها" }, { text: "📣 ارسال پیام" }],
+    [{ text: "🆘 راهنما" }]
+  ],
+  resize_keyboard: true,
+  is_persistent: true
+};
+const now = () => new Date().toISOString();
+const adminSet = env => new Set(String(env.ADMIN_TELEGRAM_IDS || "").split(",").map(x => x.trim()).filter(Boolean));
+const isAdmin = async (env, id) => adminSet(env).has(String(id)) || Boolean(await env.DB.prepare("SELECT 1 FROM bot_admins WHERE telegram_user_id=?").bind(String(id)).first());
+async function send(env, chat, text, markup) {
+  const r = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chat_id: chat, text, disable_web_page_preview: true, ...(markup ? { reply_markup: markup } : {}) })
+  });
+  const j = await r.json();
+  if (!r.ok || !j.ok) throw new Error("Telegram send failed");
+  return j.result;
+}
+async function answer(env, id, text) {
+  await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/answerCallbackQuery", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ callback_query_id: id, text: text || "" })
+  });
+}
+async function audit(env, admin, action, target, details) {
+  await env.DB.prepare("INSERT INTO admin_audit_log (admin_telegram_user_id,action,target_ref,details_json,created_at) VALUES (?,?,?,?,?)")
+    .bind(String(admin), action, target == null ? null : String(target), JSON.stringify(details || {}), now()).run();
+}
+async function state(env, id, name, payload) {
+  await env.DB.prepare("INSERT INTO telegram_ui_state (telegram_user_id,state,payload_json,updated_at) VALUES (?,?,?,?) ON CONFLICT(telegram_user_id) DO UPDATE SET state=excluded.state,payload_json=excluded.payload_json,updated_at=excluded.updated_at")
+    .bind(String(id), name, JSON.stringify(payload || {}), now()).run();
+}
+async function getState(env, id) {
+  const r = await env.DB.prepare("SELECT state,payload_json FROM telegram_ui_state WHERE telegram_user_id=?").bind(String(id)).first();
+  if (!r) return null;
+  try { return { name:r.state, data:JSON.parse(r.payload_json || "{}") }; } catch { return null; }
+}
+async function clearState(env,id) { await env.DB.prepare("DELETE FROM telegram_ui_state WHERE telegram_user_id=?").bind(String(id)).run(); }
+async function register(env,m) {
+  const id=String(m.from.id), chat=String(m.chat.id), t=now();
+  await env.DB.prepare("INSERT INTO bot_users (telegram_user_id,chat_id,username,first_name,status,joined_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(telegram_user_id) DO UPDATE SET chat_id=excluded.chat_id,username=excluded.username,first_name=excluded.first_name,updated_at=excluded.updated_at")
+    .bind(id,chat,m.from.username || null,m.from.first_name || null,adminSet(env).has(id) ? "ACTIVE" : "PENDING",t,t).run();
+  if (adminSet(env).has(id)) await env.DB.prepare("INSERT OR IGNORE INTO bot_admins (telegram_user_id,chat_id,claimed_at) VALUES (?,?,?)").bind(id,chat,t).run();
+}
+async function status(env,chat) {
+  const r=await env.DB.prepare("SELECT completed_at,scanned_count,status FROM scan_runs ORDER BY id DESC LIMIT 1").first();
+  const w=await env.DB.prepare("SELECT COUNT(*) AS n FROM latest_watchlist").first();
+  const ts=r ? Date.parse(r.completed_at) : NaN, age=Number.isFinite(ts) ? Math.max(0,Math.floor((Date.now()-ts)/60000)) : null;
+  const fresh=!!r && r.status==="COMPLETED" && age!==null && age<=12;
+  await send(env,chat,"📡 وضعیت رصد KuCoin Futures\n"+(!r ? "⚪ هنوز اسکن ثبت نشده" : fresh ? "🟢 فعال و به‌روز" : "🟠 داده قدیمی یا دارای وقفه")+
+    "\nآخرین اسکن: "+(r?.completed_at || "نامشخص")+"\nسن داده: "+(age===null ? "نامشخص" : age+" دقیقه")+
+    "\nنمادهای بررسی‌شده: "+(r?.scanned_count ?? 0)+"\nموارد WATCH: "+(w?.n ?? 0)+
+    "\nبرنامه اسکن هر ۵ دقیقه است؛ این سامانه استریم لحظه‌ای دائمی نیست.",ADMIN);
+}
+async function plans(env,chat) {
+  const r=await env.DB.prepare("SELECT id,title,description,price_minor,currency,duration_days FROM subscription_plans WHERE is_active=1 ORDER BY price_minor,id").all();
+  if (!(r.results||[]).length) return send(env,chat,"فعلاً طرح فعالی وجود ندارد.",MAIN);
+  for (const p of r.results) await send(env,chat,"💎 "+p.title+"\n"+(p.description||"")+"\nتعرفه: "+p.price_minor+" "+p.currency+"\nمدت: "+p.duration_days+" روز",{
+    inline_keyboard:[[{text:"درخواست عضویت در این طرح",callback_data:"plan:"+p.id}]]
+  });
+}
+async function mySubscription(env,id,chat) {
+  const r=await env.DB.prepare("SELECT p.title,s.starts_at,s.expires_at FROM user_subscriptions s JOIN subscription_plans p ON p.id=s.plan_id WHERE s.telegram_user_id=? AND s.status='ACTIVE' AND s.expires_at>? ORDER BY s.expires_at DESC LIMIT 1").bind(String(id),now()).first();
+  if(r) return send(env,chat,"👤 اشتراک فعال\nطرح: "+r.title+"\nشروع: "+r.starts_at+"\nپایان: "+r.expires_at,MAIN);
+  const q=await env.DB.prepare("SELECT id FROM membership_requests WHERE telegram_user_id=? AND status='PENDING' ORDER BY id DESC LIMIT 1").bind(String(id)).first();
+  return send(env,chat,q ? "درخواست عضویت شما در انتظار بررسی مدیر است. شماره: "+q.id : "اشتراک فعالی ندارید. از بخش طرح‌ها درخواست دهید.",MAIN);
+}
+async function requests(env,chat) {
+  const r=await env.DB.prepare("SELECT r.id,r.telegram_user_id,r.requested_at,p.title,u.username FROM membership_requests r JOIN subscription_plans p ON p.id=r.plan_id JOIN bot_users u ON u.telegram_user_id=r.telegram_user_id WHERE r.status='PENDING' ORDER BY r.requested_at LIMIT 15").all();
+  if(!(r.results||[]).length) return send(env,chat,"درخواست معوقی وجود ندارد.",ADMIN);
+  for(const x of r.results) await send(env,chat,"درخواست #"+x.id+"\nکاربر: "+x.telegram_user_id+" @"+(x.username||"بدون‌نام")+"\nطرح: "+x.title+"\n"+x.requested_at,{
+    inline_keyboard:[[{text:"✅ تأیید",callback_data:"approve:"+x.id},{text:"❌ رد",callback_data:"reject:"+x.id}]]
+  });
+}
+async function planAdmin(env,chat) {
+  const r=await env.DB.prepare("SELECT id,title,price_minor,currency,duration_days,is_active FROM subscription_plans ORDER BY id").all();
+  for(const p of r.results||[]) await send(env,chat,"💎 "+p.title+"\nتعرفه: "+p.price_minor+" "+p.currency+"\nمدت: "+p.duration_days+" روز\n"+(p.is_active?"فعال":"غیرفعال"),{
+    inline_keyboard:[[{text:"✏️ تغییر تعرفه و مدت",callback_data:"edit:"+p.id},{text:p.is_active?"⏸ توقف":"▶️ فعال‌سازی",callback_data:"toggle:"+p.id}]]
+  });
+}
+async function decide(env,reqId,admin,chat,approve) {
+  const r=await env.DB.prepare("SELECT id,telegram_user_id,plan_id,status FROM membership_requests WHERE id=?").bind(Number(reqId)).first();
+  if(!r || r.status!=="PENDING") return send(env,chat,"درخواست قبلاً بررسی شده یا وجود ندارد.");
+  const t=now();
+  if(!approve){
+    await env.DB.prepare("UPDATE membership_requests SET status='REJECTED',decided_at=?,decided_by=? WHERE id=? AND status='PENDING'").bind(t,String(admin),Number(reqId)).run();
+    await audit(env,admin,"MEMBERSHIP_REJECTED",reqId,{user_id:r.telegram_user_id});
+    const u=await env.DB.prepare("SELECT chat_id FROM bot_users WHERE telegram_user_id=?").bind(r.telegram_user_id).first();
+    if(u?.chat_id) await send(env,u.chat_id,"درخواست عضویت شما تأیید نشد.",MAIN);
+    return send(env,chat,"درخواست #"+reqId+" رد شد.",ADMIN);
+  }
+  const p=await env.DB.prepare("SELECT id,title,price_minor,currency,duration_days FROM subscription_plans WHERE id=? AND is_active=1").bind(r.plan_id).first();
+  if(!p) return send(env,chat,"طرح غیرفعال است؛ ابتدا آن را بررسی کنید.");
+  const exp=new Date(Date.now()+Number(p.duration_days)*86400000).toISOString();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE membership_requests SET status='APPROVED',decided_at=?,decided_by=? WHERE id=? AND status='PENDING'").bind(t,String(admin),Number(reqId)),
+    env.DB.prepare("UPDATE bot_users SET status='ACTIVE',updated_at=? WHERE telegram_user_id=?").bind(t,r.telegram_user_id),
+    env.DB.prepare("INSERT INTO user_subscriptions (telegram_user_id,plan_id,status,starts_at,expires_at,price_minor_at_purchase,currency_at_purchase,approved_by,created_at) VALUES (?,?,'ACTIVE',?,?,?,?,?,?)").bind(r.telegram_user_id,p.id,t,exp,p.price_minor,p.currency,String(admin),t)
+  ]);
+  await audit(env,admin,"MEMBERSHIP_APPROVED",reqId,{user_id:r.telegram_user_id,plan_id:p.id});
+  const u=await env.DB.prepare("SELECT chat_id FROM bot_users WHERE telegram_user_id=?").bind(r.telegram_user_id).first();
+  if(u?.chat_id) await send(env,u.chat_id,"🎉 عضویت شما فعال شد\nطرح: "+p.title+"\nاعتبار تا: "+exp,MAIN);
+  return send(env,chat,"درخواست #"+reqId+" تأیید شد.",ADMIN);
+}
+async function callback(env,q) {
+  const id=String(q.from.id),chat=String(q.message?.chat?.id||""); await answer(env,q.id);
+  const data=String(q.data||"");
+  if(data.startsWith("plan:")){
+    const pid=Number(data.split(":")[1]);
+    const p=await env.DB.prepare("SELECT id,title FROM subscription_plans WHERE id=? AND is_active=1").bind(pid).first();
+    if(!p) return send(env,chat,"این طرح فعال نیست.");
+    const old=await env.DB.prepare("SELECT id FROM membership_requests WHERE telegram_user_id=? AND status='PENDING' LIMIT 1").bind(id).first();
+    if(old) return send(env,chat,"درخواست قبلی شما هنوز در انتظار بررسی است.");
+    await env.DB.prepare("INSERT INTO membership_requests (telegram_user_id,plan_id,status,requested_at) VALUES (?,?,'PENDING',?)").bind(id,pid,now()).run();
+    await send(env,chat,"درخواست طرح «"+p.title+"» ثبت شد. پس از بررسی مدیر نتیجه اعلام می‌شود.",MAIN);
+    try { await sendAdmin(env,"درخواست عضویت جدید\nکاربر: "+id+"\nطرح: "+p.title); } catch {}
+    return;
+  }
+  if(!(await isAdmin(env,id))) return send(env,chat,"این عملیات فقط در دسترس مدیر است.");
+  const a=data.split(":"),action=a[0],value=a[1];
+  if(action==="approve"||action==="reject") return decide(env,value,id,chat,action==="approve");
+  if(action==="toggle"){
+    await env.DB.prepare("UPDATE subscription_plans SET is_active=1-is_active,updated_at=? WHERE id=?").bind(now(),Number(value)).run();
+    await audit(env,id,"PLAN_TOGGLED",value,{});
+    return planAdmin(env,chat);
+  }
+  if(action==="edit"){
+    await state(env,id,"EDIT_PLAN",{id:Number(value)});
+    return send(env,chat,"تعرفه جدید را در یک خط بفرست:\nقیمت‌به‌واحد‌خرد,تعداد‌روز,واحد‌پول\nنمونه: 150000,30,IRR\nبرای تومان، واحد را IRR و مقدار را به ریال وارد کنید.");
+  }
+  if(action==="bc_all"||action==="bc_plan"){
+    await state(env,id,"BROADCAST_TEXT",{audience:action==="bc_all"?"ALL_ACTIVE":"PLAN",planId:action==="bc_plan"?Number(value):null});
+    return send(env,chat,"متن پیام را ارسال کنید. ابتدا پیش‌نمایش و سپس تأیید نهایی نمایش داده می‌شود.");
+  }
+  if(action==="bc_confirm"){
+    const s=await getState(env,id); if(!s||s.name!=="BROADCAST_PREVIEW") return send(env,chat,"پیش‌نویس منقضی شده است.");
+    const p=s.data;
+    let q="SELECT DISTINCT u.telegram_user_id,u.chat_id FROM bot_users u JOIN user_subscriptions s ON s.telegram_user_id=u.telegram_user_id WHERE u.status='ACTIVE' AND s.status='ACTIVE' AND s.expires_at>?";
+    const binds=[now()];
+    if(p.audience==="PLAN"){q+=" AND s.plan_id=?";binds.push(p.planId);}
+    const targets=await env.DB.prepare(q).bind(...binds).all();
+    const list=targets.results||[];
+    const ins=await env.DB.prepare("INSERT INTO admin_broadcasts (created_by,audience,audience_ref,message_text,status,total_count,created_at) VALUES (?,?,?,?,?,?,?)")
+      .bind(id,p.audience,p.planId?String(p.planId):null,p.text,"SENDING",list.length,now()).run();
+    const bid=ins.meta.last_row_id; let sent=0,failed=0;
+    for(const u of list){
+      let ok=false,err=null;
+      try{await send(env,u.chat_id,p.text);ok=true;sent++;}catch(e){err="telegram_delivery_failed";failed++;}
+      await env.DB.prepare("INSERT OR IGNORE INTO broadcast_deliveries (broadcast_id,telegram_user_id,status,attempts,last_error,sent_at) VALUES (?,?,?,?,?,?)")
+        .bind(bid,u.telegram_user_id,ok?"SENT":"FAILED",1,err,ok?now():null).run();
+      if((sent+failed)%20===0) await new Promise(resolve=>setTimeout(resolve,1000));
+    }
+    await env.DB.prepare("UPDATE admin_broadcasts SET status=?,sent_count=?,failed_count=?,completed_at=? WHERE id=?")
+      .bind(failed?(sent?"PARTIAL":"FAILED"):"COMPLETED",sent,failed,now(),bid).run();
+    await audit(env,id,"BROADCAST_SENT",bid,{sent,failed,total:list.length,audience:p.audience});
+    await clearState(env,id);
+    return send(env,chat,"گزارش ارسال #"+bid+"\nموفق: "+sent+"\nناموفق: "+failed+"\nکل: "+list.length,ADMIN);
+  }
+  if(action==="bc_cancel"){await clearState(env,id);return send(env,chat,"ارسال لغو شد.",ADMIN);}
+}
+async function textState(env,id,chat,text) {
+  const s=await getState(env,id); if(!s)return false;
+  if(s.name==="EDIT_PLAN"){
+    const a=String(text).split(",").map(x=>x.trim()),price=Number(a[0]),days=Number(a[1]),currency=String(a[2]||"").toUpperCase();
+    if(!Number.isSafeInteger(price)||price<0||!Number.isInteger(days)||days<1||days>3650||!/^[A-Z]{3}$/.test(currency)){
+      await send(env,chat,"قالب نامعتبر است. نمونه: 150000,30,IRR");return true;
+    }
+    await env.DB.prepare("UPDATE subscription_plans SET price_minor=?,duration_days=?,currency=?,updated_at=? WHERE id=?").bind(price,days,currency,now(),s.data.id).run();
+    await audit(env,id,"PLAN_TARIFF_UPDATED",s.data.id,{price_minor:price,duration_days:days,currency});
+    await clearState(env,id); await send(env,chat,"تعرفه ذخیره شد. اشتراک‌های قبلی با قیمت ثبت‌شده خود باقی می‌مانند.",ADMIN);return true;
+  }
+  if(s.name==="BROADCAST_TEXT"){
+    if(!String(text).trim()||String(text).length>3500){await send(env,chat,"متن باید بین ۱ تا ۳۵۰۰ نویسه باشد.");return true;}
+    const p={...s.data,text:String(text)};
+    await state(env,id,"BROADCAST_PREVIEW",p);
+    const q=p.audience==="PLAN"
+      ? await env.DB.prepare("SELECT COUNT(DISTINCT u.telegram_user_id) AS n FROM bot_users u JOIN user_subscriptions s ON s.telegram_user_id=u.telegram_user_id WHERE u.status='ACTIVE' AND s.status='ACTIVE' AND s.expires_at>? AND s.plan_id=?").bind(now(),p.planId).first()
+      : await env.DB.prepare("SELECT COUNT(DISTINCT u.telegram_user_id) AS n FROM bot_users u JOIN user_subscriptions s ON s.telegram_user_id=u.telegram_user_id WHERE u.status='ACTIVE' AND s.status='ACTIVE' AND s.expires_at>?").bind(now()).first();
+    return send(env,chat,"پیش‌نمایش پیام برای "+(q?.n||0)+" عضو:\n\n"+p.text+"\n\nارسال فقط با تأیید نهایی شما انجام می‌شود.",{
+      inline_keyboard:[[{text:"✅ تأیید و ارسال",callback_data:"bc_confirm"},{text:"لغو",callback_data:"bc_cancel"}]]
+    });
+  }
+  return false;
+}
+async function sendAdmin(env,text) {
+  const r=await env.DB.prepare("SELECT chat_id FROM bot_admins").all();
+  const ids=new Set((r.results||[]).map(x=>String(x.chat_id)));
+  if(env.TELEGRAM_CHAT_ID) ids.add(String(env.TELEGRAM_CHAT_ID));
+  for(const id of ids) await send(env,id,text,ADMIN);
+}
+export async function handleTelegramUpdate(update,env,ctx,manualScan) {
+  if(update?.callback_query) return callback(env,update.callback_query);
+  const m=update?.message;if(!m?.from?.id||!m?.chat?.id)return;
+  const id=String(m.from.id),chat=String(m.chat.id),text=String(m.text||"").trim();
+  await register(env,m);
+  const admin=await isAdmin(env,id),keyboard=admin?ADMIN:MAIN;
+  if(await textState(env,id,chat,text))return;
+  const cmd=text.split(/\s+/)[0].split("@")[0].toLowerCase();
+  if(cmd==="/start"||cmd==="/help"||text==="🆘 راهنما") return send(env,chat,"🤖 مرکز فرماندهی ADNANI FUTURES AI\nاز دکمه‌های پایین استفاده کنید.\nرصد طبق برنامه هر ۵ دقیقه انجام می‌شود و استریم لحظه‌ای نیست. فقط هشدار WATCH؛ هیچ معامله‌ای اجرا نمی‌شود.",keyboard);
+  if(!admin){
+    if(text==="💎 طرح‌ها"||cmd==="/plans")return plans(env,chat);
+    if(text==="👤 اشتراک من"||cmd==="/mysub")return mySubscription(env,id,chat);
+    const active=await env.DB.prepare("SELECT 1 FROM user_subscriptions WHERE telegram_user_id=? AND status='ACTIVE' AND expires_at>? LIMIT 1").bind(id,now()).first();
+    if(!active)return send(env,chat,"برای دسترسی ابتدا از بخش «طرح‌ها» درخواست عضویت ثبت کنید.",MAIN);
+  }
+  if(text==="📡 وضعیت رصد"||cmd==="/status")return status(env,chat);
+  if(text==="🔎 اسکن اکنون"||cmd==="/scan"){await send(env,chat,"اسکن شروع شد؛ نتیجه پس از تکمیل ارسال می‌شود.",keyboard);return manualScan(env,chat,ctx);}
+  if(text==="🎯 فهرست پایش"||cmd==="/watchlist"){
+    const r=await env.DB.prepare("SELECT symbol,status,updated_at FROM latest_watchlist ORDER BY symbol").all();
+    return send(env,chat,(r.results||[]).map(x=>x.symbol+": "+x.status).join("\n")||"فهرست پایش خالی است.",keyboard);
+  }
+  if(text==="🕘 تاریخچه"||cmd==="/history"){
+    const r=await env.DB.prepare("SELECT completed_at,scanned_count,status FROM scan_runs ORDER BY id DESC LIMIT 5").all();
+    return send(env,chat,(r.results||[]).map(x=>x.completed_at+" | "+x.scanned_count+" | "+x.status).join("\n")||"تاریخچه خالی است.",keyboard);
+  }
+  if(text==="👤 اشتراک من"||cmd==="/mysub")return mySubscription(env,id,chat);
+  if(text==="💎 طرح‌ها"||cmd==="/plans")return plans(env,chat);
+  if(!admin)return send(env,chat,"از دکمه‌های پنل استفاده کنید.",MAIN);
+  if(text==="🛂 درخواست‌ها"||cmd==="/requests")return requests(env,chat);
+  if(text==="💎 تعرفه‌ها"||cmd==="/plans_admin")return planAdmin(env,chat);
+  if(text==="👥 کاربران"||cmd==="/users"){
+    const r=await env.DB.prepare("SELECT status,COUNT(*) AS n FROM bot_users GROUP BY status").all();
+    return send(env,chat,"👥 کاربران\n"+(r.results||[]).map(x=>x.status+": "+x.n).join("\n"),ADMIN);
+  }
+  if(text==="📣 ارسال پیام"||cmd==="/broadcast")return send(env,chat,"مخاطب را انتخاب کنید:",{
+    inline_keyboard:[[{text:"همه اعضای فعال",callback_data:"bc_all"}],...(await env.DB.prepare("SELECT id,title FROM subscription_plans WHERE is_active=1 ORDER BY id").all()).results.map(p=>[{text:"طرح "+p.title,callback_data:"bc_plan:"+p.id}])]
+  });
+  return send(env,chat,"از دکمه‌های پنل استفاده کنید.",keyboard);
+}
