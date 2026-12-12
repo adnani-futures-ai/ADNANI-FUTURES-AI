@@ -1,9 +1,11 @@
 from datetime import datetime, timezone
+import re
 
 import httpx
 
 from adnani.config import settings
 from adnani.database import Database
+from adnani.routes.backtest import run_symbol_backtest
 from adnani.services.scanner import MarketScanner
 
 
@@ -12,7 +14,7 @@ class TelegramControlPlane:
 
     ADMIN_ACTIONS = {
         "users", "adduser", "removeuser", "subscribe",
-        "unsubscribe", "scan", "history", "settings",
+        "unsubscribe", "scan", "history", "backtest", "backtests", "settings",
     }
 
     def __init__(
@@ -67,6 +69,10 @@ class TelegramControlPlane:
                 [
                     {"text": "📚 تاریخچه اسکن", "callback_data": "history"},
                     {"text": "⚙️ تنظیمات", "callback_data": "settings"},
+                ],
+                [
+                    {"text": "🧪 اجرای بک‌تست", "callback_data": "backtest"},
+                    {"text": "📜 تاریخچه بک‌تست", "callback_data": "backtests"},
                 ],
                 [{"text": "راهنما", "callback_data": "help"}],
             ]
@@ -174,6 +180,7 @@ class TelegramControlPlane:
             "/users": "users", "/adduser": "adduser", "/removeuser": "removeuser",
             "/subscribe": "subscribe", "/unsubscribe": "unsubscribe",
             "/mysub": "mysub", "/history": "history",
+            "/backtest": "backtest", "/backtests": "backtests",
         }
         action = aliases.get(command, "menu")
         if action in self.ADMIN_ACTIONS and not is_admin:
@@ -238,6 +245,90 @@ class TelegramControlPlane:
                 rows.append("مورد واجد شرایطی در فهرست مراقبت پیدا نشد.")
             rows.append("این خروجی سیگنال ورود نیست و Entry/TP/SL صادر نمی‌کند.")
             await self.send_message(chat_id, "\n".join(rows), self.admin_keyboard())
+        elif action == "backtest":
+            parts = raw_text.split()
+            if len(parts) != 2 or not re.fullmatch(r"[A-Z0-9]+USDTM", parts[1]):
+                await self.send_message(
+                    chat_id,
+                    "نمونه اجرا: /backtest XBTUSDTM",
+                    self.admin_keyboard(),
+                )
+                return
+            symbol = parts[1]
+            await self.send_message(
+                chat_id,
+                f"⏳ بک‌تست پژوهشی {symbol} شروع شد. داده 15M با فیلترهای 1H و 4H بررسی می‌شود.",
+                self.admin_keyboard(),
+            )
+            try:
+                result = await run_symbol_backtest(
+                    symbol=symbol,
+                    limit=500,
+                    slippage_bps=2.0,
+                )
+            except HTTPException as exc:
+                await self.send_message(
+                    chat_id,
+                    f"⛔ بک‌تست انجام نشد: {exc.detail}",
+                    self.admin_keyboard(),
+                )
+                return
+            holdout = result["chronological_holdout"]["multi_timeframe_structure"]
+            out_sample = holdout["out_of_sample"]
+            run_id = self.database.save_backtest_run({
+                "symbol": symbol,
+                "status": result["status"],
+                "trades": result["trades"],
+                "net_return_pct": result["net_return_pct"],
+                "multi_timeframe_holdout": holdout,
+                "funding_data_points": result["funding_data_points"],
+            })
+            full_pf = (
+                f"{result['profit_factor']:.2f}"
+                if result["profit_factor"] is not None else "نامشخص"
+            )
+            oos_pf = (
+                f"{out_sample['profit_factor']:.2f}"
+                if out_sample["profit_factor"] is not None else "نامشخص"
+            )
+            full_win = (
+                f"{result['win_rate_pct']:.1f}%"
+                if result["win_rate_pct"] is not None else "نامشخص"
+            )
+            oos_win = (
+                f"{out_sample['win_rate_pct']:.1f}%"
+                if out_sample["win_rate_pct"] is not None else "نامشخص"
+            )
+            reply = (
+                f"🧪 نتیجه بک‌تست #{run_id} | {symbol}\n"
+                f"استراتژی: ساختار 15M + هم‌جهتی 1H/4H\n"
+                f"کل نمونه: {result['trades']} معامله | برد: {full_win} | "
+                f"PF: {full_pf} | بازده: {result['net_return_pct']:.2f}%\n"
+                f"خارج از نمونه: {out_sample['trades']} معامله | برد: {oos_win} | "
+                f"PF: {oos_pf} | بازده: {out_sample['net_return_pct']:.2f}%\n"
+                f"افت سرمایه کل: {result['max_drawdown_pct']:.2f}%\n"
+                f"وضعیت: {result['status']}\n"
+                "این آزمون پژوهشی است، نه سیگنال زنده یا تضمین سود."
+            )
+            await self.send_message(chat_id, reply, self.admin_keyboard())
+        elif action == "backtests":
+            history = self.database.get_recent_backtests(10)
+            if not history:
+                reply = "📜 هنوز بک‌تستی ثبت نشده است."
+            else:
+                lines = ["📜 ده بک‌تست اخیر:"]
+                for item in history:
+                    value = (
+                        f"{item['net_return_pct']:.2f}%"
+                        if item["net_return_pct"] is not None else "نامشخص"
+                    )
+                    lines.append(
+                        f"#{item['id']} | {item['symbol']} | {item['status']} | "
+                        f"{item['trades']} معامله | بازده {value} | "
+                        f"{item['created_at'][:16]} UTC"
+                    )
+                reply = "\n".join(lines)
+            await self.send_message(chat_id, reply, self.admin_keyboard())
         elif action == "history":
             scans = self.database.get_recent_scans(10)
             if not scans:
@@ -350,6 +441,7 @@ class TelegramControlPlane:
             await self.send_message(
                 chat_id,
                 "فرمان‌ها: /start /help /status /signals /scan /users /adduser ID "
-                "/removeuser ID /subscribe ID DAYS /unsubscribe ID /mysub /history /settings",
+                "/removeuser ID /subscribe ID DAYS /unsubscribe ID /mysub /history "
+                "/backtest SYMBOL /backtests /settings",
                 markup,
             )
