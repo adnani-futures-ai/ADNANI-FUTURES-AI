@@ -39,6 +39,8 @@ This document is the release checklist for the KuCoin-only rebuild. A green CI r
 - [x] PUBLIC_BASE_URL is configured in the staging Worker.
 - [ ] Register the Telegram webhook after the owner adds the bot token.
 - [x] External CI test confirms an unauthenticated POST to /telegram is rejected with HTTP 401.
+- [x] Remove the single-admin database constraint; migration `0002_allow_multiple_admins.sql` applied to staging and verified.
+- [x] Fix manual `/scan` response line breaks and add a regression test.
 - [ ] Confirm /start, /help, /status, /scan, /watchlist and /history end-to-end.
 - [ ] Confirm unauthorized users cannot access admin commands.
 - [ ] Confirm delivery failure handling and duplicate update protection.
@@ -61,6 +63,15 @@ Do not weaken signal filters to force trades or present an unvalidated strategy 
 - [ ] User receives deployment URL, Telegram command guide, backup/restore guide and operational runbook.
 - [ ] Merge and production promotion occur only after gates pass.
 - [ ] Trading execution remains disabled unless separately designed, audited and explicitly authorized.
+
+## Latest remediation (2026-12-12)
+
+- Fixed manual scan Telegram messages to use real line breaks rather than literal `\\n` text.
+- Added regression coverage for message formatting.
+- Removed the accidental single-admin uniqueness constraint from fresh installs and added migration `0002_allow_multiple_admins.sql` for existing databases.
+- Applied the D1 migration to staging; verified the obsolete index is absent and existing admin count is zero.
+- Deployed the corrected Worker while preserving existing D1, text and secret bindings, observability settings and the five-minute Cron.
+- CI run `48989960688` and PR run `48989963281` passed all five jobs on commit `453aecf17a06597fd0f655e2fdc47dcc5c976a80`.
 
 ## Automated checks added
 
