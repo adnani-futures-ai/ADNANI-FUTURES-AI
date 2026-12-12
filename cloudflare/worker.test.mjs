@@ -39,3 +39,10 @@ test("analyzeStructure rejects invalid prices", () => {
   rows[12].close = Number.NaN;
   assert.throws(() => analyzeStructure(rows), /Malformed candle data/);
 });
+
+test("analyzeStructure rejects timeframe-specific candle gaps", () => {
+  const rows = series();
+  rows[20].timestamp += 900_000;
+  for (let i = 21; i < rows.length; i += 1) rows[i].timestamp += 900_000;
+  assert.throws(() => analyzeStructure(rows, 15), /discontinuous/);
+});
