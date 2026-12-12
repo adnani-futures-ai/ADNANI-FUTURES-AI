@@ -141,6 +141,7 @@ class Database:
                     status TEXT NOT NULL DEFAULT 'CANDIDATE_NOT_LIVE',
                     entry_touched_at TEXT,
                     last_evaluated_candle_at INTEGER,
+                    last_checked_at TEXT,
                     created_at TEXT NOT NULL
                 )
             """)
@@ -156,6 +157,10 @@ class Database:
             if "last_evaluated_candle_at" not in candidate_columns:
                 connection.execute(
                     "ALTER TABLE signal_candidates ADD COLUMN last_evaluated_candle_at INTEGER"
+                )
+            if "last_checked_at" not in candidate_columns:
+                connection.execute(
+                    "ALTER TABLE signal_candidates ADD COLUMN last_checked_at TEXT"
                 )
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS signal_candidate_events (
@@ -219,6 +224,10 @@ class Database:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_signal_candidates_created "
                 "ON signal_candidates(created_at DESC)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_signal_candidates_monitor_rotation "
+                "ON signal_candidates(status, last_checked_at, created_at)"
             )
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_signal_events_candidate "
@@ -691,11 +700,39 @@ class Database:
                 """
                 SELECT * FROM signal_candidates
                 WHERE status IN ('CANDIDATE_NOT_LIVE', 'PAPER_ENTRY_TOUCHED')
-                ORDER BY id ASC LIMIT ?
+                ORDER BY COALESCE(last_checked_at, created_at) ASC, id ASC
+                LIMIT ?
                 """,
                 (limit,),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def mark_signal_candidates_checked(
+        self, candidate_ids: list[int], checked_at: str | None = None
+    ) -> int:
+        """Advance monitor rotation without modifying immutable signal decisions."""
+        if not isinstance(candidate_ids, list):
+            raise ValueError("Candidate IDs must be a list")
+        ids = sorted({int(item) for item in candidate_ids})
+        if not ids:
+            return 0
+        if any(item <= 0 for item in ids):
+            raise ValueError("Candidate IDs must be positive")
+        timestamp = checked_at or _utc_now().isoformat()
+        if not isinstance(timestamp, str) or not timestamp:
+            raise ValueError("Check timestamp is required")
+        placeholders = ",".join("?" for _ in ids)
+        with self.session() as connection:
+            cursor = connection.execute(
+                f"""
+                UPDATE signal_candidates
+                SET last_checked_at = ?
+                WHERE id IN ({placeholders})
+                  AND status IN ('CANDIDATE_NOT_LIVE', 'PAPER_ENTRY_TOUCHED')
+                """,
+                [timestamp, *ids],
+            )
+        return cursor.rowcount
 
     def get_signal_candidate_events(self, candidate_id: int) -> list[dict]:
         with self.session() as connection:
