@@ -215,11 +215,12 @@ async def main(symbol: str) -> int:
             else "REQUIRES_INDEPENDENT_REPLICATION"
         ),
         "limitations": [
-            f"The {HISTORY_DAYS}-day sample may not include multiple independent "
-            "market regimes.",
+            f"The {HISTORY_DAYS}-day sample may not include multiple "
+            "independent market regimes.",
             f"{FOLD_COUNT} ten-day folds are still a limited research sample, "
             "not a long-term validation window.",
-            "Funding uses completed-candle-close proxy prices, not exact historical mark prices.",
+            "Funding uses completed-candle-close proxy prices, not exact "
+            "historical mark prices.",
             "Parameter grid is sensitivity analysis, not a fitted or "
             "optimized parameter selection.",
             "Data source and implementation are not independent; "
