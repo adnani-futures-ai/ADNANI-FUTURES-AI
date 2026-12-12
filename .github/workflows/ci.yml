@@ -130,11 +130,11 @@ jobs:
 
           with open("telegram-health.json", encoding="utf-8") as handle:
               telegram = json.load(handle)
-          if telegram.get("ok") is not True or not telegram.get("botUsername"):
-              raise SystemExit("Telegram health check failed: Bot API getMe did not return a bot identity")
-          if telegram.get("webhookConfigured") is not True:
-              raise SystemExit("Telegram health check failed: webhook is not configured for this Worker")
-          print(f"Telegram Bot API healthy; @{telegram['botUsername']}; pending updates={telegram.get('pendingUpdates', 0)}")
+          if telegram.get("ok") is not True or telegram.get("botUsername") != "CryptoSignalPersianBot":
+              raise SystemExit("Telegram health check failed: unexpected Bot API identity")
+          if telegram.get("webhookConfigured") is not True or telegram.get("lastWebhookError") is not False:
+              raise SystemExit("Telegram health check failed: webhook is not correctly configured")
+          print(f"Telegram Bot API healthy; @{telegram['botUsername']}; pending updates={telegram.get('pendingUpdates', 0)}; no webhook error")
 
           scan = data.get("lastScan")
           if not isinstance(scan, dict) or scan.get("status") not in {"COMPLETED", "COMPLETED_WITH_GAPS"}:
