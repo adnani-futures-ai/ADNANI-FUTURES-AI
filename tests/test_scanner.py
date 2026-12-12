@@ -1,4 +1,4 @@
-import asyncio
+import math
 
 import pytest
 
@@ -19,18 +19,27 @@ class FakeProvider:
 
     async def candles(self, symbol, timeframe, limit):
         self.calls.append((symbol, timeframe, limit))
-        closes = [100 + index for index in range(80)]
-        return [{"close": value} for value in closes]
+        rows = []
+        for index in range(80):
+            close = 100 + 0.25 * index + 2 * math.sin(index * math.pi / 6)
+            rows.append({
+                "open": close,
+                "high": close + 0.3,
+                "low": close - 0.3,
+                "close": close,
+            })
+        return rows
 
 
 @pytest.mark.asyncio
-async def test_scanner_ranks_liquid_contracts_and_requires_three_timeframes():
+async def test_scanner_ranks_liquid_contracts_and_uses_structure():
     provider = FakeProvider()
     scanner = MarketScanner(provider=provider, concurrency=2)
     result = await scanner.scan(limit=2)
     assert result["scanned"] == 2
     assert {item["symbol"] for item in result["watchlist"]} == {"XBTUSDTM", "ETHUSDTM"}
     assert all(item["status"] == "WATCH_LONG" for item in result["watchlist"])
+    assert all("structure" in item for item in result["watchlist"])
     assert len(provider.calls) == 6
 
 
