@@ -13,6 +13,7 @@ RUN groupadd --system --gid 10001 adnani \
 
 COPY pyproject.toml README.md ./
 COPY src ./src
+COPY scripts ./scripts
 
 RUN pip install --no-cache-dir .
 

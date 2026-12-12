@@ -64,7 +64,7 @@ def run_backtest(
         signal_close = closes[index]
         if fast > slow and signal_close > fast:
             side, direction = "LONG", 1
-        elif fast < slow and signal_close < slow:
+        elif fast < slow and signal_close < fast:
             side, direction = "SHORT", -1
         else:
             index += 1
