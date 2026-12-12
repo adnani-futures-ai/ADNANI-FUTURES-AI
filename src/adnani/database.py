@@ -615,7 +615,10 @@ class Database:
                 raise ValueError("Invalid candidate/candle timestamp") from exc
             if candle_time <= entry_time:
                 return row["status"]
-            if row["last_evaluated_candle_at"] is not None and timestamp <= row["last_evaluated_candle_at"]:
+            if (
+                row["last_evaluated_candle_at"] is not None
+                and timestamp <= row["last_evaluated_candle_at"]
+            ):
                 return row["status"]
             if row["side"] == "LONG":
                 stop_hit = low <= row["stop_loss"]
@@ -675,6 +678,20 @@ class Database:
                 ) AS event_count
                 FROM signal_candidates c
                 ORDER BY c.id DESC LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_open_signal_candidates(self, limit: int = 100) -> list[dict]:
+        if not 1 <= limit <= 500:
+            raise ValueError("Open signal candidate limit must be between 1 and 500")
+        with self.session() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM signal_candidates
+                WHERE status IN ('CANDIDATE_NOT_LIVE', 'PAPER_ENTRY_TOUCHED')
+                ORDER BY id ASC LIMIT ?
                 """,
                 (limit,),
             ).fetchall()
