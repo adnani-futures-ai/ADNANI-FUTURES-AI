@@ -10,6 +10,8 @@ from adnani.services.kucoin import KuCoinPublicMarketData
 from adnani.engine.statistics import bootstrap_mean_interval
 
 FOLD_TEST_BARS = 960  # ten days of 15-minute bars per out-of-sample fold
+FOLD_COUNT = 8  # eighty days across eight chronological out-of-sample regimes
+HISTORY_DAYS = FOLD_COUNT * 10
 WARMUP_BARS = 120
 HIGHER_TIMEFRAME_WARMUP_BARS = 30
 BASE_INTERVAL_MS = 15 * 60_000
@@ -22,7 +24,7 @@ def higher_timeframe_history_start(end_ms: int, interval_ms: int) -> int:
     """Include confirmed higher-timeframe history before the first OOS fold."""
     if interval_ms not in HIGHER_TIMEFRAME_INTERVALS_MS.values():
         raise ValueError("Unsupported higher-timeframe interval")
-    earliest_test_start = end_ms - 3 * FOLD_TEST_BARS * BASE_INTERVAL_MS
+    earliest_test_start = end_ms - FOLD_COUNT * FOLD_TEST_BARS * BASE_INTERVAL_MS
     required_warmup_ms = HIGHER_TIMEFRAME_WARMUP_BARS * max(
         HIGHER_TIMEFRAME_INTERVALS_MS.values()
     )
@@ -68,7 +70,7 @@ async def main(symbol: str) -> int:
     end_15m = now_ms // 900_000 * 900_000
     end_1h = now_ms // 3_600_000 * 3_600_000
     end_4h = now_ms // 14_400_000 * 14_400_000
-    history_start_15m = end_15m - 32 * 24 * 60 * 60 * 1000
+    history_start_15m = end_15m - HISTORY_DAYS * 24 * 60 * 60 * 1000
     history_start_1h = higher_timeframe_history_start(
         end_1h, HIGHER_TIMEFRAME_INTERVALS_MS["1h"]
     )
@@ -76,21 +78,21 @@ async def main(symbol: str) -> int:
         end_4h, HIGHER_TIMEFRAME_INTERVALS_MS["4h"]
     )
     candles = await provider.candles_range(
-        symbol, "15m", history_start_15m, end_15m, max_bars=3_200
+        symbol, "15m", history_start_15m, end_15m, max_bars=8_000
     )
     one_hour = await provider.candles_range(
-        symbol, "1h", history_start_1h, end_1h, max_bars=900
+        symbol, "1h", history_start_1h, end_1h, max_bars=2_100
     )
     four_hour = await provider.candles_range(
-        symbol, "4h", history_start_4h, end_4h, max_bars=300
+        symbol, "4h", history_start_4h, end_4h, max_bars=600
     )
     contract = next((item for item in contracts if item.get("symbol") == symbol), None)
     if contract is None:
         raise RuntimeError(f"{symbol} is not an active KuCoin USDT-M contract.")
-    if len(candles) < FOLD_TEST_BARS * 3 + WARMUP_BARS:
+    if len(candles) < FOLD_TEST_BARS * FOLD_COUNT + WARMUP_BARS:
         raise RuntimeError(
-            "At least 32 days of completed 15M candles are required "
-            "for three ten-day folds."
+            f"At least {HISTORY_DAYS} days of completed 15M candles are required "
+            f"for {FOLD_COUNT} ten-day folds."
         )
     funding = await provider.funding_history(
         symbol, candles[0]["timestamp"], candles[-1]["timestamp"]
@@ -120,8 +122,8 @@ async def main(symbol: str) -> int:
         for pivot in PIVOT_WINDOWS
         for rr in REWARD_RISK_MULTIPLES
     }
-    for fold_number in range(3):
-        test_start = len(candles) - (3 - fold_number) * FOLD_TEST_BARS
+    for fold_number in range(FOLD_COUNT):
+        test_start = len(candles) - (FOLD_COUNT - fold_number) * FOLD_TEST_BARS
         test_end = test_start + FOLD_TEST_BARS
         segment_start = max(0, test_start - WARMUP_BARS)
         segment = candles[segment_start:test_end]
@@ -187,7 +189,8 @@ async def main(symbol: str) -> int:
     report = {
         "symbol": symbol,
         "method": (
-            "Three chronological ten-day rolling out-of-sample folds; "
+            f"{FOLD_COUNT} chronological ten-day rolling out-of-sample folds "
+            f"across {HISTORY_DAYS} days; "
             "120 prior 15-minute candles and 30 prior completed 4-hour candles "
             "are warmup only."
         ),
@@ -212,8 +215,8 @@ async def main(symbol: str) -> int:
             else "REQUIRES_INDEPENDENT_REPLICATION"
         ),
         "limitations": [
-            "The 32-day recent sample may not include multiple independent market regimes.",
-            "Three ten-day folds are still a limited research sample, "
+            f"The {HISTORY_DAYS}-day recent sample may not include multiple independent market regimes.",
+            f"{FOLD_COUNT} ten-day folds are still a limited research sample, "
             "not a long-term validation window.",
             "Funding uses completed-candle-close proxy prices, not exact historical mark prices.",
             "Parameter grid is sensitivity analysis, not a fitted or "
