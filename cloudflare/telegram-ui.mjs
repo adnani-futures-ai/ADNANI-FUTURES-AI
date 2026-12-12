@@ -168,7 +168,7 @@ async function decide(env,reqId,admin,chat,approve) {
   if(u?.chat_id) await send(env,u.chat_id,"🎉 عضویت شما فعال شد\nطرح: "+p.title+"\nاعتبار تا: "+exp,userKeyboard(await userFeatures(env,r.telegram_user_id)));
   return send(env,chat,"درخواست #"+reqId+" تأیید شد.",ADMIN);
 }
-async function signalDashboard(env,chat,keyboard) {
+async function signalDashboard(env,chat,keyboard,isAdminUser=false) {
   const rows=await env.DB.prepare("SELECT status,COUNT(*) AS n FROM signal_events GROUP BY status").all();
   const byStatus=Object.fromEntries((rows.results||[]).map(x=>[x.status,Number(x.n)]));
   const outcomes=await env.DB.prepare("SELECT outcome,COUNT(*) AS n FROM signal_events WHERE status='FINISHED' AND outcome IS NOT NULL GROUP BY outcome").all();
@@ -191,14 +191,14 @@ async function signalDashboard(env,chat,keyboard) {
     "📈 نسبت سود به ضرر (Profit Factor): "+pf+"\n"+
     "خالص عملکرد: "+Number(perf?.net_r||0).toFixed(2)+"R"+
     " | سیگنال‌های بسته‌شده: "+fmt(perf?.closed_count)+"\n\n"+
-    "محاسبه فقط بر اساس سیگنال‌های پایان‌یافته و نتیجه ثبت‌شده است؛ WATCH به‌تنهایی سیگنال معاملاتی محسوب نمی‌شود.";
+    "محاسبه فقط بر اساس سیگنال‌های پایان‌یافته و نتیجه ثبت‌شده است؛ WATCH به‌تنهایی سیگنال معاملاتی محسوب نمی‌شود. عملکرد R فعلاً پیش از کارمزد، فاندینگ و لغزش قیمت است.";
   return send(env,chat,textBody,{
     inline_keyboard:[
       [{text:"🔭 در حال رصد",callback_data:"sig:MONITORING"},{text:"🟡 منتظر شروع",callback_data:"sig:PENDING"}],
       [{text:"🟢 شروع‌شده",callback_data:"sig:STARTED"},{text:"🏁 پایان‌یافته",callback_data:"sig:FINISHED"}],
       [{text:"📨 همه سیگنال‌های صادرشده",callback_data:"sig:ALL"}],
       [{text:"✅ موفق‌ها",callback_data:"sig:SUCCESS"},{text:"❌ ناموفق‌ها",callback_data:"sig:FAILED"}],
-      [{text:"♻️ ریست همه اطلاعات سیگنال",callback_data:"sigreset:ask"}],
+      ...(isAdminUser ? [[{text:"♻️ ریست همه اطلاعات سیگنال",callback_data:"sigreset:ask"}]] : []),
       [{text:"↩️ بازگشت",callback_data:"sig:BACK"}]
     ]
   });
@@ -267,7 +267,7 @@ async function callback(env,q) {
       inline_keyboard:[[{text:"🗑 بله، همه سیگنال‌ها پاک شوند",callback_data:"sigreset:confirm"},{text:"لغو",callback_data:"sigreset:cancel"}]]
     });
   }
-  if(action==="sigreset"&&value==="cancel") return signalDashboard(env,chat,ADMIN);
+  if(action==="sigreset"&&value==="cancel") return signalDashboard(env,chat,ADMIN,true);
   if(action==="sigreset"&&value==="confirm"){
     const before=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events").first();
     await env.DB.prepare("DELETE FROM signal_events").run();
@@ -455,7 +455,7 @@ export async function handleTelegramUpdate(update,env,ctx,manualScan) {
   }
   if(text==="📊 بررسی سیگنال‌ها"||cmd==="/signals"){
     if(!admin&&!features.has("signals"))return send(env,chat,"این قابلیت در طرح فعلی شما فعال نیست.",keyboard);
-    return signalDashboard(env,chat,keyboard);
+    return signalDashboard(env,chat,keyboard,admin);
   }
   if(text==="👤 اشتراک من"||cmd==="/mysub")return mySubscription(env,id,chat);
   if(text==="💎 طرح‌ها"||cmd==="/plans")return plans(env,chat,id);
