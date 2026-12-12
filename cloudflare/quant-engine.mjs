@@ -1,0 +1,185 @@
+const finite = value => Number.isFinite(Number(value));
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+function validCandles(rows, minimum = 25) {
+  if (!Array.isArray(rows) || rows.length < minimum) return null;
+  const normalized = rows.map(row => ({
+    timestamp: Number(row.timestamp),
+    open: Number(row.open ?? row.close),
+    high: Number(row.high),
+    low: Number(row.low),
+    close: Number(row.close),
+    volume: Number(row.volume ?? 0),
+  }));
+  for (let i = 0; i < normalized.length; i += 1) {
+    const c = normalized[i];
+    if (![c.timestamp,c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite) ||
+        c.low <= 0 || c.close <= 0 || c.high < Math.max(c.open,c.close,c.low) ||
+        c.low > Math.min(c.open,c.close,c.high) || c.volume < 0 ||
+        (i && c.timestamp <= normalized[i - 1].timestamp)) return null;
+  }
+  return normalized;
+}
+
+function linearSlope(values) {
+  const n = values.length;
+  if (n < 3) return 0;
+  const meanX = (n - 1) / 2;
+  const meanY = values.reduce((a,b) => a + b, 0) / n;
+  let numerator = 0, denominator = 0;
+  for (let i = 0; i < n; i += 1) {
+    numerator += (i - meanX) * (values[i] - meanY);
+    denominator += (i - meanX) ** 2;
+  }
+  return denominator ? numerator / denominator : 0;
+}
+
+export function classifyMarketRegime(rows) {
+  const candles = validCandles(rows, 30);
+  if (!candles) return { regime: "UNKNOWN", direction: "NEUTRAL", volatilityPct: null, efficiency: null };
+  const closes = candles.slice(-30).map(c => c.close);
+  const returns = closes.slice(1).map((value, i) => Math.log(value / closes[i]));
+  const mean = returns.reduce((a,b) => a+b,0) / returns.length;
+  const variance = returns.reduce((a,b) => a + (b-mean)**2,0) / returns.length;
+  const volatilityPct = Math.sqrt(variance) * 100;
+  const path = closes.slice(1).reduce((sum,value,i) => sum + Math.abs(value-closes[i]),0);
+  const efficiency = path ? Math.abs(closes.at(-1)-closes[0]) / path : 0;
+  const slopePct = linearSlope(closes) / closes[0] * 100;
+  const direction = slopePct > 0.015 ? "BULLISH" : slopePct < -0.015 ? "BEARISH" : "NEUTRAL";
+  const regime = volatilityPct >= 1.8 ? "HIGH_VOLATILITY" :
+    efficiency < 0.22 ? "RANGING" :
+    direction === "NEUTRAL" ? "TRANSITIONAL" : "TRENDING";
+  return { regime, direction, volatilityPct, efficiency, slopePct };
+}
+
+export function independentTrendVote(rows) {
+  const candles = validCandles(rows, 30);
+  if (!candles) return { direction: "NEUTRAL", slopePct: null, confidence: 0 };
+  const closes = candles.slice(-30).map(c => c.close);
+  const slopePct = linearSlope(closes) / closes[0] * 100;
+  const direction = slopePct > 0.02 ? "LONG" : slopePct < -0.02 ? "SHORT" : "NEUTRAL";
+  const confidence = clamp(Math.abs(slopePct) * 1200, 0, 100);
+  return { direction, slopePct, confidence };
+}
+
+export function detectFalseBreakout(rows, lookback = 20, tolerancePct = 0.08) {
+  const candles = validCandles(rows, Math.max(lookback + 2, 25));
+  if (!candles) return { detected: false, side: null, reason: "insufficient_or_invalid_data" };
+  const current = candles.at(-1);
+  const prior = candles.slice(-(lookback + 1), -1);
+  const resistance = Math.max(...prior.map(c => c.high));
+  const support = Math.min(...prior.map(c => c.low));
+  const upperTolerance = resistance * tolerancePct / 100;
+  const lowerTolerance = support * tolerancePct / 100;
+  const failedUp = current.high > resistance + upperTolerance && current.close < resistance;
+  const failedDown = current.low < support - lowerTolerance && current.close > support;
+  if (failedUp) return { detected: true, side: "UP", level: resistance, close: current.close, timestamp: current.timestamp };
+  if (failedDown) return { detected: true, side: "DOWN", level: support, close: current.close, timestamp: current.timestamp };
+  return { detected: false, side: null, resistance, support, timestamp: current.timestamp };
+}
+
+export function relativeVolume(rows, lookback = 20) {
+  const candles = validCandles(rows, lookback + 2);
+  if (!candles) return { ratio: null, status: "UNKNOWN" };
+  const prior = candles.slice(-(lookback + 1), -1).map(c => c.volume).sort((a,b) => a-b);
+  const median = prior[Math.floor(prior.length / 2)];
+  const current = candles.at(-1).volume;
+  if (!(median > 0)) return { ratio: null, status: "UNKNOWN" };
+  const ratio = current / median;
+  return { ratio, status: ratio >= 1.5 ? "ELEVATED" : ratio <= 0.5 ? "LOW" : "NORMAL" };
+}
+
+export function scoreSignalQuality(input = {}) {
+  const reasons = [];
+  let score = 0;
+  const direction = input.direction;
+  const trends = input.trends || {};
+  const expectedTrend = direction === "LONG" ? "BULLISH" : direction === "SHORT" ? "BEARISH" : null;
+  if (!expectedTrend) reasons.push("جهت سیگنال نامعتبر");
+  else {
+    const aligned = ["4h","1h","15m"].filter(tf => trends[tf] === expectedTrend).length;
+    score += aligned * 12;
+    if (aligned !== 3) reasons.push("هم‌جهتی کامل سه تایم‌فریم وجود ندارد");
+  }
+  const vote = input.independentVote?.direction;
+  if (vote === direction) score += 18;
+  else reasons.push("موتور مستقل جهت را تأیید نکرد");
+  const regime = input.regime?.regime;
+  if (regime === "TRENDING") score += 12;
+  else if (regime === "RANGING" || regime === "TRANSITIONAL") score += 5;
+  else reasons.push(regime === "HIGH_VOLATILITY" ? "نوسان بازار بیش از حد بالاست" : "رژیم بازار نامشخص است");
+  if (input.falseBreakout?.detected) reasons.push("شکست کاذب محتمل است");
+  else if (input.falseBreakout && input.falseBreakout.detected === false) score += 10;
+  else reasons.push("داده تشخیص شکست کاذب موجود نیست");
+  const volumeRatio = Number(input.relativeVolume?.ratio);
+  if (Number.isFinite(volumeRatio) && volumeRatio >= 1) score += 8;
+  else reasons.push("حجم نسبی تأییدکننده نیست");
+  const turnover = Number(input.turnover24h);
+  if (Number.isFinite(turnover) && turnover >= 1_000_000) score += 8;
+  else reasons.push("نقدشوندگی ۲۴ساعته کافی تأیید نشده");
+  const spread = Number(input.spreadPct);
+  if (Number.isFinite(spread) && spread <= 0.10) score += 8;
+  else reasons.push("اسپرد قابل قبول تأیید نشده");
+  const rr = Number(input.riskReward);
+  if (Number.isFinite(rr) && rr >= 2) score += 8;
+  else reasons.push("نسبت ریسک به بازده کمتر از ۲ یا نامشخص است");
+  const age = Number(input.dataAgeSeconds);
+  if (Number.isFinite(age) && age <= 120) score += 8;
+  else reasons.push("تازگی داده تأیید نشده");
+  const news = input.newsRisk;
+  if (news === "LOW" || news === "NONE") score += 8;
+  else if (news === "HIGH" || news === "CRITICAL") reasons.push("ریسک خبری بالا یا بحرانی است");
+  else reasons.push("وضعیت ریسک خبری نامشخص است");
+  const hardBlockers = [];
+  if (input.falseBreakout?.detected) hardBlockers.push("FALSE_BREAKOUT");
+  if (news === "HIGH" || news === "CRITICAL") hardBlockers.push("NEWS_RISK");
+  if (Number.isFinite(age) && age > 120) hardBlockers.push("STALE_DATA");
+  if (Number.isFinite(spread) && spread > 0.15) hardBlockers.push("WIDE_SPREAD");
+  if (Number.isFinite(rr) && rr < 2) hardBlockers.push("LOW_RISK_REWARD");
+  return { score: clamp(score,0,100), eligible: score >= 80 && hardBlockers.length === 0,
+    complete: reasons.length === 0, reasons, hardBlockers };
+}
+
+export function evaluateNewsRisk(events, now = Date.now(), horizonMinutes = 30) {
+  if (!Array.isArray(events)) return { risk: "UNKNOWN", blocked: false, reason: "news_feed_unavailable" };
+  const relevant = events.filter(event => {
+    const at = Date.parse(event?.timestamp);
+    const impact = String(event?.impact || "").toUpperCase();
+    return Number.isFinite(at) && at >= now - horizonMinutes*60_000 &&
+      at <= now + horizonMinutes*60_000 && ["HIGH","CRITICAL"].includes(impact);
+  });
+  if (relevant.some(event => String(event.impact).toUpperCase() === "CRITICAL"))
+    return { risk: "CRITICAL", blocked: true, reason: "critical_news_window", count: relevant.length };
+  if (relevant.length) return { risk: "HIGH", blocked: true, reason: "high_impact_news_window", count: relevant.length };
+  return { risk: "LOW", blocked: false, reason: "no_high_impact_event_in_supplied_feed", count: 0 };
+}
+
+export function calculatePositionRisk({ equity, riskPct, entry, stop, maxLeverage = 3 } = {}) {
+  const values = [equity,riskPct,entry,stop,maxLeverage].map(Number);
+  if (!values.every(Number.isFinite) || equity <= 0 || riskPct <= 0 || riskPct > 1 ||
+      entry <= 0 || stop <= 0 || entry === stop || maxLeverage < 1 || maxLeverage > 20) {
+    return { valid: false, reason: "invalid_risk_inputs" };
+  }
+  const riskBudget = equity * riskPct / 100;
+  const stopDistancePct = Math.abs(entry-stop) / entry;
+  const notional = riskBudget / stopDistancePct;
+  const marginRequired = notional / maxLeverage;
+  return { valid: true, riskBudget, notional, marginRequired, quantity: notional / entry,
+    stopDistancePct: stopDistancePct * 100, maxLossAtStop: riskBudget, leverageIsInformational: true };
+}
+
+export function calculateCorrelation(leftRows, rightRows, lookback = 30) {
+  const left = validCandles(leftRows, lookback + 1);
+  const right = validCandles(rightRows, lookback + 1);
+  if (!left || !right) return { correlation: null, status: "INSUFFICIENT_DATA" };
+  const a = left.slice(-(lookback+1)).map((c,i,all) => i ? Math.log(c.close/all[i-1].close) : null).slice(1);
+  const b = right.slice(-(lookback+1)).map((c,i,all) => i ? Math.log(c.close/all[i-1].close) : null).slice(1);
+  const n = Math.min(a.length,b.length);
+  const ax=a.slice(-n), bx=b.slice(-n);
+  const ma=ax.reduce((s,v)=>s+v,0)/n, mb=bx.reduce((s,v)=>s+v,0)/n;
+  let cov=0, va=0, vb=0;
+  for(let i=0;i<n;i++){cov+=(ax[i]-ma)*(bx[i]-mb);va+=(ax[i]-ma)**2;vb+=(bx[i]-mb)**2;}
+  if (!va || !vb) return { correlation: null, status: "ZERO_VARIANCE" };
+  const correlation = cov / Math.sqrt(va*vb);
+  return { correlation, status: Math.abs(correlation) >= 0.8 ? "HIGH_CORRELATION" : "NORMAL" };
+}
