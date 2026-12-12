@@ -186,7 +186,7 @@ async function sendAdmin(env, message) {
 
 async function ensureTelegramWebhook(env) {
   if (!env.TELEGRAM_BOT_TOKEN || !env.WEBHOOK_SECRET || !env.PUBLIC_BASE_URL) return;
-  const url = `${String(env.PUBLIC_BASE_URL).replace(/\\/$/, "")}/telegram`;
+  const base = String(env.PUBLIC_BASE_URL);\n  const url = `${base.endsWith("/") ? base.slice(0, -1) : base}/telegram`;
   const info = await telegram(env, "getWebhookInfo");
   if (info.url !== url) {
     await telegram(env, "setWebhook", {
