@@ -38,7 +38,7 @@ class PaperTradeMonitor:
         if not 1 <= limit <= 100:
             raise ValueError("Paper monitor limit must be between 1 and 100")
 
-        candidates = self.database.get_recent_signal_candidates(limit)
+        candidates = self.database.get_open_signal_candidates(limit)
         entry_touches = 0
         terminal = 0
         ambiguous = 0
@@ -73,7 +73,7 @@ class PaperTradeMonitor:
 
         # Refresh statuses after entry checks. Fetch each symbol/timeframe
         # candle set once, then apply it independently to all matching candidates.
-        candidates = self.database.get_recent_signal_candidates(limit)
+        candidates = self.database.get_open_signal_candidates(limit)
         groups: dict[tuple[str, str], list[dict]] = {}
         for candidate in candidates:
             if candidate["status"] == "PAPER_ENTRY_TOUCHED":
