@@ -36,7 +36,8 @@ This document is the release checklist for the KuCoin-only rebuild. A green CI r
 - [ ] Owner adds TELEGRAM_BOT_TOKEN as a Cloudflare Secret.
 - [ ] Owner adds numeric ADMIN_TELEGRAM_IDS as a plain-text variable.
 - [x] WEBHOOK_SECRET is installed in the staging Worker.
-- [ ] Owner confirms PUBLIC_BASE_URL and Telegram webhook registration.
+- [x] PUBLIC_BASE_URL is configured in the staging Worker.
+- [ ] Register the Telegram webhook after the owner adds the bot token.
 - [x] External CI test confirms an unauthenticated POST to /telegram is rejected with HTTP 401.
 - [ ] Confirm /start, /help, /status, /scan, /watchlist and /history end-to-end.
 - [ ] Confirm unauthorized users cannot access admin commands.
