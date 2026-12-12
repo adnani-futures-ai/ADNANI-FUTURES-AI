@@ -388,7 +388,7 @@ async function command(update, env, ctx) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
       const latest = await env.DB.prepare(
