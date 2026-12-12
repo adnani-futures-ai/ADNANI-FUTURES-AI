@@ -323,3 +323,21 @@ def test_paper_candidate_ignores_candle_that_started_before_entry(tmp_path):
         {"timestamp": candle_time, "high": 111.0, "low": 94.0},
     )
     assert status == "PAPER_ENTRY_TOUCHED"
+
+
+def test_short_paper_candidate_records_stop_loss(tmp_path):
+    db = Database(tmp_path / "paper-short.sqlite3")
+    db.initialize()
+    scan = _research_scan(entry=100.0, stop=105.0, target=91.0)
+    candidate_data = scan["watchlist"][0]["research_candidate"]
+    candidate_data["side"] = "SHORT"
+    db.save_scan_run(scan)
+    candidate = db.get_recent_signal_candidates()[0]
+
+    assert db.record_candidate_entry_touch("XBTUSDTM", 99.5) == 1
+    candle_time = int((_utc_now() + timedelta(minutes=30)).timestamp() * 1000)
+    status = db.evaluate_paper_candidate_candle(
+        candidate["id"],
+        {"timestamp": candle_time, "high": 106.0, "low": 98.0},
+    )
+    assert status == "PAPER_SL_HIT"
