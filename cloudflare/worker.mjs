@@ -1,5 +1,5 @@
 import { handleTelegramUpdate, notifyWatchSubscribers, notifySignalSubscribers } from "./telegram-ui.mjs";
-import { calculateCorrelation, calculateOrderBookSpread, classifyMarketRegime, detectFalseBreakout, evaluateStrategyHealth, independentTrendVote, relativeVolume, scoreSignalQuality } from "./quant-engine.mjs";
+import { calculateCorrelation, calculateOrderBookSpread, classifyMarketRegime, detectFalseBreakout, evaluateNewsRisk, evaluateStrategyHealth, independentTrendVote, parseEconomicCalendar, relativeVolume, scoreSignalQuality } from "./quant-engine.mjs";
 
 const KUCOIN = "https://api-futures.kucoin.com";
 const TIMEFRAMES = [
@@ -242,6 +242,53 @@ export function selectContractBatch(universe, offset = 0, batchSize = 12, skipSy
   return {items,offset:start,nextOffset:(start+examined)%universe.length,examined};
 }
 
+const NEWS_CALENDAR_URL = "https://www.financecalendar.com/wp-json/fc/v1/calendar?country=US,EU,GB&impact=high&limit=20";
+const NEWS_CALENDAR_CACHE_MS = 8 * 60 * 60 * 1000;
+
+async function getNewsRiskState(env) {
+  const nowMs=Date.now();
+  const nowIso=new Date(nowMs).toISOString();
+  const manual=await env.DB.prepare("SELECT state,source,expires_at FROM news_risk_state WHERE id=1").first();
+  if(manual?.source==="ADMIN_MANUAL"&&Date.parse(manual.expires_at||"")>nowMs)return manual.state;
+
+  let cache=await env.DB.prepare("SELECT events_json,status,fetched_at,expires_at FROM news_risk_cache WHERE id=1").first();
+  let events=null;
+  if(cache&&cache.status==="OK"&&Date.parse(cache.expires_at||"")>nowMs){
+    try{events=JSON.parse(cache.events_json||"[]");if(!Array.isArray(events))throw new Error("invalid_cached_events");}
+    catch{events=null;}
+  }
+  if(!events){
+    if(!env.FINANCE_CALENDAR_API_KEY)return "UNKNOWN";
+    const expiresAt=new Date(nowMs+NEWS_CALENDAR_CACHE_MS).toISOString();
+    try{
+      const response=await fetch(NEWS_CALENDAR_URL,{
+        headers:{"X-API-Key":env.FINANCE_CALENDAR_API_KEY},
+        signal:AbortSignal.timeout(8_000),
+      });
+      if(!response.ok)throw new Error("calendar_http_"+response.status);
+      const payload=await response.json();
+      events=parseEconomicCalendar(payload);
+      await env.DB.prepare("INSERT INTO news_risk_cache (id,events_json,status,fetched_at,expires_at,last_error,updated_at) VALUES (1,?,'OK',?,?,NULL,?) ON CONFLICT(id) DO UPDATE SET events_json=excluded.events_json,status='OK',fetched_at=excluded.fetched_at,expires_at=excluded.expires_at,last_error=NULL,updated_at=excluded.updated_at")
+        .bind(JSON.stringify(events),nowIso,expiresAt,nowIso).run();
+      cache={events_json:JSON.stringify(events),status:"OK",fetched_at:nowIso,expires_at:expiresAt};
+    }catch(error){
+      await env.DB.prepare("INSERT INTO news_risk_cache (id,events_json,status,fetched_at,expires_at,last_error,updated_at) VALUES (1,'[]','ERROR',?,?,?,?) ON CONFLICT(id) DO UPDATE SET events_json='[]',status='ERROR',fetched_at=excluded.fetched_at,expires_at=excluded.expires_at,last_error=excluded.last_error,updated_at=excluded.updated_at")
+        .bind(nowIso,expiresAt,String(error?.message||"calendar_fetch_failed").slice(0,160),nowIso).run();
+      await env.DB.prepare("INSERT INTO news_risk_state (id,state,source,checked_at,expires_at,updated_by,updated_at) VALUES (1,'UNKNOWN','FINANCE_CALENDAR_ERROR',?,?,NULL,?) ON CONFLICT(id) DO UPDATE SET state='UNKNOWN',source='FINANCE_CALENDAR_ERROR',checked_at=excluded.checked_at,expires_at=excluded.expires_at,updated_by=NULL,updated_at=excluded.updated_at")
+        .bind(nowIso,expiresAt,nowIso).run();
+      console.error("Economic calendar refresh failed");
+      return "UNKNOWN";
+    }
+  }
+  const risk=evaluateNewsRisk(events,nowMs,30);
+  const stateRow=await env.DB.prepare("SELECT state,source FROM news_risk_state WHERE id=1").first();
+  if(stateRow?.source!=="ADMIN_MANUAL"&&(stateRow?.state!==risk.risk||stateRow?.source!=="FINANCE_CALENDAR")){
+    await env.DB.prepare("INSERT INTO news_risk_state (id,state,source,checked_at,expires_at,updated_by,updated_at) VALUES (1,?,'FINANCE_CALENDAR',?,?,NULL,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state,source='FINANCE_CALENDAR',checked_at=excluded.checked_at,expires_at=excluded.expires_at,updated_by=NULL,updated_at=excluded.updated_at")
+      .bind(risk.risk,cache.fetched_at,cache.expires_at,nowIso).run();
+  }
+  return risk.risk;
+}
+
 async function scanMarket(env = {}, offset = 0) {
   const contracts = await kucoin("/api/v1/contracts/active");
   const eligibleCount = contracts.filter((c) =>
@@ -251,8 +298,7 @@ async function scanMarket(env = {}, offset = 0) {
   const configuredLimit = Number(env.SCAN_UNIVERSE_LIMIT || 100);
   const universe = selectContracts(contracts, Number.isFinite(configuredLimit) ? configuredLimit : 100);
   if (universe.length < 61) throw new Error("KuCoin returned fewer than 61 eligible USDT-M contracts");
-  const newsRow = await env.DB.prepare("SELECT state,expires_at FROM news_risk_state WHERE id=1").first();
-  const newsRisk = newsRow && Date.parse(newsRow.expires_at || "") > Date.now() ? newsRow.state : "UNKNOWN";
+  const newsRisk = await getNewsRiskState(env);
   const recentStrategyTrades = await env.DB.prepare(
     "SELECT realized_r FROM signal_events WHERE status='FINISHED' AND realized_r IS NOT NULL AND strategy_version='quant-structure-breakout-2R-v3' ORDER BY finished_at DESC,id DESC LIMIT 30"
   ).all();
