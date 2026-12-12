@@ -239,8 +239,8 @@ test("signal notification shows fixed levels and decision evidence without calli
       market_regime: "TRENDING", independent_vote: "LONG", correlation_risk: "LOW",
     },
   });
-  assert.equal(message.split("\\n")[0], "📣 سیگنال جدید ADNANI FUTURES | KuCoin");
-  assert.equal(message.split("\\n")[1], "🟢 ▲ LONG");
+  assert.equal(message.split(String.fromCharCode(10))[0], "📣 سیگنال جدید ADNANI FUTURES | KuCoin");
+  assert.equal(message.split(String.fromCharCode(10))[1], "🟢 ▲ LONG");
   assert.ok(message.includes("Enter: 100"));
   assert.ok(message.includes("Stop: 98"));
   assert.ok(message.includes("Take: 104"));
@@ -249,7 +249,7 @@ test("signal notification shows fixed levels and decision evidence without calli
   assert.ok(message.includes("ملاحظات کیفیت: حجم نسبی پایین‌تر از حد مطلوب است"));
   assert.ok(!message.includes("احتمال موفقیت: 82%"));
   const short = formatSignalNotification({ kind: "ISSUED", signal: { symbol: "ETHUSDTM", direction: "SHORT", entry_price: 50, stop_loss: 52, take_profit_1: 46 } });
-  assert.ok(short.startsWith("📣 سیگنال جدید ADNANI FUTURES | KuCoin\\n🔴 ▼ SHORT"));
+  assert.ok(short.startsWith("📣 سیگنال جدید ADNANI FUTURES | KuCoin" + String.fromCharCode(10) + "🔴 ▼ SHORT"));
 });
 
 test("operational alert cooldown deduplicates repeated failures and allows recovery notification",()=>{
