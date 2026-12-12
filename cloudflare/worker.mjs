@@ -10,7 +10,7 @@ function finitePositive(value) {
   return Number.isFinite(number) && number > 0 ? number : null;
 }
 
-export function analyzeStructure(candles) {
+export function analyzeStructure(candles, intervalMinutes = 15) {
   if (!Array.isArray(candles) || candles.length < 30) {
     throw new Error("At least 30 completed candles are required");
   }
@@ -27,7 +27,7 @@ export function analyzeStructure(candles) {
       throw new Error("Malformed candle data");
     }
     if (i && (row.timestamp <= rows[i - 1].timestamp ||
-        row.timestamp - rows[i - 1].timestamp > 1.5 * 60 * 60 * 1000 * 4)) {
+        row.timestamp - rows[i - 1].timestamp > 1.5 * intervalMinutes * 60_000)) {
       throw new Error("Unordered or discontinuous candle history");
     }
   }
@@ -110,6 +110,7 @@ async function candles(symbol, timeframe) {
 async function scanMarket() {
   const contracts = await kucoin("/api/v1/contracts/active");
   if (!Array.isArray(contracts)) throw new Error("Malformed active-contract response");
+  if (!universe.length) throw new Error("KuCoin returned no eligible USDT-M contracts");
   const universe = contracts.filter((c) =>
     c && typeof c.symbol === "string" && /^[A-Z0-9]+USDTM$/.test(c.symbol) &&
     c.quoteCurrency === "USDT" && c.settleCurrency === "USDT" && c.status === "Open" &&
@@ -119,7 +120,7 @@ async function scanMarket() {
   const results = await Promise.all(universe.map(async (contract) => {
     try {
       const structures = await Promise.all(TIMEFRAMES.map(async (tf) =>
-        analyzeStructure(await candles(contract.symbol, tf))
+        analyzeStructure(await candles(contract.symbol, tf), tf.minutes)
       ));
       const trends = structures.map((s) => s.trend);
       const aligned = trends.every((v) => v === "BULLISH") ? "WATCH_LONG" :
@@ -164,10 +165,10 @@ async function sendAdmin(env, message) {
   });
 }
 
-async function persistScan(env, report) {
+async function persistScan(env, report, status) {
   const insert = await env.DB.prepare(
     "INSERT INTO scan_runs (completed_at, scanned_count, status) VALUES (?, ?, ?)"
-  ).bind(report.completedAt, report.scanned, "COMPLETED").run();
+  ).bind(report.completedAt, report.scanned, status).run();
   const runId = insert.meta.last_row_id;
   for (const item of report.items) {
     await env.DB.prepare(
@@ -180,7 +181,9 @@ async function persistScan(env, report) {
 
 async function scheduledScan(env) {
   const report = await scanMarket();
-  await persistScan(env, report);
+  const incomplete = report.items.some((i) => i.status === "DATA_UNAVAILABLE");
+  await persistScan(env, report, incomplete ? "COMPLETED_WITH_GAPS" : "COMPLETED");
+  if (incomplete) return report;
   const watch = report.items.filter((i) => i.status === "WATCH_LONG" || i.status === "WATCH_SHORT");
   const previous = await env.DB.prepare(
     "SELECT symbol, status FROM latest_watchlist ORDER BY symbol"
