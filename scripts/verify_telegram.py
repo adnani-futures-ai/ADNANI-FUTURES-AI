@@ -38,7 +38,10 @@ async def main() -> int:
                 return 1
             message_response = await client.post(
                 f"{base}/sendMessage",
-                json={"chat_id": admin_id, "text": "ADNANI FUTURES AI: اتصال تلگرام با موفقیت آزمایش شد."},
+                json={
+                    "chat_id": admin_id,
+                    "text": "ADNANI FUTURES AI: اتصال تلگرام با موفقیت آزمایش شد.",
+                },
             )
             message_response.raise_for_status()
             message = message_response.json()

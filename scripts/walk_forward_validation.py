@@ -133,7 +133,10 @@ async def main(symbol: str) -> int:
     positive_folds = sum(1 for item in folds if item["baseline"]["net_return_pct"] > 0)
     report = {
         "symbol": symbol,
-        "method": "Three chronological rolling out-of-sample folds; 60 prior candles are warmup only.",
+        "method": (
+            "Three chronological rolling out-of-sample folds; "
+            "60 prior candles are warmup only."
+        ),
         "data": {
             "15m_completed_candles": len(candles),
             "1h_completed_candles": len(one_hour),
@@ -158,8 +161,10 @@ async def main(symbol: str) -> int:
             "At most 500 recent candles are available per timeframe in this script.",
             "Three folds over a short recent window do not cover multiple market regimes.",
             "Funding uses completed-candle-close proxy prices, not exact historical mark prices.",
-            "Parameter grid is sensitivity analysis, not a fitted or optimized parameter selection.",
-            "Data source and implementation are not independent; external replication is still required.",
+            "Parameter grid is sensitivity analysis, not a fitted or "
+            "optimized parameter selection.",
+            "Data source and implementation are not independent; "
+            "external replication is still required.",
             "No simulated result guarantees live execution performance.",
         ],
     }
@@ -168,7 +173,9 @@ async def main(symbol: str) -> int:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Rolling walk-forward and parameter sensitivity research.")
+    parser = argparse.ArgumentParser(
+        description="Rolling walk-forward and parameter sensitivity research."
+    )
     parser.add_argument("symbol", nargs="?", default="XBTUSDTM")
     args = parser.parse_args()
     raise SystemExit(asyncio.run(main(args.symbol)))
