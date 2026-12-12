@@ -181,3 +181,12 @@ test("rotating contract batches cover the selected universe exactly once", () =>
   assert.equal(selectContractBatch(universe,95,10).items[5],"C0");
   assert.equal(selectContractBatch(universe,0,100).items.length,12);
 });
+
+test("selectContractBatch skips active symbols while preserving rotation progress", () => {
+  const universe=Array.from({length:20},(_,i)=>({symbol:"C"+i}));
+  const batch=selectContractBatch(universe,0,8,["C2","C3"]);
+  assert.equal(batch.items.length,8);
+  assert.deepEqual(batch.items.map(x=>x.symbol),["C0","C1","C4","C5","C6","C7","C8","C9"]);
+  assert.equal(batch.nextOffset,10);
+  assert.equal(selectContractBatch(universe,0,0).items.length,0);
+});
