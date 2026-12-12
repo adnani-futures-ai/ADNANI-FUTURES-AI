@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 import httpx
 
 from adnani.config import settings
@@ -170,6 +172,7 @@ class TelegramControlPlane:
             "/status": "status", "/signals": "signals", "/settings": "settings",
             "/users": "users", "/adduser": "adduser", "/removeuser": "removeuser",
             "/subscribe": "subscribe", "/unsubscribe": "unsubscribe",
+            "/mysub": "mysub",
         }
         action = aliases.get(command, "menu")
         if action in self.ADMIN_ACTIONS and not is_admin:
@@ -215,6 +218,18 @@ class TelegramControlPlane:
                 rows.append("مورد واجد شرایطی در فهرست مراقبت پیدا نشد.")
             rows.append("این خروجی سیگنال ورود نیست و Entry/TP/SL صادر نمی‌کند.")
             await self.send_message(chat_id, "\n".join(rows), self.admin_keyboard())
+        elif action == "mysub":
+            user = self.database.get_user(actor_id)
+            if not user or not self.database.is_active_subscriber(actor_id):
+                reply = "⛔ اشتراک فعال ندارید."
+            else:
+                expiry = user["subscription_expires_at"]
+                expiry_text = (
+                    datetime.fromisoformat(expiry).astimezone(timezone.utc).strftime("%Y-%m-%d")
+                    if expiry else "بدون تاریخ انقضا"
+                )
+                reply = f"✅ اشتراک شما فعال است. تاریخ پایان: {expiry_text}"
+            await self.send_message(chat_id, reply, self.user_keyboard())
         elif action == "signals":
             await self.send_message(
                 chat_id,
@@ -236,8 +251,13 @@ class TelegramControlPlane:
             lines = ["👥 کاربران ثبت‌شده (حداکثر ۵۰ مورد):"]
             for user in users:
                 state = "فعال" if user["active"] else "غیرفعال"
-                subscription = "اشتراک‌دار" if user["subscribed"] else "بدون اشتراک"
                 expiry = user["subscription_expires_at"]
+                if not user["subscribed"]:
+                    subscription = "بدون اشتراک"
+                elif expiry and datetime.fromisoformat(expiry) <= datetime.now(timezone.utc):
+                    subscription = "منقضی"
+                else:
+                    subscription = "اشتراک‌دار"
                 expiry_text = expiry[:10] if expiry else "بدون انقضا"
                 label = f"@{user['username']}" if user["username"] else user["first_name"]
                 lines.append(
@@ -294,6 +314,6 @@ class TelegramControlPlane:
             await self.send_message(
                 chat_id,
                 "فرمان‌ها: /start /help /status /signals /scan /users /adduser ID "
-                "/removeuser ID /subscribe ID DAYS /unsubscribe ID /settings",
+                "/removeuser ID /subscribe ID DAYS /unsubscribe ID /mysub /settings",
                 markup,
             )
