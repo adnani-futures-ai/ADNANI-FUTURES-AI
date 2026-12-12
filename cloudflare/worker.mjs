@@ -253,11 +253,13 @@ async function getNewsRiskState(env) {
 
   let cache=await env.DB.prepare("SELECT events_json,status,fetched_at,expires_at FROM news_risk_cache WHERE id=1").first();
   let events=null;
-  if(cache&&cache.status==="OK"&&Date.parse(cache.expires_at||"")>nowMs){
-    try{events=JSON.parse(cache.events_json||"[]");if(!Array.isArray(events))throw new Error("invalid_cached_events");}
-    catch{events=null;}
+  const cacheFresh=!!cache&&Date.parse(cache.expires_at||"")>nowMs;
+  if(cacheFresh&&cache.status==="ERROR")return "UNKNOWN";
+  if(cacheFresh&&cache.status==="OK"){
+    try{events=JSON.parse(cache.events_json||"[]");if(!Array.isArray(events))return "UNKNOWN";}
+    catch{return "UNKNOWN";}
   }
-  if(!events){
+  if(!cacheFresh){
     if(!env.FINANCE_CALENDAR_API_KEY)return "UNKNOWN";
     const expiresAt=new Date(nowMs+NEWS_CALENDAR_CACHE_MS).toISOString();
     try{
@@ -282,7 +284,8 @@ async function getNewsRiskState(env) {
   }
   const risk=evaluateNewsRisk(events,nowMs,30);
   const stateRow=await env.DB.prepare("SELECT state,source FROM news_risk_state WHERE id=1").first();
-  if(stateRow?.source!=="ADMIN_MANUAL"&&(stateRow?.state!==risk.risk||stateRow?.source!=="FINANCE_CALENDAR")){
+  const manualExpired=manual?.source==="ADMIN_MANUAL"&&Date.parse(manual.expires_at||"")<=nowMs;
+  if((stateRow?.source!=="ADMIN_MANUAL"||manualExpired)&&(stateRow?.state!==risk.risk||stateRow?.source!=="FINANCE_CALENDAR")){
     await env.DB.prepare("INSERT INTO news_risk_state (id,state,source,checked_at,expires_at,updated_by,updated_at) VALUES (1,?,'FINANCE_CALENDAR',?,?,NULL,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state,source='FINANCE_CALENDAR',checked_at=excluded.checked_at,expires_at=excluded.expires_at,updated_by=NULL,updated_at=excluded.updated_at")
       .bind(risk.risk,cache.fetched_at,cache.expires_at,nowIso).run();
   }
