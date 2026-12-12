@@ -86,3 +86,47 @@ async def test_scanner_rejects_missing_candle_intervals():
 def test_scanner_rejects_non_positive_concurrency():
     with pytest.raises(ValueError):
         MarketScanner(provider=FakeProvider(), concurrency=0)
+
+
+@pytest.mark.asyncio
+async def test_scanner_exposes_candidate_only_after_three_timeframe_alignment_and_15m_trigger():
+    class BreakoutProvider(FakeProvider):
+        async def candles(self, symbol, timeframe, limit):
+            rows = await super().candles(symbol, timeframe, limit)
+            if timeframe == "15m":
+                previous_high = max(row["high"] for row in rows[:-3])
+                rows[-1]["close"] = previous_high + 2
+                rows[-1]["open"] = previous_high + 1
+                rows[-1]["high"] = previous_high + 2.5
+                rows[-1]["low"] = previous_high + 0.5
+            return rows
+
+    result = await MarketScanner(provider=BreakoutProvider()).scan(limit=1)
+    item = result["watchlist"][0]
+    assert item["trend"] == {"4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH"}
+    assert item["research_candidate"]["status"] == "CANDIDATE_NOT_LIVE"
+    assert item["research_candidate"]["side"] == "LONG"
+    assert item["research_candidate"]["stop_loss"] < item["research_candidate"]["entry"]
+    assert item["research_candidate"]["entry"] < item["research_candidate"]["take_profit"]
+    assert result["research_candidate_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_scanner_does_not_create_candidate_when_higher_timeframes_disagree():
+    class MixedProvider(FakeProvider):
+        async def candles(self, symbol, timeframe, limit):
+            rows = await super().candles(symbol, timeframe, limit)
+            if timeframe == "4h":
+                rows = []
+                for index in range(80):
+                    close = 130 - 0.25 * index + 2 * math.sin(index * math.pi / 6)
+                    rows.append({
+                        "timestamp": 1_700_000_000_000 + index * 14_400_000,
+                        "open": close, "high": close + 0.3,
+                        "low": close - 0.3, "close": close,
+                    })
+            return rows
+
+    result = await MarketScanner(provider=MixedProvider()).scan(limit=1)
+    assert result["watchlist"][0]["research_candidate"] is None
+    assert result["research_candidate_count"] == 0
