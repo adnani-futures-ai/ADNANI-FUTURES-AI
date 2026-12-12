@@ -284,7 +284,8 @@ async function getNewsRiskState(env) {
   }
   const risk=evaluateNewsRisk(events,nowMs,30);
   const stateRow=await env.DB.prepare("SELECT state,source FROM news_risk_state WHERE id=1").first();
-  const manualExpired=manual?.source==="ADMIN_MANUAL"&&Date.parse(manual.expires_at||"")<=nowMs;
+  const manualExpiry=Date.parse(manual?.expires_at||"");
+  const manualExpired=manual?.source==="ADMIN_MANUAL"&&(!Number.isFinite(manualExpiry)||manualExpiry<=nowMs);
   if((stateRow?.source!=="ADMIN_MANUAL"||manualExpired)&&(stateRow?.state!==risk.risk||stateRow?.source!=="FINANCE_CALENDAR")){
     await env.DB.prepare("INSERT INTO news_risk_state (id,state,source,checked_at,expires_at,updated_by,updated_at) VALUES (1,?,'FINANCE_CALENDAR',?,?,NULL,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state,source='FINANCE_CALENDAR',checked_at=excluded.checked_at,expires_at=excluded.expires_at,updated_by=NULL,updated_at=excluded.updated_at")
       .bind(risk.risk,cache.fetched_at,cache.expires_at,nowIso).run();
