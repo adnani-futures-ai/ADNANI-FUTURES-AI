@@ -1,13 +1,14 @@
-from statistics import mean
+from bisect import bisect_right
+from statistics import mean, median
 import math
 
 
 def _validate_candles(
     candles: list[dict],
-) -> tuple[list[float], list[float], list[float]]:
+) -> tuple[list[int], list[float], list[float], list[float]]:
     if len(candles) < 100:
         raise ValueError("At least 100 candles are required for this prototype backtest")
-    highs, lows, closes = [], [], []
+    timestamps, highs, lows, closes = [], [], [], []
     previous_timestamp = None
     for candle in candles:
         try:
@@ -22,11 +23,37 @@ def _validate_candles(
             raise ValueError("Invalid OHLC range in backtest input")
         if previous_timestamp is not None and timestamp <= previous_timestamp:
             raise ValueError("Backtest candles must be strictly time-ordered")
+        timestamps.append(timestamp)
         previous_timestamp = timestamp
         highs.append(high)
         lows.append(low)
         closes.append(close)
-    return highs, lows, closes
+    return timestamps, highs, lows, closes
+
+
+def _normalize_funding(
+    funding_history: list[dict] | None,
+    timestamps: list[int],
+) -> list[dict]:
+    if funding_history is None:
+        return []
+    normalized = []
+    seen = set()
+    for item in funding_history:
+        try:
+            timestamp = int(item["timestamp"])
+            rate = float(item["funding_rate"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Malformed historical funding record") from exc
+        if not math.isfinite(rate) or abs(rate) > 0.1:
+            raise ValueError("Invalid historical funding rate")
+        if not timestamps[0] <= timestamp <= timestamps[-1]:
+            raise ValueError("Funding record falls outside backtest candle range")
+        if timestamp in seen:
+            raise ValueError("Duplicate historical funding timestamp")
+        seen.add(timestamp)
+        normalized.append({"timestamp": timestamp, "funding_rate": rate})
+    return sorted(normalized, key=lambda item: item["timestamp"])
 
 
 def run_backtest(
@@ -37,10 +64,22 @@ def run_backtest(
     risk_fraction: float = 0.01,
     initial_equity: float = 10_000.0,
     max_holding_bars: int = 48,
+    contract_multiplier: float = 1.0,
+    lot_size: float = 1.0,
+    max_leverage: float = 20.0,
+    funding_history: list[dict] | None = None,
 ) -> dict:
-    """Evaluate a deliberately simple research baseline; never a live signal generator."""
-    highs, lows, closes = _validate_candles(candles)
-    numeric = (fee_bps, slippage_bps, risk_fraction, initial_equity)
+    """Research baseline using linear USDT-M contract multipliers and historical funding."""
+    timestamps, highs, lows, closes = _validate_candles(candles)
+    numeric = (
+        fee_bps,
+        slippage_bps,
+        risk_fraction,
+        initial_equity,
+        contract_multiplier,
+        lot_size,
+        max_leverage,
+    )
     if not all(math.isfinite(value) for value in numeric):
         raise ValueError("Backtest parameters must be finite")
     if not 0 <= fee_bps <= 100 or not 0 <= slippage_bps <= 100:
@@ -49,6 +88,15 @@ def run_backtest(
         raise ValueError("Risk fraction must be greater than zero and at most 1%")
     if initial_equity <= 0 or not 1 <= max_holding_bars <= 500:
         raise ValueError("Invalid equity or holding-period parameter")
+    if contract_multiplier <= 0 or lot_size <= 0 or not 1 <= max_leverage <= 125:
+        raise ValueError("Invalid contract multiplier, lot size or leverage cap")
+
+    funding = _normalize_funding(funding_history, timestamps)
+    candle_interval_ms = int(median(
+        b - a for a, b in zip(timestamps, timestamps[1:])
+    ))
+    if candle_interval_ms <= 0:
+        raise ValueError("Invalid candle interval for funding alignment")
 
     fee_rate = fee_bps / 10_000
     slip_rate = slippage_bps / 10_000
@@ -57,6 +105,7 @@ def run_backtest(
     max_drawdown = 0.0
     trades = []
     index = 60
+    funding_events_applied = 0
 
     while index < len(candles) - 1 and equity > 0:
         fast = mean(closes[index - 7:index + 1])
@@ -86,22 +135,10 @@ def run_backtest(
             index += 1
             continue
 
-        risk_cash = equity * risk_fraction
-        loss_per_contract = (
-            abs(entry - estimated_stop_fill)
-            + abs(entry) * fee_rate
-            + abs(estimated_stop_fill) * fee_rate
-        )
-        if loss_per_contract <= 0:
-            index += 1
-            continue
-        quantity = risk_cash / loss_per_contract
-        entry_fee = abs(quantity * entry) * fee_rate
         last_index = min(len(candles) - 1, index + max_holding_bars)
         exit_index = last_index
         exit_reason = "TIME_EXIT"
         raw_exit = closes[last_index]
-
         for cursor in range(index + 1, last_index + 1):
             stop_hit = lows[cursor] <= stop if direction == 1 else highs[cursor] >= stop
             target_hit = highs[cursor] >= target if direction == 1 else lows[cursor] <= target
@@ -112,29 +149,78 @@ def run_backtest(
                 exit_index, raw_exit, exit_reason = cursor, target, "TAKE_PROFIT"
                 break
 
+        entry_timestamp = timestamps[index + 1]
+        exit_timestamp = timestamps[exit_index]
+        trade_funding = [
+            event for event in funding
+            if entry_timestamp < event["timestamp"] < exit_timestamp
+        ]
+        funding_per_contract = 0.0
+        for event in trade_funding:
+            completed_index = bisect_right(
+                timestamps, event["timestamp"] - candle_interval_ms
+            ) - 1
+            if completed_index < 0:
+                raise ValueError("Insufficient completed candles to price a funding event")
+            mark_proxy = closes[completed_index]
+            funding_per_contract += (
+                -direction * contract_multiplier * mark_proxy * event["funding_rate"]
+            )
+
         exit_fill = raw_exit * (1 - slip_rate * direction)
-        exit_fee = abs(quantity * exit_fill) * fee_rate
-        gross_pnl = quantity * (exit_fill - entry) * direction
+        loss_per_contract = (
+            contract_multiplier * abs(entry - estimated_stop_fill)
+            + contract_multiplier * entry * fee_rate
+            + contract_multiplier * estimated_stop_fill * fee_rate
+            + max(0.0, -funding_per_contract)
+        )
+        risk_cash = equity * risk_fraction
+        if loss_per_contract <= 0:
+            index += 1
+            continue
+        quantity_by_risk = risk_cash / loss_per_contract
+        notional_per_contract = contract_multiplier * entry
+        quantity_by_leverage = equity * max_leverage / notional_per_contract
+        raw_quantity = min(quantity_by_risk, quantity_by_leverage)
+        quantity = math.floor((raw_quantity + 1e-12) / lot_size) * lot_size
+        if quantity < lot_size:
+            index += 1
+            continue
+
+        entry_fee = quantity * contract_multiplier * entry * fee_rate
+        exit_fee = quantity * contract_multiplier * exit_fill * fee_rate
+        gross_pnl = (
+            quantity * contract_multiplier * (exit_fill - entry) * direction
+        )
+        funding_pnl = quantity * funding_per_contract
         total_fees = entry_fee + exit_fee
-        net_pnl = gross_pnl - total_fees
+        net_pnl = gross_pnl - total_fees + funding_pnl
         r_multiple = net_pnl / risk_cash if risk_cash else 0.0
         equity_before = equity
+        notional = quantity * contract_multiplier * entry
+        actual_leverage = notional / equity_before
         equity += net_pnl
         peak_equity = max(peak_equity, equity)
         drawdown = (peak_equity - equity) / peak_equity * 100
         max_drawdown = max(max_drawdown, drawdown)
+        funding_events_applied += len(trade_funding)
 
         trades.append({
             "side": side,
-            "entry_timestamp": candles[index + 1]["timestamp"],
-            "exit_timestamp": candles[exit_index]["timestamp"],
+            "entry_timestamp": entry_timestamp,
+            "exit_timestamp": exit_timestamp,
             "entry_price": round(entry, 10),
             "exit_price": round(exit_fill, 10),
             "stop_loss": round(stop, 10),
             "take_profit": round(target, 10),
             "exit_reason": exit_reason,
             "quantity_contracts": round(quantity, 8),
+            "contract_multiplier": contract_multiplier,
+            "notional_usdt": round(notional, 8),
+            "actual_leverage": round(actual_leverage, 6),
             "fees_paid": round(total_fees, 8),
+            "funding_cashflow": round(funding_pnl, 8),
+            "funding_events": len(trade_funding),
             "net_pnl": round(net_pnl, 8),
             "return_r": round(r_multiple, 6),
             "equity_before": round(equity_before, 8),
@@ -164,16 +250,24 @@ def run_backtest(
         "initial_equity": initial_equity,
         "final_equity": round(equity, 8),
         "risk_per_trade_pct": risk_fraction * 100,
+        "contract_multiplier": contract_multiplier,
+        "lot_size": lot_size,
+        "max_leverage_cap": max_leverage,
         "fee_bps_per_side": fee_bps,
         "slippage_bps_per_side": slippage_bps,
-        "funding_included": False,
-        "funding_warning": "Historical funding cashflows are not included in this prototype.",
+        "funding_included": funding_history is not None,
+        "funding_data_points": len(funding),
+        "funding_events_applied": funding_events_applied,
+        "funding_mark_price_method": (
+            "Latest fully completed candle close before each settlement; proxy, not exact mark."
+        ),
         "intrabar_policy": (
-            "If stop and target are both touched in one candle, stop-loss is assumed first."
+            "Stop is assumed first if stop and target are both touched in one candle; "
+            "funding events within the exit candle are excluded because intrabar order is unknown."
         ),
         "validation_warning": (
-            "Prototype baseline only. No walk-forward split, out-of-sample test, "
-            "funding model or parameter robustness test has been completed."
+            "Prototype baseline only. No walk-forward split, out-of-sample test "
+            "or parameter robustness test has been completed."
         ),
         "trade_history": trades,
     }

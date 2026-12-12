@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     admin_telegram_ids: str = ""
     public_base_url: str = ""
     risk_per_trade_percent: float = Field(default=1.0, gt=0, le=1.0)
+    max_backtest_leverage: float = Field(default=20.0, ge=1, le=20)
     scan_max_symbols: int = Field(default=15, ge=1, le=50)
 
     @property

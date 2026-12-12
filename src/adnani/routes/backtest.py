@@ -15,7 +15,7 @@ provider = KuCoinPublicMarketData()
 @router.get("/backtest/run")
 async def run_symbol_backtest(
     symbol: str = Query(pattern=r"^[A-Z0-9]+USDTM$"),
-    interval: str = Query("1h", pattern=r"^(15m|1h|4h|1d)$"),
+    interval: str = Query("1h", pattern=r"^(15m|1h|4h)$"),
     limit: int = Query(500, ge=100, le=500),
     slippage_bps: float = Query(2.0, ge=0, le=100),
 ):
@@ -27,19 +27,40 @@ async def run_symbol_backtest(
         contract = next((item for item in contracts if item.get("symbol") == symbol), None)
         if contract is None:
             raise ValueError("Contract is not currently active on KuCoin")
+
+        multiplier = float(contract["multiplier"])
+        lot_size = float(contract["lotSize"])
+        contract_max_leverage = float(contract["maxLeverage"])
         fee_rate = float(contract["takerFeeRate"])
-        if not math.isfinite(fee_rate) or fee_rate < 0:
-            raise ValueError("KuCoin contract taker fee is invalid")
+        values = (multiplier, lot_size, contract_max_leverage, fee_rate)
+        if not all(math.isfinite(value) for value in values):
+            raise ValueError("KuCoin contract metadata contains non-finite values")
+        if multiplier <= 0 or lot_size <= 0 or contract_max_leverage < 1 or fee_rate < 0:
+            raise ValueError("KuCoin contract metadata contains invalid sizing values")
+
+        funding = await provider.funding_history(
+            symbol,
+            candles[0]["timestamp"],
+            candles[-1]["timestamp"],
+        )
+        if not funding:
+            raise ValueError("No historical public funding records for selected candle window")
+
         result = run_backtest(
             candles,
             fee_bps=fee_rate * 10_000,
             slippage_bps=slippage_bps,
             risk_fraction=settings.risk_per_trade_percent / 100,
+            contract_multiplier=multiplier,
+            lot_size=lot_size,
+            max_leverage=min(contract_max_leverage, settings.max_backtest_leverage),
+            funding_history=funding,
         )
         return {
             "symbol": symbol,
             "interval": interval,
             "fee_source": "KuCoin active-contract takerFeeRate",
+            "funding_source": "KuCoin public funding history",
             **result,
         }
     except (KeyError, TypeError, ValueError, httpx.HTTPError) as exc:

@@ -33,6 +33,68 @@ def test_fees_and_slippage_reduce_net_pnl():
     assert charged["net_pnl"] < free["net_pnl"]
 
 
+def test_contract_multiplier_and_leverage_cap_limit_position_size():
+    result = run_backtest(
+        _uptrend_candles(),
+        fee_bps=6,
+        contract_multiplier=0.001,
+        lot_size=1,
+        max_leverage=20,
+    )
+    for trade in result["trade_history"]:
+        assert trade["actual_leverage"] <= 20.000001
+        assert trade["quantity_contracts"] >= 1
+        assert trade["notional_usdt"] > 0
+
+
+def test_funding_changes_long_and_short_cashflows():
+    candles = _uptrend_candles()
+    no_funding = run_backtest(
+        candles,
+        fee_bps=6,
+        contract_multiplier=0.001,
+    )
+    first = no_funding["trade_history"][0]
+    funding_timestamp = first["entry_timestamp"] + 2 * 3_600_000
+    funding = [{"timestamp": funding_timestamp, "funding_rate": 0.001}]
+    charged = run_backtest(
+        candles,
+        fee_bps=6,
+        contract_multiplier=0.001,
+        funding_history=funding,
+    )
+    assert charged["funding_included"] is True
+    assert charged["funding_events_applied"] > 0
+    assert charged["trade_history"][0]["funding_cashflow"] < 0
+
+
+def test_funding_is_included_in_stop_risk_sizing():
+    candles = _uptrend_candles()
+    initial = run_backtest(
+        candles,
+        fee_bps=6,
+        contract_multiplier=0.001,
+        max_holding_bars=10,
+    )
+    trade = initial["trade_history"][0]
+    entry_index = next(
+        index for index, candle in enumerate(candles)
+        if candle["timestamp"] == trade["entry_timestamp"]
+    )
+    candles[entry_index]["low"] = trade["stop_loss"] - 1
+    candles[entry_index]["high"] = trade["take_profit"] + 1
+    event_timestamp = candles[entry_index]["timestamp"] + 2 * 3_600_000
+    result = run_backtest(
+        candles,
+        fee_bps=6,
+        contract_multiplier=0.001,
+        max_holding_bars=10,
+        funding_history=[{"timestamp": event_timestamp, "funding_rate": 0.01}],
+    )
+    assert result["trade_history"][0]["exit_reason"] == "STOP_LOSS"
+    assert result["trade_history"][0]["return_r"] >= -1.0001
+
+
 def test_backtest_rejects_invalid_candles():
     candles = _uptrend_candles()
     candles[10]["high"] = 1
@@ -45,17 +107,10 @@ def test_backtest_rejects_risk_over_one_percent():
         run_backtest(_uptrend_candles(), fee_bps=6, risk_fraction=0.02)
 
 
-def test_backtest_assumes_stop_first_when_both_levels_hit():
-    candles = _uptrend_candles(120)
-    result = run_backtest(candles, fee_bps=0, slippage_bps=0, max_holding_bars=10)
-    first = result["trade_history"][0]
-    entry_bar = next(
-        i for i, candle in enumerate(candles)
-        if candle["timestamp"] == first["entry_timestamp"]
-    )
-    candles[entry_bar]["low"] = first["stop_loss"] - 1
-    candles[entry_bar]["high"] = first["take_profit"] + 1
-    repeated = run_backtest(candles, fee_bps=6, slippage_bps=2, max_holding_bars=10)
-    stop_trade = repeated["trade_history"][0]
-    assert stop_trade["exit_reason"] == "STOP_LOSS"
-    assert stop_trade["return_r"] >= -1.0001
+def test_backtest_rejects_invalid_funding_history():
+    with pytest.raises(ValueError):
+        run_backtest(
+            _uptrend_candles(),
+            fee_bps=6,
+            funding_history=[{"timestamp": 1, "funding_rate": 0.001}],
+        )
