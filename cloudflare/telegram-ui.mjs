@@ -174,7 +174,7 @@ async function callback(env,q) {
     return send(env,chat,"تعرفه جدید را در یک خط بفرست:\nقیمت‌به‌واحد‌خرد,تعداد‌روز,واحد‌پول\nنمونه: 150000,30,IRR\nبرای تومان، واحد را IRR و مقدار را به ریال وارد کنید.");
   }
   if(action==="bc_user"){
-    const users=await env.DB.prepare("SELECT telegram_user_id,first_name,username FROM bot_users WHERE status='ACTIVE' ORDER BY updated_at DESC LIMIT 20").all();
+    const users=await env.DB.prepare("SELECT DISTINCT u.telegram_user_id,u.first_name,u.username FROM bot_users u JOIN user_subscriptions s ON s.telegram_user_id=u.telegram_user_id WHERE u.status='ACTIVE' AND s.status='ACTIVE' AND s.expires_at>? ORDER BY u.updated_at DESC LIMIT 20").bind(now()).all();
     const buttons=(users.results||[]).map(u=>[{text:(u.first_name||u.username||"عضو")+" | "+u.telegram_user_id,callback_data:"bc_one:"+u.telegram_user_id}]);
     if(!buttons.length)return send(env,chat,"کاربر فعالی برای ارسال پیام وجود ندارد.");
     return send(env,chat,"مخاطب پیام را انتخاب کنید:",{inline_keyboard:buttons});
