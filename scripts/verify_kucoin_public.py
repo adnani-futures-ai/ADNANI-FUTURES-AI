@@ -1,5 +1,5 @@
 import asyncio
-import sys
+from datetime import datetime, timedelta, timezone
 
 from adnani.services.kucoin import KuCoinPublicMarketData
 
@@ -33,12 +33,10 @@ async def main() -> int:
             failures.append(f"candles {interval}")
             print(f"FAIL candles {interval}: {type(exc).__name__}")
 
+    end_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    start_ms = int((datetime.now(timezone.utc) - timedelta(days=1)).timestamp() * 1000)
     try:
-        funding = await provider.funding_history(
-            symbol,
-            1_000,
-            1_000 + 24 * 60 * 60 * 1000,
-        )
+        funding = await provider.funding_history(symbol, start_ms, end_ms)
         if funding:
             print(f"PASS historical funding: {len(funding)} records")
         else:

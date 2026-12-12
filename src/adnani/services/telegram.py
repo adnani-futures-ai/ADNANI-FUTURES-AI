@@ -226,6 +226,7 @@ class TelegramControlPlane:
                 chat_id,
                 f"⚙️ حداکثر ریسک برنامه‌ریزی‌شده: "
                 f"{settings.risk_per_trade_percent:g}%\n"
+                f"سقف اهرم بک‌تست: {settings.max_backtest_leverage:g}x\n"
                 f"حداکثر نماد در هر اسکن: {settings.scan_max_symbols}\n"
                 "اجرای سفارش و تغییر لوریج وجود ندارد.",
                 self.admin_keyboard(),
