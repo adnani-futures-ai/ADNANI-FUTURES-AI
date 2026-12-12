@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import json
 import math
+from datetime import datetime, timezone
 
 from adnani.config import settings
 from adnani.engine.backtest import run_backtest
@@ -69,7 +70,10 @@ async def main(symbol: str) -> int:
     if contract is None:
         raise RuntimeError(f"{symbol} is not an active KuCoin USDT-M contract.")
     if len(candles) < FOLD_TEST_BARS * 3 + WARMUP_BARS:
-        raise RuntimeError("At least 32 days of completed 15M candles are required for three ten-day folds.")
+        raise RuntimeError(
+            "At least 32 days of completed 15M candles are required "
+            "for three ten-day folds."
+        )
     funding = await provider.funding_history(
         symbol, candles[0]["timestamp"], candles[-1]["timestamp"]
     )
