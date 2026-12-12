@@ -1,4 +1,4 @@
-import { handleTelegramUpdate } from "./telegram-ui.mjs";
+import { handleTelegramUpdate, notifyWatchSubscribers } from "./telegram-ui.mjs";
 
 const KUCOIN = "https://api-futures.kucoin.com";
 const TIMEFRAMES = [
@@ -299,7 +299,9 @@ async function scheduledScan(env) {
   if (changes.length) {
     const lines = watch.filter((i) => changes.includes(`${i.symbol}:${i.status}`))
       .map((i) => `${i.symbol}: ${i.status}`).join("\n");
-    await sendAdmin(env, `ADNANI FUTURES | KuCoin\nتغییر فهرست پایش\n${lines}\n\nصرفاً WATCH، بدون ورود یا اجرای معامله.`);
+    const alertText = "ADNANI FUTURES | KuCoin\nتغییر فهرست پایش\n" + lines + "\n\nصرفاً WATCH، بدون ورود یا اجرای معامله.";
+    await sendAdmin(env, alertText);
+    await notifyWatchSubscribers(env, alertText);
   }
   return report;
 }
