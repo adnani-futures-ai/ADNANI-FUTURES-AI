@@ -99,5 +99,5 @@ INSERT OR IGNORE INTO subscription_plans
 (code,title,description,price_minor,currency,duration_days,features_json,is_active,created_at,updated_at)
 VALUES
 ('BASIC','پایه','دسترسی پایه به پنل و فهرست پایش',0,'USD',30,'["status","watchlist","history"]',1,datetime('now'),datetime('now')),
-('PRO','حرفه‌ای','دسترسی کامل به هشدارهای پایش و امکانات حرفه‌ای',0,'USD',30,'["status","watchlist","history","watch_alerts","priority"]',1,datetime('now'),datetime('now')),
-('VIP','ویژه','دسترسی ویژه با امکانات کامل تعریف‌شده توسط مدیر',0,'USD',30,'["status","watchlist","history","watch_alerts","priority","vip"]',1,datetime('now'),datetime('now'));
+('PRO','حرفه‌ای','دسترسی کامل به هشدارهای پایش و امکانات حرفه‌ای',0,'USD',30,'["status","watchlist","history","watch_alerts","priority","manual_scan"]',1,datetime('now'),datetime('now')),
+('VIP','ویژه','دسترسی ویژه با امکانات کامل تعریف‌شده توسط مدیر',0,'USD',30,'["status","watchlist","history","watch_alerts","priority","vip","manual_scan"]',1,datetime('now'),datetime('now'));
