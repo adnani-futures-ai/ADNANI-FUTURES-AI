@@ -54,3 +54,27 @@ The WATCH notification helper now counts successful deliveries separately from a
 - A passing unit test proves code behavior only. It does not prove that the strategy is profitable.
 - No signal win-rate claim is permitted until an adequate out-of-sample and forward sample exists.
 - No automatic exchange execution, trade API credentials or copy trading are in scope. Migrations 0009-0011 are branch-only until a separately verified staging rollout.
+
+## Official ten-stage delivery plan: evidence before expansion
+
+This plan implements the owner's decision that ADNANI must explain and prove every signal and simulated trade before expanding signal volume or adding presentation-only features. Existing behavior is audited before any overlapping component is introduced.
+
+1. **Baseline inventory and non-regression:** map current Worker routes, Telegram commands/callbacks, D1 schema and migrations, scheduled jobs, signal lifecycle, dashboard views, secrets/bindings, tests and deployment versions. Record current behavior as the comparison baseline.
+2. **Market-data provenance and quality:** persist source, symbol, interval, candle open/close timestamps, fetch time, completion status and validation outcome. Detect stale data, gaps, duplicates, malformed OHLCV, rate limits and partial responses. Never synthesize missing market candles for research.
+3. **Signal decision ledger:** for each candidate, store the exact input snapshot or immutable evidence reference, strategy/version identifier, timeframe alignment, market regime, quality components, hard blockers, rejection reasons and decision timestamp.
+4. **Signal publication audit:** persist why a candidate was accepted, which gates passed, the frozen entry/stop/target, risk assumptions and message-delivery result. Repeated scans must not silently rewrite a published signal's original levels.
+5. **Paper-trade lifecycle:** define deterministic entry-trigger, expiry, stop, target and same-candle conflict rules. Record every state transition with timestamp, observed market evidence and exit reason; preserve the original signal snapshot.
+6. **Execution realism:** calculate net results with contract multiplier, lot size, taker/maker fee assumptions, spread, slippage and funding. Label any unavailable historical execution input and avoid presenting gross R as net profitability.
+7. **Independent research validation:** use chronological out-of-sample folds, warmup-only history, no look-ahead, no parameter fitting on test folds, adequate sample size, confidence intervals and parameter sensitivity. Insufficient or discontinuous history produces an explicit NOT_VALIDATED report, not a fabricated backtest.
+8. **Performance and uncertainty:** report trade count, win rate, expectancy, Profit Factor, net return, drawdown, exposure, fees/funding, per-symbol and per-regime results, confidence intervals where sample size permits, and the exact reporting window. Keep small-sample metrics visibly provisional.
+9. **Operational and security verification:** test Telegram authorization, idempotency, duplicate updates, notification delivery, Worker/D1 consistency, migration replay, backup/restore, rate limits, alert recovery, rollback and resource limits. Keep exchange order placement and trading credentials out of scope.
+10. **Staged release and ongoing forward test:** deploy only after review to isolated staging, run a monitored signal-only forward test, compare expected versus observed lifecycle behavior, publish a reproducible evidence report, and require explicit release approval before any production promotion.
+
+### Acceptance contract
+
+- Every published signal must have an auditable decision record and immutable entry/stop/target snapshot.
+- Every paper trade must have a complete event trail and a machine-readable exit reason.
+- Every performance report must identify its data window, trade count, fee/funding/slippage assumptions and validation status.
+- NOT_VALIDATED remains the only permitted strategy verdict until all predefined research gates pass. A green CI run, a passing API health check or a large number of WATCH candidates is not evidence of profitability.
+- No stage may remove or weaken an existing safety gate merely to increase signal count. Changes must be additive, covered by regression tests and reviewed against the baseline.
+- No production Worker, active D1 database, Telegram webhook, secret, exchange permission or real order path is changed as part of this research branch.
