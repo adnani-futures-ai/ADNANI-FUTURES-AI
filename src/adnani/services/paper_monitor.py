@@ -100,6 +100,11 @@ class PaperTradeMonitor:
                     "timeframe": timeframe,
                     "reason": type(result).__name__,
                 })
+                # A failed candle request is still an attempted check. Rotate
+                # each candidate so one unavailable market cannot starve others.
+                self.database.mark_signal_candidates_checked([
+                    candidate["id"] for candidate in groups[key]
+                ])
                 continue
             for candidate in groups[key]:
                 try:
