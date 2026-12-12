@@ -27,7 +27,7 @@ This document is the release checklist for the KuCoin-only rebuild. A green CI r
 - [x] Dedicated Worker deployed.
 - [x] Dedicated D1 binding verified.
 - [x] Five-minute Cron verified.
-- [ ] Verify health endpoint from an external client.
+- [x] Verify health endpoint from an external GitHub Actions runner; the deployed Worker, D1 connection, signal-only mode and recent completed scan passed.
 - [ ] Inspect error logs and resource usage over a sustained observation window.
 - [ ] Verify migration replay and backup/restore drill.
 - [ ] Confirm rollback procedure and previous known-good deployment.
@@ -35,8 +35,9 @@ This document is the release checklist for the KuCoin-only rebuild. A green CI r
 ### C. Telegram
 - [ ] Owner adds TELEGRAM_BOT_TOKEN as a Cloudflare Secret.
 - [ ] Owner adds numeric ADMIN_TELEGRAM_IDS as a plain-text variable.
-- [ ] Owner adds WEBHOOK_SECRET as a Cloudflare Secret and PUBLIC_BASE_URL as a variable.
-- [ ] Confirm webhook registration and secret-header rejection.
+- [x] WEBHOOK_SECRET is installed in the staging Worker.
+- [ ] Owner confirms PUBLIC_BASE_URL and Telegram webhook registration.
+- [x] External CI test confirms an unauthenticated POST to /telegram is rejected with HTTP 401.
 - [ ] Confirm /start, /help, /status, /scan, /watchlist and /history end-to-end.
 - [ ] Confirm unauthorized users cannot access admin commands.
 - [ ] Confirm delivery failure handling and duplicate update protection.
@@ -60,6 +61,12 @@ Do not weaken signal filters to force trades or present an unvalidated strategy 
 - [ ] Merge and production promotion occur only after gates pass.
 - [ ] Trading execution remains disabled unless separately designed, audited and explicitly authorized.
 
+## Automated checks added
+
+- GitHub Actions job `External Cloudflare staging health` checks the public `/health` endpoint, exact KuCoin-only/signal-only identity, D1 connectivity and a completed scan no older than 20 minutes.
+- The same job sends an unauthenticated POST to `/telegram` and requires HTTP 401.
+- Both checks passed on commit `0716a65727d62028e52c7b32449bb004eb72c732` in CI run `48987271644` (all five jobs successful).
+
 ## Current release decision
 
-**NO-GO for production release.** Staging data collection is active, but Telegram owner activation and strategy validation remain blockers.
+**NO-GO for production release.** External staging health and unauthenticated webhook rejection are now verified. Telegram owner activation, sustained operations/restore drills, full review/security checks and statistical strategy validation remain blockers.
