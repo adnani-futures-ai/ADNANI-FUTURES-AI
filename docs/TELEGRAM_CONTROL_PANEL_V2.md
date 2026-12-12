@@ -45,7 +45,7 @@ Signal records are stored in `signal_events` by migration 0004. A reset is admin
 
 ## Staging deployment
 
-The 0004-0006 D1 migrations were applied to the staging database on 2026-12-12. Worker version 18 was then uploaded and deployed to `adnani-kucoin-staging` at 100% traffic, preserving the existing Telegram token, webhook secret, administrator ID, public URL and D1 binding. The legacy Worker was not changed. This is a staging-only release; Telegram end-to-end verification and actual full-universe scan confirmation remain release gates.
+D1 migrations through 0008 are applied to the staging database. Worker version 24 was uploaded from PR #3 commit `5aeb1c0a3ed09d3f8b95a21eb384de62537736b6` and deployed to `adnani-kucoin-staging` at 100% traffic on 2026-12-12 21:17 UTC. The upload preserved the existing D1 binding, Telegram token and webhook secrets, administrator ID and public URL. The Worker Cron is `*/1 * * * *`; the latest scan and active signal ledger remain in D1. The legacy Worker was not changed. This is a staging-only release; post-deployment external health verification and Telegram chat-level confirmation remain release gates.
 
 ## Signal lifecycle engine and invalidation monitoring
 
