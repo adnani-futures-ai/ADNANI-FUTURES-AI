@@ -21,6 +21,8 @@ Status: implementation in a review branch. Not deployed to the live Worker.
 - No exchange order execution is added.
 
 ## Telegram UX
+- `/start` and the first Telegram Start-button interaction show a role-specific Persian welcome. The member introduction explains the actual KuCoin market scope, 4h/1h/15m structure checks, five-minute polling, WATCH-only output, data-delay limitations, futures risk, no guaranteed profit, no order execution and manual administrator approval. The administrator receives a separate control-panel introduction. Telegram itself renders its native Start button for users who have not started the bot; the bot cannot force that platform button to appear before the user opens the chat.
+- A non-admin user may browse plans and submit a membership request after starting. The user remains without subscription entitlements until an authorized administrator approves the request; approval activates the selected plan and sends an activation notice.
 - Member menu: 📡 وضعیت رصد، 🎯 فهرست پایش، 🕘 تاریخچه، 👤 اشتراک من، 💎 طرح‌ها، 🆘 راهنما. PRO/VIP also show 🔎 اسکن اکنون.
 - Administrator menu: status, manual scan, watchlist, history, users, membership requests, plan tariffs, broadcasts and help.
 - Scheduled scanner cadence remains every five minutes. It is not a continuous market-data stream.
