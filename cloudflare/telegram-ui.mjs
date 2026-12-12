@@ -62,6 +62,7 @@ async function status(env,chat,keyboard) {
   const w=await env.DB.prepare("SELECT COUNT(*) AS n FROM latest_watchlist").first();
   const ts=r ? Date.parse(r.completed_at) : NaN, age=Number.isFinite(ts) ? Math.max(0,Math.floor((Date.now()-ts)/60000)) : null;
   const fresh=!!r && r.status==="COMPLETED" && age!==null && age<=12;
+  const next=Number.isFinite(ts) ? new Date(Math.ceil((Date.now()+1)/300000)*300000).toISOString() : "پس از اولین اسکن";
   await send(env,chat,"📡 وضعیت رصد KuCoin Futures\n"+(!r ? "⚪ هنوز اسکن ثبت نشده" : fresh ? "🟢 فعال و به‌روز" : "🟠 داده قدیمی یا دارای وقفه")+
     "\nآخرین اسکن: "+(r?.completed_at || "نامشخص")+"\nسن داده: "+(age===null ? "نامشخص" : age+" دقیقه")+
     "\nنمادهای بررسی‌شده: "+(r?.scanned_count ?? 0)+"\nموارد WATCH: "+(w?.n ?? 0)+
@@ -73,6 +74,31 @@ async function plans(env,chat) {
   for (const p of r.results) await send(env,chat,"💎 "+p.title+"\n"+(p.description||"")+"\nتعرفه: "+p.price_minor+" "+p.currency+"\nمدت: "+p.duration_days+" روز",{
     inline_keyboard:[[{text:"درخواست عضویت در این طرح",callback_data:"plan:"+p.id}]]
   });
+}
+async function userFeatures(env,id) {
+  const r=await env.DB.prepare("SELECT p.features_json FROM user_subscriptions s JOIN subscription_plans p ON p.id=s.plan_id WHERE s.telegram_user_id=? AND s.status='ACTIVE' AND s.expires_at>? ORDER BY s.expires_at DESC LIMIT 1").bind(String(id),now()).first();
+  if(!r)return new Set();
+  try{return new Set(JSON.parse(r.features_json||"[]"));}catch{return new Set();}
+}
+function userKeyboard(features) {
+  const rows=[
+    [{text:"📡 وضعیت رصد"},{text:"🔎 اسکن اکنون"}],
+    [{text:"🎯 فهرست پایش"},{text:"🕘 تاریخچه"}],
+    [{text:"👤 اشتراک من"},{text:"💎 طرح‌ها"}],
+    [{text:"🆘 راهنما"}]
+  ];
+  if(!features.has("manual_scan")) rows[0]=rows[0].filter(x=>x.text!=="🔎 اسکن اکنون");
+  if(!features.has("status")) rows[0]=rows[0].filter(x=>x.text!=="📡 وضعیت رصد");
+  if(!features.has("watchlist")) rows[1]=rows[1].filter(x=>x.text!=="🎯 فهرست پایش");
+  if(!features.has("history")) rows[1]=rows[1].filter(x=>x.text!=="🕘 تاریخچه");
+  return {keyboard:rows.filter(x=>x.length),resize_keyboard:true,is_persistent:true};
+}
+export async function notifyWatchSubscribers(env,text) {
+  const r=await env.DB.prepare("SELECT DISTINCT u.chat_id FROM bot_users u JOIN user_subscriptions s ON s.telegram_user_id=u.telegram_user_id JOIN subscription_plans p ON p.id=s.plan_id WHERE u.status='ACTIVE' AND s.status='ACTIVE' AND s.expires_at>? AND p.features_json LIKE '%watch_alerts%'").bind(now()).all();
+  for(const u of r.results||[]) {
+    try { await send(env,u.chat_id,text); }
+    catch(error) { console.error("Subscriber WATCH notification failed"); }
+  }
 }
 async function mySubscription(env,id,chat) {
   const r=await env.DB.prepare("SELECT p.title,s.starts_at,s.expires_at FROM user_subscriptions s JOIN subscription_plans p ON p.id=s.plan_id WHERE s.telegram_user_id=? AND s.status='ACTIVE' AND s.expires_at>? ORDER BY s.expires_at DESC LIMIT 1").bind(String(id),now()).first();
@@ -208,23 +234,24 @@ export async function handleTelegramUpdate(update,env,ctx,manualScan) {
   const m=update?.message;if(!m?.from?.id||!m?.chat?.id)return;
   const id=String(m.from.id),chat=String(m.chat.id),text=String(m.text||"").trim();
   await register(env,m);
-  const admin=await isAdmin(env,id),keyboard=admin?ADMIN:MAIN;
+  const admin=await isAdmin(env,id);
+  const features=admin?new Set(["status","watchlist","history","manual_scan","watch_alerts","priority","vip"]):await userFeatures(env,id);
+  const keyboard=admin?ADMIN:userKeyboard(features);
   if(await textState(env,id,chat,text))return;
-  const cmd=text.split(/\s+/)[0].split("@")[0].toLowerCase();
-  if(cmd==="/start"||cmd==="/help"||text==="🆘 راهنما") return send(env,chat,"🤖 مرکز فرماندهی ADNANI FUTURES AI\nاز دکمه‌های پایین استفاده کنید.\nرصد طبق برنامه هر ۵ دقیقه انجام می‌شود و استریم لحظه‌ای نیست. فقط هشدار WATCH؛ هیچ معامله‌ای اجرا نمی‌شود.",keyboard);
+  const cmd=text.split(/\\s+/)[0].split("@")[0].toLowerCase();
+  if(cmd==="/start"||cmd==="/help"||text==="🆘 راهنما") return send(env,chat,"🤖 مرکز فرماندهی ADNANI FUTURES AI\\nاز دکمه‌های پایین استفاده کنید.\\nرصد طبق برنامه هر ۵ دقیقه انجام می‌شود و استریم لحظه‌ای نیست. فقط هشدار WATCH؛ هیچ معامله‌ای اجرا نمی‌شود.",keyboard);
   if(!admin){
     if(text==="💎 طرح‌ها"||cmd==="/plans")return plans(env,chat);
     if(text==="👤 اشتراک من"||cmd==="/mysub")return mySubscription(env,id,chat);
-    const active=await env.DB.prepare("SELECT 1 FROM user_subscriptions WHERE telegram_user_id=? AND status='ACTIVE' AND expires_at>? LIMIT 1").bind(id,now()).first();
-    if(!active)return send(env,chat,"برای دسترسی ابتدا از بخش «طرح‌ها» درخواست عضویت ثبت کنید.",MAIN);
+    if(!features.size)return send(env,chat,"برای دسترسی ابتدا از بخش «طرح‌ها» درخواست عضویت ثبت کنید.",MAIN);
   }
-  if(text==="📡 وضعیت رصد"||cmd==="/status")return status(env,chat,keyboard);
-  if(text==="🔎 اسکن اکنون"||cmd==="/scan"){await send(env,chat,"اسکن شروع شد؛ نتیجه پس از تکمیل ارسال می‌شود.",keyboard);return manualScan(env,chat,ctx);}
-  if(text==="🎯 فهرست پایش"||cmd==="/watchlist"){
+  if(text==="📡 وضعیت رصد"||cmd==="/status"){if(!admin&&!features.has("status"))return send(env,chat,"این قابلیت در طرح فعلی شما نیست.",keyboard);return status(env,chat,keyboard);}
+  if(text==="🔎 اسکن اکنون"||cmd==="/scan"){if(!admin&&!features.has("manual_scan"))return send(env,chat,"اسکن دستی از امکانات طرح‌های حرفه‌ای و ویژه است.",keyboard);await send(env,chat,"اسکن شروع شد؛ نتیجه پس از تکمیل ارسال می‌شود.",keyboard);return manualScan(env,chat,ctx);}
+  if(text==="🎯 فهرست پایش"||cmd==="/watchlist"){if(!admin&&!features.has("watchlist"))return send(env,chat,"این قابلیت در طرح فعلی شما نیست.",keyboard);
     const r=await env.DB.prepare("SELECT symbol,status,updated_at FROM latest_watchlist ORDER BY symbol").all();
     return send(env,chat,(r.results||[]).map(x=>x.symbol+": "+x.status).join("\n")||"فهرست پایش خالی است.",keyboard);
   }
-  if(text==="🕘 تاریخچه"||cmd==="/history"){
+  if(text==="🕘 تاریخچه"||cmd==="/history"){if(!admin&&!features.has("history"))return send(env,chat,"این قابلیت در طرح فعلی شما نیست.",keyboard);
     const r=await env.DB.prepare("SELECT completed_at,scanned_count,status FROM scan_runs ORDER BY id DESC LIMIT 5").all();
     return send(env,chat,(r.results||[]).map(x=>x.completed_at+" | "+x.scanned_count+" | "+x.status).join("\n")||"تاریخچه خالی است.",keyboard);
   }
