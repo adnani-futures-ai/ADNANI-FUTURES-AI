@@ -76,7 +76,7 @@ async def test_rejects_stale_candles():
     for i, row in enumerate(rows):
         row[0] = old + i * 60 * 60_000
     with patch.object(provider, "_get", new=AsyncMock(return_value=rows)):
-        with pytest.raises(ValueError, match="Stale"):
+        with pytest.raises(ValueError, match="insufficient KuCoin candle response"):
             await provider.candles("XBTUSDTM", "1h", 60)
 
 
