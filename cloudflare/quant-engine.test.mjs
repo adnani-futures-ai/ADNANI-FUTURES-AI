@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  calculateCorrelation, calculateOrderBookSpread, calculatePositionRisk, classifyMarketRegime,
+  calculateCorrelation, calculateOrderBookSpread, calculatePositionRisk, classifyMarketRegime, evaluateStrategyHealth,
   detectFalseBreakout, evaluateNewsRisk, independentTrendVote,
   relativeVolume, scoreSignalQuality,
 } from "./quant-engine.mjs";
@@ -133,4 +133,23 @@ test("null spread and freshness are missing evidence, not zero-valued safe data"
   assert.equal(result.eligible,false);
   assert.ok(result.missingEvidence.some(x=>x.includes("اسپرد")));
   assert.ok(result.missingEvidence.some(x=>x.includes("snapshot")));
+});
+
+test("strategy health uses a warmup, degraded threshold and hard circuit breaker",()=>{
+  assert.equal(evaluateStrategyHealth(Array(29).fill(0.2)).state,"WARMUP");
+  assert.equal(evaluateStrategyHealth(Array(30).fill(0.2)).state,"NORMAL");
+  assert.equal(evaluateStrategyHealth(Array(30).fill(-0.2)).state,"PAUSED");
+  const base={
+    direction:"LONG",trends:{"4h":"BULLISH","1h":"BULLISH","15m":"BULLISH"},
+    independentVote:{direction:"LONG"},regime:{regime:"TRENDING"},
+    falseBreakout:{detected:false},relativeVolume:{ratio:0.9},turnover24h:500_000,
+    spreadPct:0.12,riskReward:2,dataAgeSeconds:30,newsRisk:"LOW",correlationRisk:"LOW"
+  };
+  assert.equal(scoreSignalQuality({...base,strategyHealth:"WARMUP"}).eligible,true);
+  const degraded=scoreSignalQuality({...base,strategyHealth:"DEGRADED"});
+  assert.equal(degraded.minimumScore,85);
+  assert.equal(degraded.eligible,false);
+  const paused=scoreSignalQuality({...base,strategyHealth:"PAUSED"});
+  assert.ok(paused.hardBlockers.includes("STRATEGY_CIRCUIT_BREAKER"));
+  assert.equal(paused.eligible,false);
 });
