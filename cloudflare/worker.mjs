@@ -1,5 +1,5 @@
 import { handleTelegramUpdate, notifyWatchSubscribers, notifySignalSubscribers } from "./telegram-ui.mjs";
-import { calculateCorrelation, calculateOrderBookSpread, classifyMarketRegime, detectFalseBreakout, independentTrendVote, relativeVolume, scoreSignalQuality } from "./quant-engine.mjs";
+import { calculateCorrelation, calculateOrderBookSpread, classifyMarketRegime, detectFalseBreakout, evaluateStrategyHealth, independentTrendVote, relativeVolume, scoreSignalQuality } from "./quant-engine.mjs";
 
 const KUCOIN = "https://api-futures.kucoin.com";
 const TIMEFRAMES = [
@@ -253,6 +253,18 @@ async function scanMarket(env = {}, offset = 0) {
   if (universe.length < 61) throw new Error("KuCoin returned fewer than 61 eligible USDT-M contracts");
   const newsRow = await env.DB.prepare("SELECT state,expires_at FROM news_risk_state WHERE id=1").first();
   const newsRisk = newsRow && Date.parse(newsRow.expires_at || "") > Date.now() ? newsRow.state : "UNKNOWN";
+  const recentStrategyTrades = await env.DB.prepare(
+    "SELECT realized_r FROM signal_events WHERE status='FINISHED' AND realized_r IS NOT NULL AND strategy_version='quant-structure-breakout-2R-v3' ORDER BY finished_at DESC,id DESC LIMIT 30"
+  ).all();
+  const strategyHealth = evaluateStrategyHealth((recentStrategyTrades.results||[]).map(row=>row.realized_r));
+  if(strategyHealth.state==="PAUSED"||strategyHealth.state==="DEGRADED"){
+    await setOperationalAlert(env,"strategy_health",true,
+      strategyHealth.state==="PAUSED"
+        ? "🚨 مدار محافظ ADNANI: عملکرد ۳۰ نتیجه اخیر استراتژی ضعیف شده و صدور سیگنال جدید متوقف است. سیگنال‌های فعال همچنان پایش می‌شوند."
+        : "⚠️ هشدار عملکرد ADNANI: عملکرد ۳۰ نتیجه اخیر افت کرده و آستانه کیفیت سیگنال‌ها افزایش یافته است.");
+  }else{
+    await setOperationalAlert(env,"strategy_health",false,"✅ وضعیت عملکرد استراتژی از حالت هشدار خارج شد.");
+  }
   const activeRows=await env.DB.prepare(
     "SELECT DISTINCT symbol,direction FROM signal_events WHERE status IN ('MONITORING','PENDING','STARTED') ORDER BY symbol ASC LIMIT 4"
   ).all();
@@ -310,6 +322,7 @@ async function scanMarket(env = {}, offset = 0) {
           riskReward: 2,
           dataAgeSeconds: orderBook.valid ? orderBook.ageSeconds : null,
           newsRisk,
+          strategyHealth: strategyHealth.state,
         });
         results[index] = {
           symbol: contract.symbol,
@@ -380,6 +393,7 @@ async function scanMarket(env = {}, offset = 0) {
       dataAgeSeconds: item.marketContext.orderBook?.valid ? item.marketContext.orderBook.ageSeconds : null,
       newsRisk: item.marketContext.newsRisk,
       correlationRisk,
+      strategyHealth: strategyHealth.state,
     });
     if (item.quality.eligible) acceptedCandidates.push({ symbol: item.symbol, direction });
   }
