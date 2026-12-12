@@ -194,6 +194,7 @@ def test_stop_exit_accounts_for_gap_beyond_stop():
     assert stop_trade["exit_reason"] == "STOP_LOSS"
     assert stop_trade["exit_price"] < stop_trade["stop_loss"]
 
+
 def test_price_structure_backtest_uses_confirmed_swing_breaks():
     candles = []
     for index in range(400):
