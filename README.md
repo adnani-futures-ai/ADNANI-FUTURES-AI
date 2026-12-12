@@ -87,6 +87,13 @@ Use only one Telegram connection mode. If a webhook was previously configured, r
 
 For reliable 24/7 operation, use an always-on Docker host. Android may suspend Termux even with a wake lock, so phone hosting is best treated as a test or temporary setup.
 
+## Termux one-command preflight
+After cloning this branch, installing the project and configuring the private local `.env`, run:
+```bash
+bash scripts/termux_preflight.sh
+```
+It verifies live KuCoin data, Telegram authentication and admin-message delivery, runs the rolling research report, initializes SQLite and creates an integrity-checked backup. A `NOT_VALIDATED` research result is deliberately reported as a warning, not a pass. If the checks complete, start the services with `bash scripts/start_termux.sh`. Keep the bot token only in the phone's local `.env`.
+
 ## Docker deployment
 1. Copy `.env.example` to `.env`, then set the Telegram token, webhook secret (webhook mode only) and numeric admin ID.
 2. Build and start the API: `docker compose up -d --build adnani`.
