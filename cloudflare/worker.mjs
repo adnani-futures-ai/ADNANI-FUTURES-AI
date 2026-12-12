@@ -350,73 +350,74 @@ async function persistScan(env, report, status) {
 }
 
 async function updateSignalLedger(env, report, runId) {
-  const changes = [];
-  const activeCountRow=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events WHERE status IN ('MONITORING','PENDING','STARTED')").first();
+  const changes=[];
+  if(!report.items.length)return changes;
+  const symbols=report.items.map(item=>item.symbol);
+  const placeholders=symbols.map(()=>"?").join(",");
+  const cooldownSince=new Date(Date.now()-4*60*60_000).toISOString();
+  const [activeCountRow,history]=await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events WHERE status IN ('MONITORING','PENDING','STARTED')").first(),
+    env.DB.prepare("SELECT * FROM signal_events WHERE symbol IN ("+placeholders+") AND (status IN ('MONITORING','PENDING','STARTED') OR created_at>?) ORDER BY id DESC")
+      .bind(...symbols,cooldownSince).all()
+  ]);
   let activeCount=Number(activeCountRow?.n||0);
-  for (const item of report.items) {
-    if (item.status === "DATA_UNAVAILABLE") continue;
-    const active = await env.DB.prepare(
-      "SELECT * FROM signal_events WHERE symbol=? AND status IN ('MONITORING','PENDING','STARTED') ORDER BY id DESC LIMIT 1"
-    ).bind(item.symbol).first();
-    const candle = { high: item.lastHigh, low: item.lastLow };
-    if (active) {
-      if (active.status === "MONITORING") {
-        if (item.status === (active.direction === "LONG" ? "WATCH_LONG" : "WATCH_SHORT")) {
-          const crossedBeforeIssue = active.direction === "LONG"
-            ? Number(item.lastHigh) >= Number(active.entry_price)
-            : Number(item.lastLow) <= Number(active.entry_price);
-          if (crossedBeforeIssue) {
-            await env.DB.prepare(
-              "UPDATE signal_events SET status='FINISHED',outcome='NEUTRAL',reason='entry_trigger_crossed_before_signal_issue',finished_at=?,updated_at=? WHERE id=? AND status='MONITORING'"
-            ).bind(report.completedAt,report.completedAt,active.id).run();
+  const activeBySymbol=new Map(),recentBySymbol=new Map();
+  for(const row of history.results||[]){
+    if(["MONITORING","PENDING","STARTED"].includes(row.status)&&!activeBySymbol.has(row.symbol))activeBySymbol.set(row.symbol,row);
+    if(row.created_at>cooldownSince&&!recentBySymbol.has(row.symbol))recentBySymbol.set(row.symbol,row);
+  }
+  const statements=[];
+  for(const item of report.items){
+    if(item.status==="DATA_UNAVAILABLE")continue;
+    const active=activeBySymbol.get(item.symbol);
+    const candle={high:item.lastHigh,low:item.lastLow};
+    if(active){
+      if(active.status==="MONITORING"){
+        if(item.status===(active.direction==="LONG"?"WATCH_LONG":"WATCH_SHORT")){
+          const crossedBeforeIssue=active.direction==="LONG"
+            ? Number(item.lastHigh)>=Number(active.entry_price)
+            : Number(item.lastLow)<=Number(active.entry_price);
+          if(crossedBeforeIssue){
+            statements.push(env.DB.prepare("UPDATE signal_events SET status='FINISHED',outcome='NEUTRAL',reason='entry_trigger_crossed_before_signal_issue',finished_at=?,updated_at=? WHERE id=? AND status='MONITORING'")
+              .bind(report.completedAt,report.completedAt,active.id));
             activeCount=Math.max(0,activeCount-1);
-          } else {
-            await env.DB.prepare(
-              "UPDATE signal_events SET status='PENDING',source_scan_id=?,updated_at=? WHERE id=? AND status='MONITORING'"
-            ).bind(runId,report.completedAt,active.id).run();
+          }else{
+            statements.push(env.DB.prepare("UPDATE signal_events SET status='PENDING',source_scan_id=?,updated_at=? WHERE id=? AND status='MONITORING'")
+              .bind(runId,report.completedAt,active.id));
             changes.push({kind:"ISSUED",signal:{...active,status:"PENDING"}});
           }
-        } else {
-          await env.DB.prepare(
-            "UPDATE signal_events SET status='FINISHED',outcome='NEUTRAL',reason='confluence_lost_before_issue',finished_at=?,updated_at=? WHERE id=? AND status='MONITORING'"
-          ).bind(report.completedAt,report.completedAt,active.id).run();
+        }else{
+          statements.push(env.DB.prepare("UPDATE signal_events SET status='FINISHED',outcome='NEUTRAL',reason='confluence_lost_before_issue',finished_at=?,updated_at=? WHERE id=? AND status='MONITORING'")
+            .bind(report.completedAt,report.completedAt,active.id));
           activeCount=Math.max(0,activeCount-1);
         }
-      } else if (active.status === "PENDING" || active.status === "STARTED") {
-        const transition = evaluateSignalTransition(active,candle);
-        if (transition.status !== active.status) {
-          if (transition.status === "STARTED") {
-            await env.DB.prepare(
-              "UPDATE signal_events SET status='STARTED',started_at=?,source_scan_id=?,updated_at=? WHERE id=? AND status='PENDING'"
-            ).bind(report.completedAt,runId,report.completedAt,active.id).run();
-            changes.push({kind:"STARTED",signal:active});
-          } else if (transition.status === "FINISHED") {
-            await env.DB.prepare(
-              "UPDATE signal_events SET status='FINISHED',outcome=?,exit_price=?,realized_r=?,reason=?,finished_at=?,updated_at=? WHERE id=? AND status IN ('PENDING','STARTED')"
-            ).bind(transition.outcome,transition.exitPrice,transition.realizedR,transition.reason,report.completedAt,report.completedAt,active.id).run();
-            activeCount=Math.max(0,activeCount-1);
-            changes.push({kind:transition.outcome,signal:active,result:transition});
-          }
+      }else if(active.status==="PENDING"||active.status==="STARTED"){
+        const transition=evaluateSignalTransition(active,candle);
+        if(transition.status==="STARTED"){
+          statements.push(env.DB.prepare("UPDATE signal_events SET status='STARTED',started_at=?,source_scan_id=?,updated_at=? WHERE id=? AND status='PENDING'")
+            .bind(report.completedAt,runId,report.completedAt,active.id));
+          changes.push({kind:"STARTED",signal:active});
+        }else if(transition.status==="FINISHED"){
+          statements.push(env.DB.prepare("UPDATE signal_events SET status='FINISHED',outcome=?,exit_price=?,realized_r=?,reason=?,finished_at=?,updated_at=? WHERE id=? AND status IN ('PENDING','STARTED')")
+            .bind(transition.outcome,transition.exitPrice,transition.realizedR,transition.reason,report.completedAt,report.completedAt,active.id));
+          activeCount=Math.max(0,activeCount-1);
+          changes.push({kind:transition.outcome,signal:active,result:transition});
         }
       }
       continue;
     }
-    if(activeCount>=4) continue;
-    const cooldownSince=new Date(Date.now()-4*60*60_000).toISOString();
-    const recent=await env.DB.prepare("SELECT id FROM signal_events WHERE symbol=? AND created_at>? ORDER BY id DESC LIMIT 1")
-      .bind(item.symbol,cooldownSince).first();
-    if(recent) continue;
-    const setup = buildSignalSetup(item);
-    if (!setup) continue;
-    await env.DB.prepare(
+    if(activeCount>=4||recentBySymbol.has(item.symbol))continue;
+    const setup=buildSignalSetup(item);
+    if(!setup)continue;
+    statements.push(env.DB.prepare(
       "INSERT INTO signal_events (symbol,direction,status,entry_price,stop_loss,take_profit_1,reason,strategy_version,source_scan_id,created_at,updated_at) VALUES (?,?, 'MONITORING',?,?,?,?, 'structure-breakout-2R-v1',?,?,?)"
     ).bind(item.symbol,setup.direction,setup.entry,setup.stop,setup.target,
-      "سه تایم‌فریم هم‌جهت؛ تأیید اولیه ساختار و انتظار برای تکرار تأیید",runId,report.completedAt,report.completedAt).run();
+      "سه تایم‌فریم هم‌جهت؛ تأیید اولیه ساختار و انتظار برای تکرار تأیید",runId,report.completedAt,report.completedAt));
     activeCount++;
   }
+  if(statements.length)await env.DB.batch(statements);
   return changes;
 }
-
 async function scheduledScan(env) {
   const startedAt = new Date().toISOString();
   const leaseUntil = new Date(Date.now()+20*60_000).toISOString();
