@@ -39,3 +39,24 @@ async def market_metrics(symbol: str = Query(pattern=r"^[A-Z0-9]+USDTM$")):
         return {"mark_price": mark_price, "funding": funding_rate}
     except (ValueError, httpx.HTTPError) as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/market/orderbook")
+async def order_book(
+    symbol: str = Query(pattern=r"^[A-Z0-9]+USDTM$"),
+    depth: int = Query(20, ge=20, le=100),
+):
+    if depth not in (20, 100):
+        raise HTTPException(status_code=422, detail="Depth must be 20 or 100")
+    try:
+        return await provider.order_book(symbol, depth)
+    except (ValueError, httpx.HTTPError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/market/trades")
+async def recent_trades(symbol: str = Query(pattern=r"^[A-Z0-9]+USDTM$")):
+    try:
+        return await provider.recent_trades(symbol)
+    except (ValueError, httpx.HTTPError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc

@@ -9,7 +9,15 @@ Clean-room, signal-only cryptocurrency futures research platform.
 - Candles: `GET /api/v1/kline/query`, with `symbol`, `granularity`, `from` and `to`.
 - Mark price: `GET /api/v1/mark-price/{symbol}/current`.
 - Current funding: `GET /api/v1/funding-rate/{symbol}/current`.
+- Partial order book: `GET /api/v1/level2/depth20` (REST snapshot).
+- Recent public trades: `GET /api/v1/trade/history` (latest 100).
 - KuCoin contract symbols use forms such as `XBTUSDTM` and `ETHUSDTM`. Do not use spot-market symbols or symbols from other exchanges.
+
+## Market-data interpretation
+- Order-book imbalance is calculated from the returned snapshot's visible contract sizes only.
+- Recent-trade delta is calculated from the returned sample of up to 100 public trades only.
+- Neither a REST snapshot nor this limited trade sample is a live order-flow feed or cumulative CVD.
+- The official REST examples show inverse-contract symbols; USDT-M symbol compatibility for the order-book endpoint must be confirmed with a live public API request before this data is relied on.
 
 ## Strategy and safety scope
 - Multi-timeframe research: 4H, 1H and 15M.

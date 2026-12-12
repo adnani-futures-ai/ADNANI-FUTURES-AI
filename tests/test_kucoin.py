@@ -102,3 +102,66 @@ async def test_funding_rate_is_normalized_and_can_be_negative():
     assert result["funding_rate"] == -0.0001
     assert result["predicted_funding_rate"] == -0.0002
     assert result["funding_interval_ms"] == 28_800_000
+
+
+@pytest.mark.asyncio
+async def test_order_book_normalizes_and_calculates_imbalance():
+    provider = KuCoinPublicMarketData()
+    payload = {
+        "symbol": "XBTUSDTM",
+        "sequence": 123,
+        "ts": 1_729_166_101_216_000_000,
+        "bids": [[100, 3], [99, 2]],
+        "asks": [[101, 1], [102, 2]],
+    }
+    with patch.object(provider, "_get", new=AsyncMock(return_value=payload)) as get:
+        result = await provider.order_book("XBTUSDTM")
+    assert get.await_args.args[0] == "/api/v1/level2/depth20"
+    assert get.await_args.args[1] == {"symbol": "XBTUSDTM"}
+    assert result["spread"] == 1
+    assert result["bid_size_contracts"] == 5
+    assert result["ask_size_contracts"] == 3
+    assert result["imbalance"] == pytest.approx(0.25)
+
+
+@pytest.mark.asyncio
+async def test_order_book_rejects_crossed_book():
+    provider = KuCoinPublicMarketData()
+    payload = {
+        "symbol": "XBTUSDTM",
+        "sequence": 123,
+        "ts": 1_729_166_101_216_000_000,
+        "bids": [[102, 3]],
+        "asks": [[101, 1]],
+    }
+    with patch.object(provider, "_get", new=AsyncMock(return_value=payload)):
+        with pytest.raises(ValueError, match="Crossed"):
+            await provider.order_book("XBTUSDTM")
+
+
+@pytest.mark.asyncio
+async def test_recent_trades_calculate_sample_delta_not_cvd():
+    provider = KuCoinPublicMarketData()
+    payload = [
+        {"tradeId": "2", "side": "sell", "price": "99", "size": 2, "ts": 1_729_166_101_216_000_000},
+        {"tradeId": "1", "side": "buy", "price": "100", "size": 5, "ts": 1_729_166_101_215_000_000},
+    ]
+    with patch.object(provider, "_get", new=AsyncMock(return_value=payload)) as get:
+        result = await provider.recent_trades("XBTUSDTM")
+    assert get.await_args.args[0] == "/api/v1/trade/history"
+    assert get.await_args.args[1] == {"symbol": "XBTUSDTM"}
+    assert result["buy_size_contracts"] == 5
+    assert result["sell_size_contracts"] == 2
+    assert result["sample_delta_contracts"] == 3
+    assert result["trades"][0]["trade_id"] == "1"
+
+
+@pytest.mark.asyncio
+async def test_recent_trades_reject_invalid_side():
+    provider = KuCoinPublicMarketData()
+    payload = [
+        {"side": "unknown", "price": "99", "size": 2, "ts": 1_729_166_101_216_000_000}
+    ]
+    with patch.object(provider, "_get", new=AsyncMock(return_value=payload)):
+        with pytest.raises(ValueError):
+            await provider.recent_trades("XBTUSDTM")

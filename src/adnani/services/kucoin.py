@@ -29,6 +29,26 @@ class KuCoinPublicMarketData:
     def _valid_symbol(symbol: str) -> bool:
         return isinstance(symbol, str) and SYMBOL_RE.fullmatch(symbol) is not None
 
+    @staticmethod
+    def _positive_number(value, label: str) -> float:
+        try:
+            number = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Malformed KuCoin {label}") from exc
+        if not math.isfinite(number) or number <= 0:
+            raise ValueError(f"Invalid KuCoin {label}")
+        return number
+
+    @staticmethod
+    def _timestamp_ns(value) -> int:
+        try:
+            timestamp = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Malformed KuCoin trade/order-book timestamp") from exc
+        if timestamp <= 0:
+            raise ValueError("Invalid KuCoin trade/order-book timestamp")
+        return timestamp
+
     async def active_contracts(self) -> list[dict]:
         data = await self._get("/api/v1/contracts/active")
         if not isinstance(data, list):
@@ -146,4 +166,101 @@ class KuCoinPublicMarketData:
             "predicted_funding_rate": predicted,
             "funding_interval_ms": interval_ms,
             "next_funding_time": funding_time,
+        }
+
+    async def order_book(self, symbol: str, depth: int = 20) -> dict:
+        if not self._valid_symbol(symbol):
+            raise ValueError("Invalid KuCoin futures symbol")
+        if depth not in (20, 100):
+            raise ValueError("KuCoin order-book depth must be 20 or 100")
+        data = await self._get(f"/api/v1/level2/depth{depth}", {"symbol": symbol})
+        if not isinstance(data, dict) or data.get("symbol") != symbol:
+            raise ValueError("Malformed KuCoin order-book response")
+        bids_raw, asks_raw = data.get("bids"), data.get("asks")
+        if not isinstance(bids_raw, list) or not isinstance(asks_raw, list):
+            raise ValueError("Malformed KuCoin order-book sides")
+
+        def normalize_levels(rows, side):
+            levels = []
+            for row in rows:
+                if not isinstance(row, list) or len(row) < 2:
+                    raise ValueError("Malformed KuCoin order-book level")
+                price = self._positive_number(row[0], "order-book price")
+                size = self._positive_number(row[1], "order-book size")
+                levels.append({"price": price, "size_contracts": size})
+            if not levels:
+                raise ValueError("Empty KuCoin order-book side")
+            prices = [level["price"] for level in levels]
+            expected = sorted(prices, reverse=(side == "bids"))
+            if prices != expected:
+                raise ValueError("Unordered KuCoin order-book levels")
+            return levels
+
+        bids = normalize_levels(bids_raw, "bids")
+        asks = normalize_levels(asks_raw, "asks")
+        if bids[0]["price"] >= asks[0]["price"]:
+            raise ValueError("Crossed or invalid KuCoin order book")
+        bid_size = sum(level["size_contracts"] for level in bids)
+        ask_size = sum(level["size_contracts"] for level in asks)
+        total = bid_size + ask_size
+        try:
+            sequence = int(data["sequence"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Malformed KuCoin order-book sequence") from exc
+        timestamp_ns = self._timestamp_ns(data.get("ts"))
+        mid = (bids[0]["price"] + asks[0]["price"]) / 2
+        return {
+            "symbol": symbol,
+            "depth": depth,
+            "sequence": sequence,
+            "timestamp_ns": timestamp_ns,
+            "timestamp_ms": timestamp_ns // 1_000_000,
+            "best_bid": bids[0]["price"],
+            "best_ask": asks[0]["price"],
+            "spread": asks[0]["price"] - bids[0]["price"],
+            "mid_price": mid,
+            "bid_size_contracts": bid_size,
+            "ask_size_contracts": ask_size,
+            "imbalance": (bid_size - ask_size) / total,
+            "bids": bids,
+            "asks": asks,
+            "warning": "Single REST snapshot only; not a live order-flow or queue-position feed.",
+        }
+
+    async def recent_trades(self, symbol: str) -> dict:
+        if not self._valid_symbol(symbol):
+            raise ValueError("Invalid KuCoin futures symbol")
+        data = await self._get("/api/v1/trade/history", {"symbol": symbol})
+        if not isinstance(data, list) or not data:
+            raise ValueError("Unexpected or empty KuCoin recent-trades response")
+        trades = []
+        for item in data:
+            if not isinstance(item, dict) or item.get("side") not in ("buy", "sell"):
+                raise ValueError("Malformed KuCoin recent trade")
+            price = self._positive_number(item.get("price"), "trade price")
+            size = self._positive_number(item.get("size"), "trade size")
+            timestamp_ns = self._timestamp_ns(item.get("ts"))
+            trades.append({
+                "trade_id": str(item.get("tradeId", "")),
+                "side": item["side"],
+                "price": price,
+                "size_contracts": size,
+                "timestamp_ns": timestamp_ns,
+                "timestamp_ms": timestamp_ns // 1_000_000,
+            })
+        trades.sort(key=lambda item: item["timestamp_ns"])
+        buy_size = sum(item["size_contracts"] for item in trades if item["side"] == "buy")
+        sell_size = sum(item["size_contracts"] for item in trades if item["side"] == "sell")
+        return {
+            "symbol": symbol,
+            "trade_count": len(trades),
+            "buy_size_contracts": buy_size,
+            "sell_size_contracts": sell_size,
+            "sample_delta_contracts": buy_size - sell_size,
+            "sample_delta_ratio": (
+                (buy_size - sell_size) / (buy_size + sell_size)
+                if buy_size + sell_size else 0.0
+            ),
+            "trades": trades,
+            "warning": "Last 100 public trades only; sample delta is not cumulative CVD.",
         }
