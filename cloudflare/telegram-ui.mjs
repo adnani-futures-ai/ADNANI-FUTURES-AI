@@ -255,7 +255,7 @@ async function signalList(env,chat,filter,page=0) {
   const where=filter==="ALL"?" WHERE status<>'MONITORING'":
     ["MONITORING","PENDING","STARTED","FINISHED"].includes(filter)?" WHERE status=?":
     ["SUCCESS","FAILED"].includes(filter)?" WHERE status='FINISHED' AND outcome=?":" WHERE 1=0";
-  let sql="SELECT id,symbol,direction,status,outcome,entry_price,stop_loss,take_profit_1,leverage,quality_score,market_regime,independent_vote,exit_price,realized_r,reason,created_at,updated_at FROM signal_events"+where;
+  let sql="SELECT id,symbol,direction,status,outcome,entry_price,stop_loss,take_profit_1,leverage,quality_score,market_regime,independent_vote,correlation_risk,max_correlation,correlated_symbol,exit_price,realized_r,reason,created_at,updated_at FROM signal_events"+where;
   const binds=[];
   if(["MONITORING","PENDING","STARTED","FINISHED"].includes(filter)) binds.push(filter);
   else if(filter==="SUCCESS"||filter==="FAILED") binds.push(filter);
@@ -290,6 +290,9 @@ async function signalList(env,chat,filter,page=0) {
       "\nQuality: "+(x.quality_score==null?"—":x.quality_score+"/100")+
       " | Regime: "+(x.market_regime||"UNKNOWN")+
       " | موتور دوم: "+(x.independent_vote||"NEUTRAL")+
+      "\nریسک همبستگی: "+(x.correlation_risk||"UNKNOWN")+
+      (x.max_correlation!=null?" | ضریب: "+Number(x.max_correlation).toFixed(2):"")+
+      (x.correlated_symbol?" | نماد مرتبط: "+x.correlated_symbol:"")+
       (x.exit_price!=null?"\nقیمت خروج/ابطال: "+x.exit_price:"")+
       (x.realized_r!=null?" | نتیجه: "+Number(x.realized_r).toFixed(2)+"R":"")+
       (x.status==="FINISHED"?"\nعلت پایان: "+(reasonLabels[x.reason]||x.reason||"ثبت نشده"):"")+
