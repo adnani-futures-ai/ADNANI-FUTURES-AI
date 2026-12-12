@@ -113,13 +113,24 @@ async function candles(symbol, timeframe) {
   return unique.slice(-80);
 }
 
+const PREFERRED_SYMBOLS = [
+  "XBTUSDTM", "ETHUSDTM", "SOLUSDTM", "BNBUSDTM", "XRPUSDTM",
+  "ADAUSDTM", "DOGEUSDTM", "AVAXUSDTM", "LINKUSDTM", "DOTUSDTM",
+];
+
 export function selectContracts(contracts) {
   if (!Array.isArray(contracts)) throw new Error("Malformed active-contract response");
+  const rank = new Map(PREFERRED_SYMBOLS.map((symbol, index) => [symbol, index]));
   return contracts.filter((c) =>
     c && typeof c.symbol === "string" && /^[A-Z0-9]+USDTM$/.test(c.symbol) &&
-    c.quoteCurrency === "USDT" && c.settleCurrency === "USDT" && (c.status ?? "Open") === "Open" &&
-    finitePositive(c.turnoverOf24h)
-  ).sort((a, b) => Number(b.turnoverOf24h) - Number(a.turnoverOf24h)).slice(0, 8);
+    c.quoteCurrency === "USDT" && c.settleCurrency === "USDT" && (c.status ?? "Open") === "Open"
+  ).sort((a, b) => {
+    const ar = rank.get(a.symbol) ?? 999;
+    const br = rank.get(b.symbol) ?? 999;
+    if (ar !== br) return ar - br;
+    return Number(b.turnoverOf24h || 0) - Number(a.turnoverOf24h || 0) ||
+      a.symbol.localeCompare(b.symbol);
+  }).slice(0, 10);
 }
 
 async function scanMarket() {
