@@ -2,9 +2,22 @@ from scripts.walk_forward_validation import (
     FOLD_COUNT,
     FOLD_TEST_BARS,
     HISTORY_DAYS,
+    WARMUP_BARS,
+    BASE_INTERVAL_MS,
+    base_timeframe_history_start,
     HIGHER_TIMEFRAME_INTERVALS_MS,
     higher_timeframe_history_start,
 )
+
+
+def test_base_timeframe_history_includes_warmup_outside_all_oos_folds():
+    end_ms = 1_800_000_000_000
+    start_ms = base_timeframe_history_start(end_ms)
+    required_bars = FOLD_COUNT * FOLD_TEST_BARS + WARMUP_BARS
+
+    assert required_bars == 7_800
+    assert start_ms % BASE_INTERVAL_MS == 0
+    assert end_ms - start_ms == required_bars * BASE_INTERVAL_MS
 
 
 def test_walk_forward_loads_confirmed_higher_timeframe_warmup_before_first_fold():
