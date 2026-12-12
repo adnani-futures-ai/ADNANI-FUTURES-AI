@@ -75,12 +75,24 @@ class Database:
                     created_at TEXT NOT NULL
                 )
             """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS processed_telegram_updates (
+                    update_id INTEGER PRIMARY KEY,
+                    status TEXT NOT NULL CHECK (status IN ('processing', 'processed')),
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_users_active_subscribed "
                 "ON users(active, subscribed)"
             )
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_audit_created_at ON audit_events(created_at)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_telegram_updates_updated "
+                "ON processed_telegram_updates(updated_at)"
             )
 
     def register_seen_user(
@@ -199,3 +211,39 @@ class Database:
                 (telegram_id, now),
             ).fetchone()
         return row is not None
+
+    def claim_telegram_update(self, update_id: int) -> bool:
+        now_dt = _utc_now()
+        now = now_dt.isoformat()
+        cutoff = (now_dt - timedelta(days=30)).isoformat()
+        with self.session() as connection:
+            connection.execute(
+                "DELETE FROM processed_telegram_updates WHERE updated_at < ?", (cutoff,)
+            )
+            cursor = connection.execute(
+                """
+                INSERT OR IGNORE INTO processed_telegram_updates(
+                    update_id, status, created_at, updated_at
+                ) VALUES (?, 'processing', ?, ?)
+                """,
+                (update_id, now, now),
+            )
+        return cursor.rowcount == 1
+
+    def mark_telegram_update_processed(self, update_id: int) -> None:
+        now = _utc_now().isoformat()
+        with self.session() as connection:
+            connection.execute(
+                """
+                UPDATE processed_telegram_updates
+                SET status = 'processed', updated_at = ?
+                WHERE update_id = ?
+                """,
+                (now, update_id),
+            )
+
+    def release_telegram_update(self, update_id: int) -> None:
+        with self.session() as connection:
+            connection.execute(
+                "DELETE FROM processed_telegram_updates WHERE update_id = ?", (update_id,)
+            )
