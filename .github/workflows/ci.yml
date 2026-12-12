@@ -108,6 +108,7 @@ jobs:
           curl --fail --silent --show-error --retry 3 --retry-delay 2 --max-time 15 "$HEALTH_URL" -o health.json
           webhook_status="$(curl --silent --output /tmp/webhook-response.txt --write-out '%{http_code}' --max-time 15 -X POST "${HEALTH_URL%/health}/telegram" -H 'Content-Type: application/json' --data '{}')"
           test "$webhook_status" = "401" || { echo "Unauthenticated Telegram webhook returned HTTP $webhook_status, expected 401"; cat /tmp/webhook-response.txt; exit 1; }
+          curl --fail --silent --show-error --retry 2 --retry-delay 2 --max-time 15 "${HEALTH_URL%/health}/telegram-health" -o telegram-health.json
           python - <<'PY'
           import json
           from datetime import datetime, timezone
@@ -126,6 +127,14 @@ jobs:
               actual = data.get(key)
               if actual != expected:
                   raise SystemExit(f"Health check failed: {key}={actual!r}, expected {expected!r}")
+
+          with open("telegram-health.json", encoding="utf-8") as handle:
+              telegram = json.load(handle)
+          if telegram.get("ok") is not True or not telegram.get("botUsername"):
+              raise SystemExit("Telegram health check failed: Bot API getMe did not return a bot identity")
+          if telegram.get("webhookConfigured") is not True:
+              raise SystemExit("Telegram health check failed: webhook is not configured for this Worker")
+          print(f"Telegram Bot API healthy; @{telegram['botUsername']}; pending updates={telegram.get('pendingUpdates', 0)}")
 
           scan = data.get("lastScan")
           if not isinstance(scan, dict) or scan.get("status") not in {"COMPLETED", "COMPLETED_WITH_GAPS"}:
