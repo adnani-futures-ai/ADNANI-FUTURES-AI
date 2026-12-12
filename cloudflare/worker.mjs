@@ -280,6 +280,7 @@ async function scanMarket(env = {}, offset = 0) {
   const configuredConcurrency = Number(env.SCAN_CONCURRENCY || 4);
   const concurrency = Math.min(4, Math.max(1, Number.isFinite(configuredConcurrency) ? Math.floor(configuredConcurrency) : 4));
   const seriesBySymbol = new Map();
+  let orderBookBudget = 0;
   const workers = Array.from({ length: Math.min(concurrency, selected.length) }, async () => {
     while (true) {
       const index = cursor++;
@@ -300,8 +301,12 @@ async function scanMarket(env = {}, offset = 0) {
         const independentVote = independentTrendVote(candleSeries["1h"]);
         const falseBreakout = detectFalseBreakout(candleSeries["15m"]);
         const volume = relativeVolume(candleSeries["15m"]);
-        let orderBook = { valid: false, spreadPct: null, reason: "not_requested_for_unaligned_market" };
-        if (aligned !== "NO_CONFLUENCE") {
+        let orderBook = { valid: false, spreadPct: null, reason: "not_requested_by_candidate_budget" };
+        if (aligned !== "NO_CONFLUENCE" && !activeSet.has(contract.symbol) &&
+            independentVote.direction === (aligned === "WATCH_LONG" ? "LONG" : "SHORT") &&
+            regime.regime !== "HIGH_VOLATILITY" && !falseBreakout.detected &&
+            orderBookBudget < 4) {
+          orderBookBudget += 1;
           try {
             const snapshot = await kucoin("/api/v1/level2/depth20", { symbol: contract.symbol });
             orderBook = calculateOrderBookSpread(snapshot);
