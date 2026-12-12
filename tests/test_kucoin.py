@@ -34,7 +34,12 @@ async def test_active_contracts_only_usdtm_open_contracts():
         {"symbol": "XBTUSDTM", "quoteCurrency": "USDT", "settleCurrency": "USDT", "status": "Open"},
         {"symbol": "XBTUSDM", "quoteCurrency": "USD", "settleCurrency": "XBT", "status": "Open"},
         {"symbol": "ETHUSDTM", "quoteCurrency": "USDT", "settleCurrency": "USDT", "status": "Open"},
-        {"symbol": "OLDUSDTM", "quoteCurrency": "USDT", "settleCurrency": "USDT", "status": "DeListing"},
+        {
+            "symbol": "OLDUSDTM",
+            "quoteCurrency": "USDT",
+            "settleCurrency": "USDT",
+            "status": "DeListing",
+        },
     ]
     with patch.object(provider, "_get", new=AsyncMock(return_value=payload)):
         result = await provider.active_contracts()
