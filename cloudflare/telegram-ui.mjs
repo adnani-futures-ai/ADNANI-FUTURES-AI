@@ -174,7 +174,7 @@ async function signalDashboard(env,chat,keyboard) {
   const outcomes=await env.DB.prepare("SELECT outcome,COUNT(*) AS n FROM signal_events WHERE status='FINISHED' AND outcome IS NOT NULL GROUP BY outcome").all();
   const byOutcome=Object.fromEntries((outcomes.results||[]).map(x=>[x.outcome,Number(x.n)]));
   const perf=await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN realized_r>0 THEN realized_r ELSE 0 END),0) AS gross_profit,COALESCE(SUM(CASE WHEN realized_r<0 THEN -realized_r ELSE 0 END),0) AS gross_loss,COALESCE(SUM(realized_r),0) AS net_r,COUNT(*) AS closed_count FROM signal_events WHERE status='FINISHED' AND realized_r IS NOT NULL").first();
-  const total=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events").first();
+  const total=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events WHERE status<>'MONITORING'").first();
   const pf=Number(perf?.gross_loss||0)>0
     ? (Number(perf.gross_profit||0)/Number(perf.gross_loss)).toFixed(2)
     : Number(perf?.gross_profit||0)>0 ? "بدون زیان ثبت‌شده" : "داده کافی نیست";
@@ -207,6 +207,7 @@ async function signalList(env,chat,filter) {
   const labels={MONITORING:"در حال رصد",PENDING:"منتظر شروع",STARTED:"شروع‌شده",FINISHED:"پایان‌یافته",SUCCESS:"موفق",FAILED:"ناموفق",ALL:"همه سیگنال‌های صادرشده"};
   let sql="SELECT id,symbol,direction,status,outcome,entry_price,stop_loss,take_profit_1,exit_price,realized_r,created_at FROM signal_events";
   const binds=[];
+  if(filter==="ALL") sql+=" WHERE status<>'MONITORING'";
   if(["MONITORING","PENDING","STARTED","FINISHED"].includes(filter)){sql+=" WHERE status=?";binds.push(filter);}
   else if(filter==="SUCCESS"||filter==="FAILED"){sql+=" WHERE status='FINISHED' AND outcome=?";binds.push(filter);}
   sql+=" ORDER BY created_at DESC LIMIT 12";
@@ -240,8 +241,15 @@ async function callback(env,q) {
     try { await sendAdmin(env,"درخواست عضویت جدید\nکاربر: "+id+"\nطرح: "+p.title); } catch {}
     return;
   }
-  if(!(await isAdmin(env,id))) return send(env,chat,"این عملیات فقط در دسترس مدیر است.");
   const a=data.split(":"),action=a[0],value=a[1];
+  if(action==="sig"){
+    const admin=await isAdmin(env,id);
+    const features=admin?new Set(["signals"]):await userFeatures(env,id);
+    if(!features.has("signals")) return send(env,chat,"این بخش در طرح فعلی شما فعال نیست.");
+    if(value==="BACK") return send(env,chat,"منوی اصلی ADNANI FUTURES",admin?ADMIN:userKeyboard(features));
+    if(["MONITORING","PENDING","STARTED","FINISHED","SUCCESS","FAILED","ALL"].includes(value)) return signalList(env,chat,value);
+  }
+  if(!(await isAdmin(env,id))) return send(env,chat,"این عملیات فقط در دسترس مدیر است.");
   if(action==="sig"){
     if(value==="BACK") return send(env,chat,"منوی مدیریت ADNANI FUTURES",ADMIN);
     if(["MONITORING","PENDING","STARTED","FINISHED","SUCCESS","FAILED","ALL"].includes(value)) return signalList(env,chat,value);
