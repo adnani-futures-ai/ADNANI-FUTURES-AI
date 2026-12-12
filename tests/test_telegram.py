@@ -330,6 +330,7 @@ async def test_subscriber_cannot_change_scan_settings(tmp_path):
 async def test_subscriber_can_view_research_candidates_from_latest_scan(tmp_path):
     db = Database(tmp_path / "signals.sqlite3")
     db.initialize()
+    db.set_user_access(123, 999, active=True, subscribed=True)
     db.save_scan_run({
         "status": "COMPLETED",
         "scanned": 1,
@@ -354,7 +355,7 @@ async def test_subscriber_can_view_research_candidates_from_latest_scan(tmp_path
     bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
     bot.send_message = AsyncMock()
     await bot.handle_update({
-        "message": {"from": {"id": 123}, "chat": {"id": 123}, "text": "/signals"}
+        "message": {"from": {"id": 999}, "chat": {"id": 999}, "text": "/signals"}
     })
     reply = bot.send_message.await_args.args[1]
     assert "نامزدهای تحقیقاتی" in reply
