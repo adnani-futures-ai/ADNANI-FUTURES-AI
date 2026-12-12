@@ -212,3 +212,82 @@ def test_price_structure_backtest_uses_confirmed_swing_breaks():
     assert "Confirmed swing structure" in result["strategy"]
     assert all(trade["side"] == "LONG" for trade in result["trade_history"])
     assert all(trade["signal_trigger"] for trade in result["trade_history"])
+
+def _timeframe_wave(
+    count: int,
+    interval_ms: int,
+    start_timestamp: int,
+    direction: float,
+):
+    rows = []
+    for index in range(count):
+        close = 100 + direction * 0.25 * index + 2 * math.sin(index * math.pi / 6)
+        rows.append({
+            "timestamp": start_timestamp + index * interval_ms,
+            "open": close,
+            "high": close + 0.3,
+            "low": close - 0.3,
+            "close": close,
+        })
+    return rows
+
+
+def test_multi_timeframe_backtest_requires_4h_and_1h_alignment():
+    base_start = 1_700_000_000_000
+    base = _timeframe_wave(400, 900_000, base_start, 1)
+    one_hour = _timeframe_wave(
+        500, 3_600_000, base_start - 400 * 3_600_000, 1
+    )
+    four_hour = _timeframe_wave(
+        500, 14_400_000, base_start - 400 * 14_400_000, 1
+    )
+    higher = {
+        "1h": {"candles": one_hour, "interval_ms": 3_600_000},
+        "4h": {"candles": four_hour, "interval_ms": 14_400_000},
+    }
+    result = run_backtest(
+        base,
+        fee_bps=6,
+        expected_interval_ms=900_000,
+        strategy="multi_timeframe_structure",
+        higher_timeframes=higher,
+    )
+    assert result["trades"] > 0
+    assert all(trade["side"] == "LONG" for trade in result["trade_history"])
+    assert all(
+        trade["higher_timeframe_trend"] == {"1h": "BULLISH", "4h": "BULLISH"}
+        for trade in result["trade_history"]
+    )
+
+
+def test_multi_timeframe_backtest_rejects_conflicting_higher_timeframe():
+    base_start = 1_700_000_000_000
+    base = _timeframe_wave(400, 900_000, base_start, 1)
+    one_hour = _timeframe_wave(
+        500, 3_600_000, base_start - 400 * 3_600_000, 1
+    )
+    four_hour = _timeframe_wave(
+        500, 14_400_000, base_start - 400 * 14_400_000, -1
+    )
+    higher = {
+        "1h": {"candles": one_hour, "interval_ms": 3_600_000},
+        "4h": {"candles": four_hour, "interval_ms": 14_400_000},
+    }
+    result = run_backtest(
+        base,
+        fee_bps=6,
+        expected_interval_ms=900_000,
+        strategy="multi_timeframe_structure",
+        higher_timeframes=higher,
+    )
+    assert result["trades"] == 0
+
+
+def test_multi_timeframe_backtest_fails_without_higher_timeframes():
+    with pytest.raises(ValueError, match="Higher-timeframe"):
+        run_backtest(
+            _uptrend_candles(400, 900_000),
+            fee_bps=6,
+            expected_interval_ms=900_000,
+            strategy="multi_timeframe_structure",
+        )
