@@ -26,6 +26,7 @@ async def test_candles_normalize_and_use_kucoin_params():
     assert args.args[1]["symbol"] == "XBTUSDTM"
     assert args.args[1]["granularity"] == 60
     assert args.args[1]["from"] < args.args[1]["to"]
+    assert args.args[1]["to"] - args.args[1]["from"] >= 62 * 60 * 60_000
 
 
 @pytest.mark.asyncio
@@ -246,3 +247,19 @@ async def test_recent_trades_reject_stale_sample():
     with patch.object(provider, "_get", new=AsyncMock(return_value=payload)):
         with pytest.raises(ValueError, match="Stale"):
             await provider.recent_trades("XBTUSDTM")
+
+
+
+@pytest.mark.asyncio
+async def test_funding_rate_allows_missing_optional_prediction():
+    provider = KuCoinPublicMarketData()
+    payload = {
+        "symbol": ".XBTUSDTMFPI8H",
+        "value": "0.0001",
+        "granularity": 28_800_000,
+        "fundingTime": 123456,
+    }
+    with patch.object(provider, "_get", new=AsyncMock(return_value=payload)):
+        result = await provider.funding_rate("XBTUSDTM")
+    assert result["funding_rate"] == 0.0001
+    assert result["predicted_funding_rate"] is None

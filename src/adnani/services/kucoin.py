@@ -78,7 +78,8 @@ class KuCoinPublicMarketData:
 
         interval_ms = INTERVAL_MINUTES[interval] * 60_000
         end_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-        start_ms = end_ms - interval_ms * limit
+        request_limit = min(limit + 2, 500)
+        start_ms = end_ms - interval_ms * request_limit
         data = await self._get(
             "/api/v1/kline/query",
             {
@@ -166,12 +167,20 @@ class KuCoinPublicMarketData:
             raise ValueError("Malformed KuCoin funding-rate response")
         try:
             rate = float(data["value"])
-            predicted = float(data["predictedValue"])
             interval_ms = int(data["granularity"])
             funding_time = int(data["fundingTime"])
+            predicted_raw = data.get("predictedValue")
+            predicted = float(predicted_raw) if predicted_raw is not None else None
         except (KeyError, TypeError, ValueError) as exc:
-            raise ValueError("Malformed KuCoin funding-rate values") from exc
-        if not math.isfinite(rate) or not math.isfinite(predicted) or interval_ms <= 0:
+            fields = ",".join(sorted(data.keys()))
+            raise ValueError(
+                f"Malformed KuCoin funding-rate values; fields={fields}"
+            ) from exc
+        if (
+            not math.isfinite(rate)
+            or (predicted is not None and not math.isfinite(predicted))
+            or interval_ms <= 0
+        ):
             raise ValueError("Invalid KuCoin funding-rate values")
         return {
             "symbol": symbol,
