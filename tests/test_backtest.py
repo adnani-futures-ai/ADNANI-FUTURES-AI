@@ -291,3 +291,41 @@ def test_multi_timeframe_backtest_fails_without_higher_timeframes():
             expected_interval_ms=900_000,
             strategy="multi_timeframe_structure",
         )
+
+def test_multi_timeframe_backtest_does_not_use_future_higher_timeframe_bars():
+    base_start = 1_700_000_000_000
+    base = _timeframe_wave(400, 900_000, base_start, 1)
+    one_hour = _timeframe_wave(
+        500, 3_600_000, base_start - 400 * 3_600_000, 1
+    )
+    four_hour = []
+    pivot_price = 100 + 0.25 * 424 + 2 * math.sin(424 * math.pi / 6)
+    for index in range(500):
+        if index <= 424:
+            close = 100 + 0.25 * index + 2 * math.sin(index * math.pi / 6)
+        else:
+            offset = index - 424
+            close = pivot_price - 0.25 * offset + 2 * math.sin(offset * math.pi / 6)
+        four_hour.append({
+            "timestamp": base_start - 400 * 14_400_000 + index * 14_400_000,
+            "open": close,
+            "high": close + 0.3,
+            "low": close - 0.3,
+            "close": close,
+        })
+    higher = {
+        "1h": {"candles": one_hour, "interval_ms": 3_600_000},
+        "4h": {"candles": four_hour, "interval_ms": 14_400_000},
+    }
+    result = run_backtest(
+        base,
+        fee_bps=6,
+        expected_interval_ms=900_000,
+        strategy="multi_timeframe_structure",
+        higher_timeframes=higher,
+    )
+    assert result["trades"] > 0
+    assert result["trade_history"][0]["higher_timeframe_trend"] == {
+        "1h": "BULLISH",
+        "4h": "BULLISH",
+    }
