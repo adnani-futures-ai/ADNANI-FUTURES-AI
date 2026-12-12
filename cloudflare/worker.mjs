@@ -490,7 +490,6 @@ async function scheduledScan(env) {
           : "🏁 پایان سیگنال "+s.symbol+"\n"+directionLine+"\nنتیجه: "+(change.kind==="SUCCESS"?"🎯 حد سود، +2R":change.kind==="FAILED"?"🛑 حد ضرر، -1R":"⚠️ بی‌اعتبار/خنثی")+"\nعلت: "+(reasonLabels[change.result?.reason]||change.result?.reason||"پایان چرخه");
     try { await sendAdmin(env,text); } catch {}
     try { await notifySignalSubscribers(env,text); } catch {}
-    if(change.kind==="ISSUED") { try { await notifyWatchSubscribers(env,text); } catch {} }
   }
   const symbols=validItems.map(item=>item.symbol);
   const placeholders=symbols.map(()=>"?").join(",");
