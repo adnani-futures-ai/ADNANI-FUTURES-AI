@@ -216,7 +216,7 @@ async function signalList(env,chat,filter,page=0) {
   const where=filter==="ALL"?" WHERE status<>'MONITORING'":
     ["MONITORING","PENDING","STARTED","FINISHED"].includes(filter)?" WHERE status=?":
     ["SUCCESS","FAILED"].includes(filter)?" WHERE status='FINISHED' AND outcome=?":" WHERE 1=0";
-  let sql="SELECT id,symbol,direction,status,outcome,entry_price,stop_loss,take_profit_1,exit_price,realized_r,created_at FROM signal_events"+where;
+  let sql="SELECT id,symbol,direction,status,outcome,entry_price,stop_loss,take_profit_1,exit_price,realized_r,created_at,updated_at FROM signal_events"+where;
   const binds=[];
   if(["MONITORING","PENDING","STARTED","FINISHED"].includes(filter)) binds.push(filter);
   else if(filter==="SUCCESS"||filter==="FAILED") binds.push(filter);
@@ -234,7 +234,7 @@ async function signalList(env,chat,filter,page=0) {
       " | هدف اول: "+(x.take_profit_1??"—")+
       (x.exit_price!=null?"\nخروج: "+x.exit_price:"")+
       (x.realized_r!=null?" | نتیجه: "+Number(x.realized_r).toFixed(2)+"R":"")+
-      "\nثبت: "+x.created_at;
+      "\nثبت: "+x.created_at+"\nآخرین بررسی قیمت: "+x.updated_at;
   });
   const nav=[];
   if(current>0)nav.push({text:"⬅️ قبلی",callback_data:"sigpage:"+filter+":"+(current-1)});
