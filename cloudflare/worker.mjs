@@ -107,35 +107,47 @@ async function candles(symbol, timeframe) {
   return unique.slice(-80);
 }
 
-async function scanMarket() {
-  const contracts = await kucoin("/api/v1/contracts/active");
+export function selectContracts(contracts) {
   if (!Array.isArray(contracts)) throw new Error("Malformed active-contract response");
-  if (!universe.length) throw new Error("KuCoin returned no eligible USDT-M contracts");
-  const universe = contracts.filter((c) =>
+  return contracts.filter((c) =>
     c && typeof c.symbol === "string" && /^[A-Z0-9]+USDTM$/.test(c.symbol) &&
     c.quoteCurrency === "USDT" && c.settleCurrency === "USDT" && c.status === "Open" &&
     finitePositive(c.turnoverOf24h)
-  ).sort((a, b) => Number(b.turnoverOf24h) - Number(a.turnoverOf24h)).slice(0, 12);
+  ).sort((a, b) => Number(b.turnoverOf24h) - Number(a.turnoverOf24h)).slice(0, 8);
+}
 
-  const results = await Promise.all(universe.map(async (contract) => {
-    try {
-      const structures = await Promise.all(TIMEFRAMES.map(async (tf) =>
-        analyzeStructure(await candles(contract.symbol, tf), tf.minutes)
-      ));
-      const trends = structures.map((s) => s.trend);
-      const aligned = trends.every((v) => v === "BULLISH") ? "WATCH_LONG" :
-        trends.every((v) => v === "BEARISH") ? "WATCH_SHORT" : "NO_CONFLUENCE";
-      return {
-        symbol: contract.symbol,
-        status: aligned,
-        trends: Object.fromEntries(TIMEFRAMES.map((tf, i) => [tf.key, trends[i]])),
-        lastPrice: structures[2].close,
-        turnover24h: Number(contract.turnoverOf24h),
-      };
-    } catch (error) {
-      return { symbol: contract.symbol, status: "DATA_UNAVAILABLE", reason: error.message };
+async function scanMarket() {
+  const contracts = await kucoin("/api/v1/contracts/active");
+  const universe = selectContracts(contracts);
+  if (!universe.length) throw new Error("KuCoin returned no eligible USDT-M contracts");
+  const results = new Array(universe.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(4, universe.length) }, async () => {
+    while (true) {
+      const index = cursor++;
+      if (index >= universe.length) return;
+      const contract = universe[index];
+      try {
+        const structures = [];
+        for (const tf of TIMEFRAMES) {
+          structures.push(analyzeStructure(await candles(contract.symbol, tf), tf.minutes));
+        }
+        const trends = structures.map((s) => s.trend);
+        const aligned = trends.every((v) => v === "BULLISH") ? "WATCH_LONG" :
+          trends.every((v) => v === "BEARISH") ? "WATCH_SHORT" : "NO_CONFLUENCE";
+        results[index] = {
+          symbol: contract.symbol,
+          status: aligned,
+          trends: Object.fromEntries(TIMEFRAMES.map((tf, i) => [tf.key, trends[i]])),
+          lastPrice: structures[2].close,
+          turnover24h: Number(contract.turnoverOf24h),
+        };
+      } catch (error) {
+        results[index] = { symbol: contract.symbol, status: "DATA_UNAVAILABLE", reason: error.message };
+      }
     }
-  }));
+  });
+  await Promise.all(workers);
   return { scanned: universe.length, items: results, completedAt: new Date().toISOString() };
 }
 
@@ -170,12 +182,15 @@ async function persistScan(env, report, status) {
     "INSERT INTO scan_runs (completed_at, scanned_count, status) VALUES (?, ?, ?)"
   ).bind(report.completedAt, report.scanned, status).run();
   const runId = insert.meta.last_row_id;
-  for (const item of report.items) {
-    await env.DB.prepare(
+  if (report.items.length) {
+    await env.DB.batch(report.items.map((item) => env.DB.prepare(
       "INSERT INTO scan_items (run_id, symbol, status, trends_json, last_price, turnover_24h, reason) VALUES (?, ?, ?, ?, ?, ?, ?)"
     ).bind(runId, item.symbol, item.status, JSON.stringify(item.trends || {}),
-      item.lastPrice ?? null, item.turnover24h ?? null, item.reason ?? null).run();
+      item.lastPrice ?? null, item.turnover24h ?? null, item.reason ?? null)));
   }
+  await env.DB.prepare(
+    "DELETE FROM scan_runs WHERE completed_at < ?"
+  ).bind(new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString()).run();
   return runId;
 }
 
@@ -191,11 +206,13 @@ async function scheduledScan(env) {
   const oldSet = new Set((previous.results || []).map((r) => `${r.symbol}:${r.status}`));
   const newSet = new Set(watch.map((r) => `${r.symbol}:${r.status}`));
   const changes = [...newSet].filter((x) => !oldSet.has(x));
-  await env.DB.prepare("DELETE FROM latest_watchlist").run();
-  for (const item of watch) {
-    await env.DB.prepare("INSERT INTO latest_watchlist (symbol, status, updated_at) VALUES (?, ?, ?)")
-      .bind(item.symbol, item.status, report.completedAt).run();
-  }
+  const watchlistStatements = [
+    env.DB.prepare("DELETE FROM latest_watchlist"),
+    ...watch.map((item) => env.DB.prepare(
+      "INSERT INTO latest_watchlist (symbol, status, updated_at) VALUES (?, ?, ?)"
+    ).bind(item.symbol, item.status, report.completedAt)),
+  ];
+  await env.DB.batch(watchlistStatements);
   if (changes.length) {
     const lines = watch.filter((i) => changes.includes(`${i.symbol}:${i.status}`))
       .map((i) => `${i.symbol}: ${i.status}`).join("\n");
