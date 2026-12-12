@@ -128,6 +128,7 @@ def test_scan_history_rejects_invalid_limit(tmp_path):
     with pytest.raises(ValueError):
         db.get_recent_scans(0)
 
+
 def test_backtest_runs_are_persisted_and_listed(tmp_path):
     db = Database(tmp_path / "backtests.sqlite3")
     db.initialize()
