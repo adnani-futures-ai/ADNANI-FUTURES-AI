@@ -333,10 +333,13 @@ def run_backtest(
         max_drawdown = max(max_drawdown, drawdown)
         funding_events_applied += len(trade_funding)
 
+        higher_timeframe_state = (
+            higher_trends if strategy == "multi_timeframe_structure" else None
+        )
         trades.append({
             "side": side,
             "signal_trigger": signal_trigger,
-            "higher_timeframe_trend": higher_trends if strategy == "multi_timeframe_structure" else None,
+            "higher_timeframe_trend": higher_timeframe_state,
             "entry_timestamp": entry_timestamp,
             "exit_timestamp": exit_timestamp,
             "entry_price": round(entry, 10),
