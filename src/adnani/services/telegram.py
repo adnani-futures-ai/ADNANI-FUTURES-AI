@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timezone
 import re
 
@@ -15,7 +16,7 @@ class TelegramControlPlane:
 
     ADMIN_ACTIONS = {
         "users", "adduser", "removeuser", "subscribe",
-        "unsubscribe", "scan", "history", "backtest", "backtests", "settings",
+        "unsubscribe", "scan", "history", "backtest", "backtests", "verify", "settings",
     }
 
     def __init__(
@@ -75,6 +76,7 @@ class TelegramControlPlane:
                     {"text": "🧪 اجرای بک‌تست", "callback_data": "backtest"},
                     {"text": "📜 تاریخچه بک‌تست", "callback_data": "backtests"},
                 ],
+                [{"text": "🔌 آزمون اتصال KuCoin", "callback_data": "verify"}],
                 [{"text": "راهنما", "callback_data": "help"}],
             ]
         }
@@ -181,7 +183,7 @@ class TelegramControlPlane:
             "/users": "users", "/adduser": "adduser", "/removeuser": "removeuser",
             "/subscribe": "subscribe", "/unsubscribe": "unsubscribe",
             "/mysub": "mysub", "/history": "history",
-            "/backtest": "backtest", "/backtests": "backtests",
+            "/backtest": "backtest", "/backtests": "backtests", "/verify": "verify",
         }
         action = aliases.get(command, "menu")
         if action in self.ADMIN_ACTIONS and not is_admin:
@@ -274,6 +276,72 @@ class TelegramControlPlane:
                 rows.append("مورد واجد شرایطی در فهرست مراقبت پیدا نشد.")
             rows.append("این خروجی سیگنال ورود نیست و Entry/TP/SL صادر نمی‌کند.")
             await self.send_message(chat_id, "\n".join(rows), self.admin_keyboard())
+        elif action == "verify":
+            parts = raw_text.split()
+            if len(parts) != 2 or not re.fullmatch(r"[A-Z0-9]+USDTM", parts[1]):
+                await self.send_message(
+                    chat_id,
+                    "نمونه اجرا: /verify XBTUSDTM",
+                    self.admin_keyboard(),
+                )
+                return
+            symbol = parts[1]
+            await self.send_message(
+                chat_id,
+                f"⏳ آزمون اتصال عمومی KuCoin برای {symbol} آغاز شد.",
+                self.admin_keyboard(),
+            )
+            provider = self.scanner.provider
+            try:
+                contracts = await provider.active_contracts()
+                if not any(item.get("symbol") == symbol for item in contracts):
+                    await self.send_message(
+                        chat_id,
+                        f"⛔ قرارداد {symbol} در فهرست قراردادهای فعال USDT-M پیدا نشد.",
+                        self.admin_keyboard(),
+                    )
+                    return
+            except Exception as exc:
+                await self.send_message(
+                    chat_id,
+                    f"⛔ دریافت فهرست قراردادها ناموفق بود: {type(exc).__name__}",
+                    self.admin_keyboard(),
+                )
+                return
+
+            checks = (
+                ("کندل 15M", provider.candles(symbol, "15m", 60)),
+                ("قیمت مارک", provider.mark_price(symbol)),
+                ("فاندینگ", provider.funding_rate(symbol)),
+                ("دفتر سفارش", provider.order_book(symbol, 20)),
+                ("معاملات اخیر", provider.recent_trades(symbol)),
+            )
+            results = await asyncio.gather(
+                *(item[1] for item in checks),
+                return_exceptions=True,
+            )
+            lines = [f"🔌 گزارش اتصال KuCoin | {symbol}", "منبع: API عمومی، فقط‌خواندنی"]
+            for (label, _), value in zip(checks, results):
+                if isinstance(value, Exception):
+                    lines.append(f"❌ {label}: {type(value).__name__}")
+                elif label == "کندل 15M":
+                    lines.append(f"✅ {label}: {len(value)} کندل کامل")
+                elif label == "قیمت مارک":
+                    lines.append(f"✅ {label}: {value['mark_price']}")
+                elif label == "فاندینگ":
+                    lines.append(f"✅ {label}: {value['funding_rate']}")
+                elif label == "دفتر سفارش":
+                    lines.append(
+                        f"✅ {label}: spread={value['spread']} | "
+                        f"imbalance={value['imbalance']:.3f}"
+                    )
+                else:
+                    lines.append(
+                        f"✅ {label}: {value['trade_count']} معامله | "
+                        f"sample delta={value['sample_delta_contracts']}"
+                    )
+            lines.append("این آزمون هیچ سفارشی ثبت نمی‌کند.")
+            await self.send_message(chat_id, "\n".join(lines), self.admin_keyboard())
         elif action == "backtest":
             parts = raw_text.split()
             if len(parts) != 2 or not re.fullmatch(r"[A-Z0-9]+USDTM", parts[1]):
@@ -471,6 +539,6 @@ class TelegramControlPlane:
                 chat_id,
                 "فرمان‌ها: /start /help /status /signals /scan /users /adduser ID "
                 "/removeuser ID /subscribe ID DAYS /unsubscribe ID /mysub /history "
-                "/backtest SYMBOL /backtests /settings",
+                "/backtest SYMBOL /backtests /verify SYMBOL /settings",
                 markup,
             )
