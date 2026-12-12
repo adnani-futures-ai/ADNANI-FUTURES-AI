@@ -105,6 +105,7 @@ async function candles(symbol, timeframe) {
     unique.push(row);
   }
   if (unique.length < 30) throw new Error("Insufficient completed candles");
+  validateCandleFreshness(unique, timeframe.minutes, now);
   for (let i = 1; i < unique.length; i += 1) {
     if (unique[i].timestamp - unique[i - 1].timestamp > intervalMs * 1.5) {
       throw new Error("Candle history contains gaps");
@@ -117,6 +118,16 @@ const PREFERRED_SYMBOLS = [
   "XBTUSDTM", "ETHUSDTM", "SOLUSDTM", "BNBUSDTM", "XRPUSDTM",
   "ADAUSDTM", "DOGEUSDTM", "AVAXUSDTM", "LINKUSDTM", "DOTUSDTM",
 ];
+
+export function validateCandleFreshness(rows, intervalMinutes, now = Date.now()) {
+  if (!Array.isArray(rows) || !rows.length) throw new Error("Empty candle history");
+  const latest = Number(rows.at(-1)?.timestamp);
+  if (!Number.isFinite(latest) || latest > now + 5_000 ||
+      now - latest > intervalMinutes * 60_000 * 2) {
+    throw new Error("Stale or future candle history");
+  }
+  return rows;
+}
 
 export function selectContracts(contracts) {
   if (!Array.isArray(contracts)) throw new Error("Malformed active-contract response");
