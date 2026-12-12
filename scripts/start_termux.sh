@@ -22,8 +22,11 @@ fi
 
 python -m uvicorn adnani.main:app --host 127.0.0.1 --port 8000 &
 API_PID=$!
+python scripts/scanner_worker.py &
+SCANNER_PID=$!
 
 cleanup() {
+  kill "$SCANNER_PID" 2>/dev/null || true
   kill "$API_PID" 2>/dev/null || true
   if command -v termux-wake-unlock >/dev/null 2>&1; then
     termux-wake-unlock || true
