@@ -175,7 +175,7 @@ async function callback(env,q) {
   }
   if(action==="edit"){
     await state(env,id,"EDIT_PLAN",{id:Number(value)});
-    return send(env,chat,"تعرفه جدید را در یک خط بفرست:\nقیمت‌به‌واحد‌خرد,تعداد‌روز,واحد‌پول\nنمونه: 150000,30,IRR\nبرای تومان، واحد را IRR و مقدار را به ریال وارد کنید.");
+    return send(env,chat,"تعرفه جدید را در یک خط بفرست:\nقیمت‌به‌واحد‌خرد,تعداد‌روز,واحد‌پول\nنمونه: 150000,30,IRR\nبرای IRR مبلغ را به ریال و برای USD مبلغ را به سنت وارد کنید.");
   }
   if(action==="bc_user"){
     const users=await env.DB.prepare("SELECT DISTINCT u.telegram_user_id,u.first_name,u.username FROM bot_users u JOIN user_subscriptions s ON s.telegram_user_id=u.telegram_user_id WHERE u.status='ACTIVE' AND s.status='ACTIVE' AND s.expires_at>? ORDER BY u.updated_at DESC LIMIT 20").bind(now()).all();
