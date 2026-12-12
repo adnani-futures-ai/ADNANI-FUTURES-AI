@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { analyzeStructure, buildSignalSetup, enqueueManualScan, evaluateSignalTransition, selectContractBatch, selectContracts, validateCandleFreshness } from "./worker.mjs";
+import worker, { analyzeStructure, buildSignalSetup, enqueueManualScan, evaluateSignalTransition, selectContractBatch, selectContracts, shouldNotifyOperationalAlert, validateCandleFreshness } from "./worker.mjs";
 
 function series(direction = "up") {
   const out = [];
@@ -227,4 +227,12 @@ test("Telegram diagnostics never disclose secrets and fail closed without creden
   const response=await worker.fetch(new Request("https://example.test/telegram-health"),{}, {waitUntil(){}});
   assert.equal(response.status,503);
   assert.deepEqual(await response.json(),{ok:false,telegramApi:"unavailable"});
+});
+
+test("operational alert cooldown deduplicates repeated failures and allows recovery notification",()=>{
+  const now=1_800_000_000_000;
+  assert.equal(shouldNotifyOperationalAlert(null,now),true);
+  assert.equal(shouldNotifyOperationalAlert({active:1,last_notified_at:new Date(now-60_000).toISOString()},now),false);
+  assert.equal(shouldNotifyOperationalAlert({active:1,last_notified_at:new Date(now-16*60_000).toISOString()},now),true);
+  assert.equal(shouldNotifyOperationalAlert({active:0,last_notified_at:new Date(now).toISOString()},now),true);
 });
