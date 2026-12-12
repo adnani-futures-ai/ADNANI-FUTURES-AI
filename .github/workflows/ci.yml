@@ -81,6 +81,8 @@ jobs:
           HEALTH_URL: https://adnani-kucoin-staging.tir140412.workers.dev/health
         run: |
           curl --fail --silent --show-error --retry 3 --retry-delay 2 --max-time 15 "$HEALTH_URL" -o health.json
+          webhook_status="$(curl --silent --output /tmp/webhook-response.txt --write-out '%{http_code}' --max-time 15 -X POST "${HEALTH_URL%/health}/telegram" -H 'Content-Type: application/json' --data '{}')"
+          test "$webhook_status" = "401" || { echo "Unauthenticated Telegram webhook returned HTTP $webhook_status, expected 401"; cat /tmp/webhook-response.txt; exit 1; }
           python - <<'PY'
           import json
           from datetime import datetime, timezone
