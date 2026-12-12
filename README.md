@@ -33,7 +33,36 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 - Commands: `/start`, `/help`, `/status`, `/signals`, `/scan`, `/users`, `/adduser ID`, `/removeuser ID`, `/subscribe ID DAYS`, `/unsubscribe ID`, `/settings`.
 - Unknown users are recorded inactive. Administrators explicitly activate accounts and subscriptions.
 - Subscriptions default to 30 days and can be set from 1 to 3650 days; expired subscriptions are denied automatically.
-- SQLite stores user records and admin audit events. Telegram update IDs are deduplicated and failed updates can be retried.
+- SQLite stores user records and admin audit events. Telegram update IDs are deduplicated; failed updates can be retried.
+
+## Android / Termux setup
+This mode uses Telegram long polling, so it does not need a domain or public HTTPS URL. The phone must remain powered and Termux must stay alive; Android battery management can still stop background processes.
+
+1. In Termux:
+   ```bash
+   pkg update -y
+   pkg install -y python git tmux
+   ```
+2. Clone the private repository using your own approved GitHub authentication method, or open the already-cloned project folder.
+3. From the project folder:
+   ```bash
+   python -m venv .venv
+   source .venv/bin/activate
+   pip install -e .
+   cp .env.example .env
+   nano .env
+   ```
+4. In `.env`, set `TELEGRAM_BOT_TOKEN` and your numeric `ADMIN_TELEGRAM_IDS`. Leave the webhook secret blank when using polling mode.
+5. Start the service:
+   ```bash
+   tmux new -s adnani
+   bash scripts/start_termux.sh
+   ```
+6. To detach from tmux without stopping the bot, press `Ctrl+B`, then `D`. Return with `tmux attach -t adnani`.
+
+Use only one Telegram connection mode. If a webhook was previously configured, remove it through Telegram before starting polling. Do not paste bot tokens or GitHub access tokens into chat.
+
+For reliable 24/7 operation, use an always-on Docker host. Android may suspend Termux even with a wake lock, so phone hosting is best treated as a test or temporary setup.
 
 ## Docker deployment
 1. Copy `.env.example` to `.env`, then set the Telegram token, webhook secret (webhook mode only) and numeric admin ID.
@@ -44,7 +73,7 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 
 Compose binds port 8000 to localhost only. Do not expose it directly to the public internet.
 
-## Local setup
+## Local development
 Python 3.12+:
 ```bash
 python -m venv .venv
