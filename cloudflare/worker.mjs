@@ -64,11 +64,33 @@ export function analyzeStructure(candles, intervalMinutes = 15) {
 async function kucoin(path, params = {}) {
   const url = new URL(KUCOIN + path);
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, String(value));
-  const response = await fetch(url, { signal: AbortSignal.timeout(12000) });
-  if (!response.ok) throw new Error(`KuCoin HTTP ${response.status}`);
-  const payload = await response.json();
-  if (payload?.code !== "200000") throw new Error("KuCoin API returned an unsuccessful response");
-  return payload.data;
+  const delays = [1_000, 2_000, 4_000];
+  for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+    const response = await fetch(url, { signal: AbortSignal.timeout(12000) });
+    if (!response.ok) {
+      const bodyText = await response.text();
+      let details = {};
+      try { details = JSON.parse(bodyText); } catch { details = {}; }
+      const retryable = response.status === 429 || response.status >= 500;
+      if (retryable && attempt < delays.length) {
+        const resetMs = Number(response.headers.get("gw-ratelimit-reset"));
+        const retryAfter = Number(response.headers.get("retry-after"));
+        const serverDelay = Number.isFinite(retryAfter) && retryAfter > 0
+          ? retryAfter * 1000
+          : Number.isFinite(resetMs) && resetMs > 0 ? resetMs + 250 : 0;
+        const delay = Math.min(15_000, Math.max(delays[attempt], serverDelay));
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        continue;
+      }
+      throw new Error(`KuCoin HTTP ${response.status} at ${path} (code ${details.code || "unknown"}): ${String(details.msg || details.message || bodyText).slice(0, 180)}`);
+    }
+    const payload = await response.json();
+    if (payload?.code !== "200000") {
+      throw new Error(`KuCoin API ${path} returned code ${payload?.code || "unknown"}`);
+    }
+    return payload.data;
+  }
+  throw new Error(`KuCoin request exhausted retries at ${path}`);
 }
 
 async function candles(symbol, timeframe) {
@@ -150,7 +172,7 @@ async function scanMarket() {
   if (!universe.length) throw new Error("KuCoin returned no eligible USDT-M contracts");
   const results = new Array(universe.length);
   let cursor = 0;
-  const workers = Array.from({ length: Math.min(4, universe.length) }, async () => {
+  const workers = Array.from({ length: Math.min(2, universe.length) }, async () => {
     while (true) {
       const index = cursor++;
       if (index >= universe.length) return;
