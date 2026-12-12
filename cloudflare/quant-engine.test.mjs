@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   calculateCorrelation, calculateOrderBookSpread, calculatePositionRisk, classifyMarketRegime, evaluateStrategyHealth,
   detectFalseBreakout, evaluateNewsRisk, independentTrendVote,
-  relativeVolume, scoreSignalQuality,
+  parseEconomicCalendar, relativeVolume, scoreSignalQuality,
 } from "./quant-engine.mjs";
 
 function candles(direction = "up", count = 50) {
