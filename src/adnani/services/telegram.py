@@ -492,7 +492,7 @@ class TelegramControlPlane:
                     reply = "📈 هنوز اسکن ذخیره‌شده‌ای وجود ندارد. ابتدا مدیر باید /scan را اجرا کند."
                 else:
                     reply = (
-                        f"📈 در آخرین اسکن #{latest['id']} نامزد تحقیقاتی واجد شرایطی پیدا نشد.\\n"
+                        f"📈 در آخرین اسکن #{latest['id']} نامزد تحقیقاتی واجد شرایطی پیدا نشد.\n"
                         "فیلترها برای افزایش تعداد، تضعیف نمی‌شوند."
                     )
             else:
@@ -514,7 +514,7 @@ class TelegramControlPlane:
                         f"وضعیت: {candidate['status']} | رویدادها: {candidate['event_count']}",
                         f"محرک: {candidate['trigger']}",
                     ])
-                reply = "\\n".join(rows)
+                reply = "\n".join(rows)
             await self.send_message(chat_id, reply, markup)
         elif action in ("setscaninterval", "setscanlimit"):
             parts = raw_text.split()
