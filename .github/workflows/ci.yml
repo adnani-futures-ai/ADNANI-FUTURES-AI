@@ -65,6 +65,49 @@ jobs:
           membership_columns = {row[1] for row in db.execute("PRAGMA table_info(membership_requests)")}
           if "decision_token" not in membership_columns:
               raise SystemExit("Membership approval idempotency column missing")
+
+          # Reproduce two admins approving the same request concurrently/sequentially.
+          db.execute(
+              "INSERT INTO bot_users (telegram_user_id,chat_id,status,joined_at,updated_at) VALUES (?,?,?,?,?)",
+              ("ci-user", "ci-chat", "PENDING", "2026-12-13T00:00:00Z", "2026-12-13T00:00:00Z"),
+          )
+          plan_id = db.execute("SELECT id FROM subscription_plans WHERE code='BASIC'").fetchone()[0]
+          db.execute(
+              "INSERT INTO membership_requests (telegram_user_id,plan_id,status,requested_at) VALUES (?,?,?,?)",
+              ("ci-user", plan_id, "PENDING", "2026-12-13T00:00:00Z"),
+          )
+          request_id = db.execute("SELECT last_insert_rowid()").fetchone()[0]
+
+          def approve_once(token, admin):
+              db.execute("BEGIN")
+              cursor = db.execute(
+                  "UPDATE membership_requests SET status='APPROVED',decided_at=?,decided_by=?,decision_token=? WHERE id=? AND status='PENDING'",
+                  ("2026-12-13T00:01:00Z", admin, token, request_id),
+              )
+              db.execute(
+                  "UPDATE bot_users SET status='ACTIVE',updated_at=? WHERE telegram_user_id=? AND EXISTS (SELECT 1 FROM membership_requests WHERE id=? AND status='APPROVED' AND decision_token=?)",
+                  ("2026-12-13T00:01:00Z", "ci-user", request_id, token),
+              )
+              db.execute(
+                  "UPDATE user_subscriptions SET status='CANCELLED' WHERE telegram_user_id=? AND status='ACTIVE' AND EXISTS (SELECT 1 FROM membership_requests WHERE id=? AND status='APPROVED' AND decision_token=?)",
+                  ("ci-user", request_id, token),
+              )
+              db.execute(
+                  "INSERT INTO user_subscriptions (telegram_user_id,plan_id,status,starts_at,expires_at,price_minor_at_purchase,currency_at_purchase,approved_by,created_at) SELECT ?,?,'ACTIVE',?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM membership_requests WHERE id=? AND status='APPROVED' AND decision_token=?)",
+                  ("ci-user", plan_id, "2026-12-13T00:01:00Z", "2027-01-12T00:01:00Z", 0, "USD", admin, "2026-12-13T00:01:00Z", request_id, token),
+              )
+              db.commit()
+              return cursor.rowcount
+
+          if approve_once("decision-a", "admin-a") != 1:
+              raise SystemExit("First membership approval did not claim the pending request")
+          if approve_once("decision-b", "admin-b") != 0:
+              raise SystemExit("Duplicate membership approval unexpectedly claimed the request")
+          active_subscriptions = db.execute(
+              "SELECT COUNT(*) FROM user_subscriptions WHERE telegram_user_id='ci-user' AND status='ACTIVE'"
+          ).fetchone()[0]
+          if active_subscriptions != 1:
+              raise SystemExit(f"Duplicate approval created {active_subscriptions} active subscriptions")
           signal_columns = {row[1] for row in db.execute("PRAGMA table_info(signal_events)")}
           if "leverage" not in signal_columns:
               raise SystemExit("Signal leverage snapshot column missing")
