@@ -91,6 +91,13 @@ class Database:
                 )
             """)
             connection.execute("""
+                CREATE TABLE IF NOT EXISTS runtime_settings (
+                    setting_key TEXT PRIMARY KEY,
+                    setting_value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            connection.execute("""
                 CREATE TABLE IF NOT EXISTS scanner_notification_state (
                     id INTEGER PRIMARY KEY CHECK (id = 1),
                     payload_json TEXT NOT NULL,
@@ -422,4 +429,49 @@ class Database:
                     updated_at = excluded.updated_at
                 """,
                 (payload, _utc_now().isoformat()),
+            )
+
+
+    def get_runtime_setting(self, key: str, default: int) -> int:
+        bounds = {
+            "scan_interval_seconds": (60, 3600),
+            "scan_max_symbols": (1, 50),
+        }
+        if key not in bounds:
+            raise ValueError("Unsupported runtime setting")
+        with self.session() as connection:
+            row = connection.execute(
+                "SELECT setting_value FROM runtime_settings WHERE setting_key = ?",
+                (key,),
+            ).fetchone()
+        value = int(row["setting_value"]) if row else int(default)
+        lower, upper = bounds[key]
+        if not lower <= value <= upper:
+            raise ValueError("Stored runtime setting is outside allowed bounds")
+        return value
+
+    def set_runtime_setting(self, key: str, value: int) -> None:
+        bounds = {
+            "scan_interval_seconds": (60, 3600),
+            "scan_max_symbols": (1, 50),
+        }
+        if key not in bounds:
+            raise ValueError("Unsupported runtime setting")
+        try:
+            parsed = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Runtime setting must be an integer") from exc
+        lower, upper = bounds[key]
+        if not lower <= parsed <= upper:
+            raise ValueError(f"{key} must be between {lower} and {upper}")
+        with self.session() as connection:
+            connection.execute(
+                """
+                INSERT INTO runtime_settings(setting_key, setting_value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(setting_key) DO UPDATE SET
+                    setting_value = excluded.setting_value,
+                    updated_at = excluded.updated_at
+                """,
+                (key, str(parsed), _utc_now().isoformat()),
             )
