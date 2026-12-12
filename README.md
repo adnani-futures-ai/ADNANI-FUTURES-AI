@@ -21,9 +21,17 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 - API: `GET /api/v1/backtest/run?symbol=XBTUSDTM&interval=1h&limit=500`.
 - Uses KuCoin contract taker-fee metadata and configurable assumed slippage.
 - Reports trade count, win rate, profit factor, expectancy in R, net return and maximum drawdown.
+- Risk sizing uses the configured risk percentage (maximum 1%) and includes estimated stop slippage and round-trip fees.
 - If stop and target are both touched within one candle, the simulation assumes the stop was hit first.
 - Historical funding cashflows are not yet included. The engine is a baseline research harness, not proof of strategy profitability.
 - Fewer than 100 trades is marked INSUFFICIENT_SAMPLE. Walk-forward and out-of-sample validation remain outstanding.
+
+## KuCoin live connectivity check
+After installing the project, run:
+```bash
+python scripts/verify_kucoin_public.py
+```
+This read-only script checks active contracts, 15M/1H/4H candles, mark price, funding, order-book depth20 and recent public trades. It needs no exchange credentials. A failure is a release blocker, especially for USDT-M order-book compatibility.
 
 ## Telegram control plane
 - Webhook mode: `POST /api/v1/telegram/webhook`, protected by `TELEGRAM_WEBHOOK_SECRET`.
