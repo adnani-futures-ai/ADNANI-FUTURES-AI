@@ -32,3 +32,16 @@ def test_old_telegram_update_ids_are_pruned(tmp_path):
             (old, 999),
         )
     assert db.claim_telegram_update(999)
+
+
+def test_stale_processing_update_can_be_reclaimed(tmp_path):
+    db = Database(tmp_path / "stale.sqlite3")
+    db.initialize()
+    assert db.claim_telegram_update(1001)
+    stale = (_utc_now() - timedelta(minutes=11)).isoformat()
+    with db.session() as connection:
+        connection.execute(
+            "UPDATE processed_telegram_updates SET updated_at = ? WHERE update_id = ?",
+            (stale, 1001),
+        )
+    assert db.claim_telegram_update(1001)

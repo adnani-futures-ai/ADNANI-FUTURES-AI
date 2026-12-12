@@ -216,9 +216,17 @@ class Database:
         now_dt = _utc_now()
         now = now_dt.isoformat()
         cutoff = (now_dt - timedelta(days=30)).isoformat()
+        stale_cutoff = (now_dt - timedelta(minutes=10)).isoformat()
         with self.session() as connection:
             connection.execute(
                 "DELETE FROM processed_telegram_updates WHERE updated_at < ?", (cutoff,)
+            )
+            connection.execute(
+                """
+                DELETE FROM processed_telegram_updates
+                WHERE status = 'processing' AND updated_at < ?
+                """,
+                (stale_cutoff,),
             )
             cursor = connection.execute(
                 """

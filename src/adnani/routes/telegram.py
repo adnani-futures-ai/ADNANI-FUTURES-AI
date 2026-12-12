@@ -39,5 +39,7 @@ async def telegram_webhook(
         bot.database.mark_telegram_update_processed(update_id)
     except (RuntimeError, ValueError, httpx.HTTPError, sqlite3.Error) as exc:
         bot.database.release_telegram_update(update_id)
-        raise HTTPException(status_code=502, detail="Telegram update could not be processed") from exc
+        raise HTTPException(
+            status_code=502, detail="Telegram update could not be processed"
+        ) from exc
     return {"ok": True}
