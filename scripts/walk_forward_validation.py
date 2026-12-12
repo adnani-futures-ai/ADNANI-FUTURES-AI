@@ -1,0 +1,174 @@
+import argparse
+import asyncio
+import json
+import math
+
+from adnani.config import settings
+from adnani.engine.backtest import run_backtest
+from adnani.services.kucoin import KuCoinPublicMarketData
+
+FOLD_TEST_BARS = 120
+WARMUP_BARS = 60
+PIVOT_WINDOWS = (1, 2, 3, 4)
+REWARD_RISK_MULTIPLES = (1.5, 1.8, 2.1)
+
+
+def summarize(result: dict) -> dict:
+    return {
+        "status": result["status"],
+        "candles_including_warmup": result["candles"],
+        "trades": result["trades"],
+        "win_rate_pct": result["win_rate_pct"],
+        "profit_factor": result["profit_factor"],
+        "expectancy_r": result["expectancy_r"],
+        "net_return_pct": result["net_return_pct"],
+        "max_drawdown_pct": result["max_drawdown_pct"],
+    }
+
+
+async def main(symbol: str) -> int:
+    provider = KuCoinPublicMarketData()
+    contracts, candles, one_hour, four_hour = await asyncio.gather(
+        provider.active_contracts(),
+        provider.candles(symbol, "15m", 500),
+        provider.candles(symbol, "1h", 500),
+        provider.candles(symbol, "4h", 500),
+    )
+    contract = next((item for item in contracts if item.get("symbol") == symbol), None)
+    if contract is None:
+        raise RuntimeError(f"{symbol} is not an active KuCoin USDT-M contract.")
+    if len(candles) < 420:
+        raise RuntimeError("At least 420 completed 15M candles are required for three folds.")
+    funding = await provider.funding_history(
+        symbol, candles[0]["timestamp"], candles[-1]["timestamp"]
+    )
+    if not funding:
+        raise RuntimeError("No historical funding records cover the selected candle range.")
+
+    multiplier = float(contract["multiplier"])
+    lot_size = float(contract["lotSize"])
+    leverage = min(float(contract["maxLeverage"]), settings.max_backtest_leverage)
+    fee_bps = float(contract["takerFeeRate"]) * 10_000
+    max_notional = float(contract["maxRiskLimit"])
+    max_contracts = float(contract["marketMaxOrderQty"])
+    numeric = (multiplier, lot_size, leverage, fee_bps, max_notional, max_contracts)
+    if not all(math.isfinite(value) for value in numeric) or min(
+        multiplier, lot_size, leverage, max_notional, max_contracts
+    ) <= 0:
+        raise RuntimeError("KuCoin contract metadata failed validation.")
+
+    higher = {
+        "1h": {"candles": one_hour, "interval_ms": 3_600_000},
+        "4h": {"candles": four_hour, "interval_ms": 14_400_000},
+    }
+    folds = []
+    sensitivity = {
+        (pivot, pivot, rr): []
+        for pivot in PIVOT_WINDOWS
+        for rr in REWARD_RISK_MULTIPLES
+    }
+    for fold_number in range(3):
+        test_start = len(candles) - (3 - fold_number) * FOLD_TEST_BARS
+        test_end = test_start + FOLD_TEST_BARS
+        segment_start = max(0, test_start - WARMUP_BARS)
+        segment = candles[segment_start:test_end]
+        segment_funding = [
+            item for item in funding
+            if segment[0]["timestamp"] <= item["timestamp"] <= segment[-1]["timestamp"]
+        ]
+        if len(segment) < WARMUP_BARS + FOLD_TEST_BARS or not segment_funding:
+            raise RuntimeError(f"Fold {fold_number + 1} lacks warmup candles or funding data.")
+        common = {
+            "fee_bps": fee_bps,
+            "slippage_bps": 2.0,
+            "risk_fraction": settings.risk_per_trade_percent / 100,
+            "contract_multiplier": multiplier,
+            "lot_size": lot_size,
+            "max_leverage": leverage,
+            "funding_history": segment_funding,
+            "expected_interval_ms": 900_000,
+            "max_position_notional": max_notional,
+            "max_contracts": max_contracts,
+            "start_index": WARMUP_BARS,
+            "strategy": "multi_timeframe_structure",
+            "higher_timeframes": higher,
+        }
+        baseline = run_backtest(
+            segment, pivot_left_bars=2, pivot_right_bars=2,
+            reward_risk_multiple=1.8, **common,
+        )
+        folds.append({
+            "fold": fold_number + 1,
+            "test_start": segment[WARMUP_BARS]["timestamp"],
+            "test_end": segment[-1]["timestamp"],
+            "baseline": summarize(baseline),
+        })
+        for pivot in PIVOT_WINDOWS:
+            for rr in REWARD_RISK_MULTIPLES:
+                result = run_backtest(
+                    segment,
+                    pivot_left_bars=pivot,
+                    pivot_right_bars=pivot,
+                    reward_risk_multiple=rr,
+                    **common,
+                )
+                sensitivity[(pivot, pivot, rr)].append(summarize(result))
+
+    parameter_results = []
+    for (left, right, rr), fold_results in sensitivity.items():
+        profitable = sum(
+            1 for item in fold_results
+            if item["net_return_pct"] is not None and item["net_return_pct"] > 0
+        )
+        enough_trades = sum(1 for item in fold_results if item["trades"] >= 30)
+        parameter_results.append({
+            "pivot_left_bars": left,
+            "pivot_right_bars": right,
+            "reward_risk_multiple": rr,
+            "profitable_folds": profitable,
+            "folds_with_30_or_more_trades": enough_trades,
+            "fold_metrics": fold_results,
+        })
+    total_trades = sum(item["baseline"]["trades"] for item in folds)
+    positive_folds = sum(1 for item in folds if item["baseline"]["net_return_pct"] > 0)
+    report = {
+        "symbol": symbol,
+        "method": "Three chronological rolling out-of-sample folds; 60 prior candles are warmup only.",
+        "data": {
+            "15m_completed_candles": len(candles),
+            "1h_completed_candles": len(one_hour),
+            "4h_completed_candles": len(four_hour),
+            "funding_records": len(funding),
+        },
+        "baseline": {
+            "strategy": "4H/1H aligned 15M price structure",
+            "pivot_window": [2, 2],
+            "reward_risk_multiple": 1.8,
+            "folds": folds,
+            "total_out_of_sample_trades": total_trades,
+            "profitable_folds": positive_folds,
+        },
+        "parameter_sensitivity": parameter_results,
+        "verdict": (
+            "NOT_VALIDATED"
+            if total_trades < 100 or positive_folds < 2
+            else "REQUIRES_INDEPENDENT_REPLICATION"
+        ),
+        "limitations": [
+            "At most 500 recent candles are available per timeframe in this script.",
+            "Three folds over a short recent window do not cover multiple market regimes.",
+            "Funding uses completed-candle-close proxy prices, not exact historical mark prices.",
+            "Parameter grid is sensitivity analysis, not a fitted or optimized parameter selection.",
+            "Data source and implementation are not independent; external replication is still required.",
+            "No simulated result guarantees live execution performance.",
+        ],
+    }
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if report["verdict"] != "NOT_VALIDATED" else 2
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Rolling walk-forward and parameter sensitivity research.")
+    parser.add_argument("symbol", nargs="?", default="XBTUSDTM")
+    args = parser.parse_args()
+    raise SystemExit(asyncio.run(main(args.symbol)))

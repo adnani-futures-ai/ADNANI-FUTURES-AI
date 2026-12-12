@@ -90,6 +90,9 @@ def run_backtest(
     start_index: int = 60,
     strategy: str = "ema_baseline",
     higher_timeframes: dict | None = None,
+    pivot_left_bars: int = 2,
+    pivot_right_bars: int = 2,
+    reward_risk_multiple: float = 1.8,
 ) -> dict:
     """Research baseline using linear USDT-M contract multipliers and historical funding."""
     timestamps, highs, lows, closes = _validate_candles(candles)
@@ -101,6 +104,7 @@ def run_backtest(
         contract_multiplier,
         lot_size,
         max_leverage,
+        reward_risk_multiple,
     ]
     if max_position_notional is not None:
         numeric.append(max_position_notional)
@@ -112,6 +116,10 @@ def run_backtest(
         raise ValueError("Fee and slippage must be between 0 and 100 basis points")
     if not 0 < risk_fraction <= 0.01:
         raise ValueError("Risk fraction must be greater than zero and at most 1%")
+    if not 1 <= pivot_left_bars <= 5 or not 1 <= pivot_right_bars <= 5:
+        raise ValueError("Pivot confirmation windows must be between 1 and 5 bars")
+    if not 1.0 <= reward_risk_multiple <= 4.0:
+        raise ValueError("Reward-to-risk multiple must be between 1 and 4")
     if initial_equity <= 0 or not 1 <= max_holding_bars <= 500:
         raise ValueError("Invalid equity or holding-period parameter")
     if contract_multiplier <= 0 or lot_size <= 0 or not 1 <= max_leverage <= 125:
@@ -186,7 +194,11 @@ def run_backtest(
                 index += 1
                 continue
         else:
-            structure = analyze_structure(candles[:index + 1])
+            structure = analyze_structure(
+                candles[:index + 1],
+                left_bars=pivot_left_bars,
+                right_bars=pivot_right_bars,
+            )
             higher_trends = {}
             if strategy == "multi_timeframe_structure":
                 signal_close_time = timestamps[index] + expected_interval_ms
@@ -197,7 +209,9 @@ def run_backtest(
                         higher_trends[timeframe] = "NEUTRAL"
                     else:
                         higher_trends[timeframe] = analyze_structure(
-                            higher["candles"][:available]
+                            higher["candles"][:available],
+                            left_bars=pivot_left_bars,
+                            right_bars=pivot_right_bars,
                         )["trend"]
                 if not (
                     higher_trends["1h"] == higher_trends["4h"] == structure["trend"]
@@ -240,11 +254,11 @@ def run_backtest(
             stop_distance = max(recent_width * 0.35, entry * 0.002)
             if direction == 1:
                 stop = entry - stop_distance
-                target = entry + stop_distance * 1.8
+                target = entry + stop_distance * reward_risk_multiple
                 estimated_stop_fill = stop * (1 - slip_rate)
             else:
                 stop = entry + stop_distance
-                target = entry - stop_distance * 1.8
+                target = entry - stop_distance * reward_risk_multiple
                 estimated_stop_fill = stop * (1 + slip_rate)
         else:
             swing_level = (
@@ -256,11 +270,11 @@ def run_backtest(
             buffer = max(entry * 0.001, recent_width * 0.03)
             if direction == 1:
                 stop = swing_level - buffer
-                target = entry + (entry - stop) * 1.8
+                target = entry + (entry - stop) * reward_risk_multiple
                 estimated_stop_fill = stop * (1 - slip_rate)
             else:
                 stop = swing_level + buffer
-                target = entry - (stop - entry) * 1.8
+                target = entry - (stop - entry) * reward_risk_multiple
                 estimated_stop_fill = stop * (1 + slip_rate)
         valid_levels = (
             0 < stop < entry < target
@@ -395,7 +409,10 @@ def run_backtest(
             else (
                 "4H/1H aligned with 15M confirmed swing structure and BOS/liquidity-sweep trigger"
                 if strategy == "multi_timeframe_structure"
-                else "Confirmed swing structure with BOS/liquidity-sweep trigger and 1.8R target"
+                else (
+                    "Confirmed swing structure with BOS/liquidity-sweep trigger and "
+                    f"{reward_risk_multiple:.2f}R target"
+                )
             )
         ),
         "candles": len(candles),
@@ -411,6 +428,11 @@ def run_backtest(
         "initial_equity": initial_equity,
         "final_equity": round(equity, 8),
         "risk_per_trade_pct": risk_fraction * 100,
+        "strategy_parameters": {
+            "pivot_left_bars": pivot_left_bars,
+            "pivot_right_bars": pivot_right_bars,
+            "reward_risk_multiple": reward_risk_multiple,
+        },
         "contract_multiplier": contract_multiplier,
         "lot_size": lot_size,
         "max_leverage_cap": max_leverage,
@@ -434,8 +456,8 @@ def run_backtest(
             "realized losses beyond the planned amount."
         ),
         "validation_warning": (
-            "Research prototype only. Chronological holdout is fixed-parameter; "
-            "walk-forward optimization and parameter robustness remain incomplete."
+            "Research prototype only. This run does not establish profitability; "
+            "use the separate rolling walk-forward and parameter-sensitivity report."
         ),
         "trade_history": trades,
     }

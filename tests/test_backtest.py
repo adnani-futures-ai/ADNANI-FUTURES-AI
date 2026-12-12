@@ -341,3 +341,34 @@ def test_multi_timeframe_backtest_does_not_use_future_higher_timeframe_bars():
         "1h": "BULLISH",
         "4h": "BULLISH",
     }
+
+
+def test_backtest_exposes_pivot_and_reward_risk_sensitivity_parameters():
+    candles = _timeframe_wave(300, 900_000, 1_700_000_000_000, 1)
+    one_hour = _timeframe_wave(300, 3_600_000, 1_699_000_000_000, 1)
+    four_hour = _timeframe_wave(300, 14_400_000, 1_695_000_000_000, 1)
+    result = run_backtest(
+        candles,
+        fee_bps=6,
+        expected_interval_ms=900_000,
+        strategy="multi_timeframe_structure",
+        higher_timeframes={
+            "1h": {"candles": one_hour, "interval_ms": 3_600_000},
+            "4h": {"candles": four_hour, "interval_ms": 14_400_000},
+        },
+        pivot_left_bars=3,
+        pivot_right_bars=3,
+        reward_risk_multiple=2.1,
+    )
+    assert result["strategy_parameters"] == {
+        "pivot_left_bars": 3,
+        "pivot_right_bars": 3,
+        "reward_risk_multiple": 2.1,
+    }
+
+
+def test_backtest_rejects_invalid_sensitivity_parameters():
+    with pytest.raises(ValueError, match="Pivot confirmation"):
+        run_backtest(_uptrend_candles(), fee_bps=6, pivot_left_bars=0)
+    with pytest.raises(ValueError, match="Reward-to-risk"):
+        run_backtest(_uptrend_candles(), fee_bps=6, reward_risk_multiple=5)
