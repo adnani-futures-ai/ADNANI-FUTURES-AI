@@ -1,4 +1,4 @@
-import { handleTelegramUpdate, notifyWatchSubscribers } from "./telegram-ui.mjs";
+import { handleTelegramUpdate, notifyWatchSubscribers, notifySignalSubscribers } from "./telegram-ui.mjs";
 
 const KUCOIN = "https://api-futures.kucoin.com";
 const TIMEFRAMES = [
@@ -140,7 +140,7 @@ async function candles(symbol, timeframe) {
   return unique.slice(-80);
 }
 
-export function buildSignalSetup(item) {
+export function buildSignalSetup(item, leverage = 3) {
   if (!item || !["WATCH_LONG","WATCH_SHORT"].includes(item.status)) return null;
   const entry = item.status === "WATCH_LONG"
     ? Number(item.swingHigh) * 1.001
@@ -153,16 +153,23 @@ export function buildSignalSetup(item) {
   const direction = item.status === "WATCH_LONG" ? "LONG" : "SHORT";
   const target = direction === "LONG" ? entry + 2 * risk : entry - 2 * risk;
   if (target <= 0) return null;
-  return { direction, entry, stop, target, risk, riskPct };
+  const safeLeverage = Math.min(20, Math.max(1, Number.isFinite(Number(leverage)) ? Number(leverage) : 3));
+  return { direction, entry, stop, target, risk, riskPct, leverage: safeLeverage };
 }
 
-export function evaluateSignalTransition(signal, candle) {
+export function evaluateSignalTransition(signal, candle, market = {}) {
   const high = Number(candle?.high), low = Number(candle?.low);
   if (!Number.isFinite(high) || !Number.isFinite(low) || high < low) return { status: signal.status };
   const long = signal.direction === "LONG";
   if (signal.status === "PENDING") {
     const entered = long ? high >= signal.entry_price : low <= signal.entry_price;
-    if (!entered) return { status: "PENDING" };
+    if (!entered) {
+      const expected = long ? "WATCH_LONG" : "WATCH_SHORT";
+      if (market.status && market.status !== expected) {
+        return { status: "FINISHED", outcome: "NEUTRAL", realizedR: null, exitPrice: null, reason: "invalidated_before_entry" };
+      }
+      return { status: "PENDING" };
+    }
     const stopHit = long ? low <= signal.stop_loss : high >= signal.stop_loss;
     const targetHit = long ? high >= signal.take_profit_1 : low <= signal.take_profit_1;
     if (stopHit) return { status: "FINISHED", outcome: "FAILED", realizedR: -1, exitPrice: signal.stop_loss, reason: targetHit ? "entry_stop_and_target_same_candle_stop_assumed" : "entry_and_stop_same_candle" };
@@ -174,6 +181,16 @@ export function evaluateSignalTransition(signal, candle) {
     const targetHit = long ? high >= signal.take_profit_1 : low <= signal.take_profit_1;
     if (stopHit) return { status: "FINISHED", outcome: "FAILED", realizedR: -1, exitPrice: signal.stop_loss, reason: targetHit ? "stop_and_target_same_candle_stop_assumed" : "stop_loss_hit" };
     if (targetHit) return { status: "FINISHED", outcome: "SUCCESS", realizedR: 2, exitPrice: signal.take_profit_1, reason: "take_profit_1_hit" };
+    const opposite = long ? "WATCH_SHORT" : "WATCH_LONG";
+    const trends = market.trends || {};
+    const confirmedReversal = trends["1h"] === (long ? "BEARISH" : "BULLISH") &&
+      trends["15m"] === (long ? "BEARISH" : "BULLISH");
+    if (market.status === opposite || confirmedReversal) {
+      return { status: "FINISHED", outcome: "NEUTRAL", realizedR: null, exitPrice: Number(candle?.close) || null, reason: "market_reversal_after_entry" };
+    }
+    if (market.status && market.status !== (long ? "WATCH_LONG" : "WATCH_SHORT") && market.status !== "NO_CONFLUENCE") {
+      return { status: "FINISHED", outcome: "NEUTRAL", realizedR: null, exitPrice: Number(candle?.close) || null, reason: "market_structure_invalidated_after_entry" };
+    }
   }
   return { status: signal.status };
 }
@@ -392,7 +409,7 @@ async function updateSignalLedger(env, report, runId) {
           activeCount=Math.max(0,activeCount-1);
         }
       }else if(active.status==="PENDING"||active.status==="STARTED"){
-        const transition=evaluateSignalTransition(active,candle);
+        const transition=evaluateSignalTransition(active,candle,item);
         if(transition.status==="STARTED"){
           statements.push(env.DB.prepare("UPDATE signal_events SET status='STARTED',started_at=?,source_scan_id=?,updated_at=? WHERE id=? AND status='PENDING'")
             .bind(report.completedAt,runId,report.completedAt,active.id));
@@ -401,7 +418,7 @@ async function updateSignalLedger(env, report, runId) {
           statements.push(env.DB.prepare("UPDATE signal_events SET status='FINISHED',outcome=?,exit_price=?,realized_r=?,reason=?,finished_at=?,updated_at=? WHERE id=? AND status IN ('PENDING','STARTED')")
             .bind(transition.outcome,transition.exitPrice,transition.realizedR,transition.reason,report.completedAt,report.completedAt,active.id));
           activeCount=Math.max(0,activeCount-1);
-          changes.push({kind:transition.outcome,signal:active,result:transition});
+          changes.push({kind:transition.outcome==="NEUTRAL"?"INVALIDATED":transition.outcome,signal:active,result:transition});
         }else{
           statements.push(env.DB.prepare("UPDATE signal_events SET source_scan_id=?,updated_at=? WHERE id=? AND status=?")
             .bind(runId,report.completedAt,active.id,active.status));
@@ -410,12 +427,14 @@ async function updateSignalLedger(env, report, runId) {
       continue;
     }
     if(activeCount>=4||recentBySymbol.has(item.symbol))continue;
-    const setup=buildSignalSetup(item);
+    const configuredLeverage=Number(env.SIGNAL_LEVERAGE||3);
+    const setup=buildSignalSetup(item,configuredLeverage);
     if(!setup)continue;
     statements.push(env.DB.prepare(
-      "INSERT INTO signal_events (symbol,direction,status,entry_price,stop_loss,take_profit_1,reason,strategy_version,source_scan_id,created_at,updated_at) VALUES (?,?, 'MONITORING',?,?,?,?, 'structure-breakout-2R-v1',?,?,?)"
-    ).bind(item.symbol,setup.direction,setup.entry,setup.stop,setup.target,
-      "سه تایم‌فریم هم‌جهت؛ تأیید اولیه ساختار و انتظار برای تکرار تأیید",runId,report.completedAt,report.completedAt));
+      "INSERT INTO signal_events (symbol,direction,status,entry_price,stop_loss,take_profit_1,leverage,reason,strategy_version,source_scan_id,created_at,updated_at) VALUES (?,?, 'PENDING',?,?,?,?,?, 'structure-breakout-2R-v2',?,?,?)"
+    ).bind(item.symbol,setup.direction,setup.entry,setup.stop,setup.target,setup.leverage,
+      "هم‌جهتی ساختار ۴ساعته، ۱ساعته و ۱۵دقیقه؛ در انتظار لمس نقطه ورود",runId,report.completedAt,report.completedAt));
+    changes.push({kind:"ISSUED",signal:{symbol:item.symbol,direction:setup.direction,status:"PENDING",entry_price:setup.entry,stop_loss:setup.stop,take_profit_1:setup.target,leverage:setup.leverage}});
     activeCount++;
   }
   if(statements.length)await env.DB.batch(statements);
@@ -449,12 +468,28 @@ async function scheduledScan(env) {
   const signalChanges = await updateSignalLedger(env,{...report,items:validItems},runId);
   for (const change of signalChanges) {
     const s=change.signal;
+    const directionLine=s.direction==="LONG"?"🟢 ▲ LONG":"🔴 ▼ SHORT";
+    const setupText=directionLine+" | "+s.symbol+"\nEnter: "+s.entry_price+"\nStop: "+s.stop_loss+"\nTake profit: "+s.take_profit_1+"\nLeverage: "+(s.leverage||3)+"x";
+    const reasonLabels={
+      invalidated_before_entry:"شرایط ورود پیش از فعال‌شدن از بین رفت",
+      market_reversal_after_entry:"پس از ورود، بازگشت تأییدشده ساختار بازار",
+      market_structure_invalidated_after_entry:"ساختار بازار پس از ورود بی‌اعتبار شد",
+      stop_loss_hit:"حد ضرر فعال شد",
+      take_profit_1_hit:"حد سود فعال شد",
+      stop_and_target_same_candle_stop_assumed:"حد سود و ضرر در یک کندل لمس شدند؛ طبق قاعده محافظه‌کارانه حد ضرر ثبت شد",
+      entry_stop_and_target_same_candle_stop_assumed:"ورود، حد سود و حد ضرر در یک کندل؛ حد ضرر مبنا قرار گرفت",
+      entry_and_stop_same_candle:"ورود و حد ضرر در یک کندل لمس شدند",
+      entry_and_target_same_candle:"ورود و حد سود در یک کندل لمس شدند"
+    };
     const text=change.kind==="ISSUED"
-      ? "📣 سیگنال جدید ADNANI FUTURES | KuCoin\n"+s.symbol+" | "+s.direction+"\nورود: "+s.entry_price+"\nحدضرر: "+s.stop_loss+"\nهدف ۲R: "+s.take_profit_1+"\nوضعیت: منتظر فعال‌شدن ورود\nاین هشدار صرفاً تحلیلی است؛ سفارش خودکار اجرا نمی‌شود."
+      ? "📣 سیگنال جدید ADNANI FUTURES | KuCoin\n"+setupText+"\nوضعیت: 🟡 منتظر ورود\nتا زمان فعال‌شدن ورود، اعتبار سیگنال پایش می‌شود. هیچ سفارشی خودکار اجرا نمی‌شود."
       : change.kind==="STARTED"
-        ? "🟢 ورود سیگنال فعال شد: "+s.symbol+" | "+s.direction+"\nورود برنامه‌ریزی‌شده: "+s.entry_price+"\nحدضرر: "+s.stop_loss+" | هدف: "+s.take_profit_1
-        : "🏁 نتیجه سیگنال "+s.symbol+": "+(change.kind==="SUCCESS"?"موفق، +2R":change.kind==="FAILED"?"ناموفق، -1R":"خنثی");
+        ? "🟢 سیگنال وارد معامله شد\n"+setupText+"\nوضعیت: در حال رصد پس از ورود"
+        : change.kind==="INVALIDATED"
+          ? "⚠️ سیگنال "+s.symbol+" دیگر اعتبار ندارد\n"+directionLine+"\nعلت: "+(reasonLabels[change.result?.reason]||change.result?.reason||"تغییر شرایط بازار")+"\nاز چرخه سیگنال‌های فعال خارج شد."
+          : "🏁 پایان سیگنال "+s.symbol+"\n"+directionLine+"\nنتیجه: "+(change.kind==="SUCCESS"?"🎯 حد سود، +2R":change.kind==="FAILED"?"🛑 حد ضرر، -1R":"⚠️ بی‌اعتبار/خنثی")+"\nعلت: "+(reasonLabels[change.result?.reason]||change.result?.reason||"پایان چرخه");
     try { await sendAdmin(env,text); } catch {}
+    try { await notifySignalSubscribers(env,text); } catch {}
     if(change.kind==="ISSUED") { try { await notifyWatchSubscribers(env,text); } catch {} }
   }
   const symbols=validItems.map(item=>item.symbol);
