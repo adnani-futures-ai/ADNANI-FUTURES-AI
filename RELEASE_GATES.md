@@ -68,6 +68,7 @@ Do not weaken signal filters to force trades or present an unvalidated strategy 
 - Deployed the corrected Worker while preserving D1, bindings, observability settings and the five-minute Cron.
 - CI external health and unauthenticated webhook rejection checks passed.
 - Owner subsequently confirmed Telegram command responses for `/start`, `/status`, `/scan`, `/watchlist` and `/history`.
+- Added migration `0013_membership_approval_idempotency.sql` and guarded Telegram membership approval/rejection callbacks against duplicate decisions. CI now exercises duplicate approval attempts and verifies that only one active subscription is created. The clean-migration and application test jobs passed on the latest PR run; staging migration deployment is still pending.
 
 ## Current release decision
 
