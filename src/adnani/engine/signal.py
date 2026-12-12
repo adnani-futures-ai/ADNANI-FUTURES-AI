@@ -1,5 +1,7 @@
 from statistics import mean
+
 from adnani.engine.risk import validate_levels
+
 
 def build_signal(symbol: str, timeframe: str, candles: list[dict]) -> dict:
     if len(candles) < 60:
@@ -8,7 +10,9 @@ def build_signal(symbol: str, timeframe: str, candles: list[dict]) -> dict:
     closes = [float(item["close"]) for item in candles]
     highs = [float(item["high"]) for item in candles]
     lows = [float(item["low"]) for item in candles]
-    if any(value <= 0 for value in closes) or any(h < l for h, l in zip(highs, lows)):
+    if any(value <= 0 for value in closes) or any(
+        high < low for high, low in zip(highs, lows)
+    ):
         return {"status": "REJECTED", "reason": "invalid_ohlc", "symbol": symbol}
 
     fast, slow, entry = mean(closes[-8:]), mean(closes[-34:]), closes[-1]
