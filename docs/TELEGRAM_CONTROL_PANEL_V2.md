@@ -40,7 +40,7 @@ The administrator menu includes **📊 بررسی سیگنال‌ها**. PRO and
 
 Signal records are stored in `signal_events` by migration 0004. A reset is administrator-only, requires a second explicit confirmation, deletes only signal ledger records and records the deletion count in the audit log. It does not erase market scan history, the current watchlist, members or subscriptions.
 
-**Release limitation:** the current market scanner still emits structural WATCH states only. The entry/stop/target generator and price-driven lifecycle updater must populate and transition `signal_events` before the dashboard can show non-zero real trading-signal statistics. Until that engine is implemented and validated, the panel must show zero/insufficient-data rather than fabricated performance. Migration 0004 must be applied to D1 before deploying this branch.
+**Signal engine status:** an initial deterministic setup and lifecycle updater now writes MONITORING, PENDING, STARTED and FINISHED records. It uses a 0.1% trigger buffer, opposing 15m swing stop, a 2R target, 0.15%-4% risk-distance filter and stop-first resolution when stop and target occur in one candle. These are engineering rules, not a proven profitable strategy; historical walk-forward and live forward tests remain required. Do not describe the dashboard's Profit Factor as predictive or validated performance.
 
 
 ## Staging deployment
@@ -54,3 +54,8 @@ When all 4h, 1h and 15m structures align, a candidate is stored as MONITORING. O
 The lifecycle updater skips symbols with unavailable market data and only runs after a complete universe scan. A D1 lease row prevents concurrent scheduled/manual scan cycles. Only one active signal lifecycle record per symbol is allowed. PRO/VIP users can open the signal panel and its read-only filters; reset remains admin-only and double-confirmed.
 
 These rules are an initial deterministic bookkeeping engine, not a validated profitable strategy. It has not yet passed historical walk-forward profitability validation or live forward-testing. Profit Factor is a factual ledger statistic, not a forecast.
+
+
+## Rotating market scan after Worker subrequest-limit finding
+
+A live staging scan confirmed that 100 contracts × 3 timeframes exceeded the Cloudflare Worker subrequest budget (86 of 100 symbols returned the platform's "Too many subrequests" error). The scanner is being changed to rotate 10 contracts per one-minute invocation across the top-100 turnover-ranked universe. This gives a nominal full-universe revisit interval of about 10 minutes while keeping each invocation bounded. Successful symbols in a partially failed batch still update their own signal/watch records; unavailable symbols are skipped, not treated as neutral. The watchlist is updated per symbol rather than wiped by each partial batch. Migration 0007 adds the persistent round-robin cursor and scan-batch metadata. This migration and the one-minute cron change must be applied before the updated scanner can run in staging.
