@@ -400,6 +400,11 @@ async function callback(env,q) {
   if(action==="newsrisk_set"){
     const stateName=String(value||"").toUpperCase();
     if(!["UNKNOWN","LOW","HIGH","CRITICAL"].includes(stateName)) return send(env,chat,"وضعیت خبری نامعتبر است.",ADMIN);
+    const currentNews=await env.DB.prepare("SELECT state,source,expires_at FROM news_risk_state WHERE id=1").first();
+    const currentValid=!!currentNews?.expires_at&&Date.parse(currentNews.expires_at)>Date.now();
+    if(stateName==="LOW"&&currentValid&&currentNews.source==="FINANCE_CALENDAR"&&["HIGH","CRITICAL"].includes(currentNews.state)){
+      return send(env,chat,"⛔ تقویم اقتصادی خودکار یک رویداد پرریسک را در پنجره فعلی شناسایی کرده است. کاهش دستی وضعیت به کم‌ریسک در این حالت مجاز نیست.",ADMIN);
+    }
     const t=now();
     const duration=stateName==="LOW"?30:stateName==="UNKNOWN"?0:60;
     const expires=new Date(Date.now()+duration*60_000).toISOString();
