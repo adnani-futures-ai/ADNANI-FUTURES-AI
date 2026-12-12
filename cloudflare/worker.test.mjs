@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { analyzeStructure, buildSignalSetup, enqueueManualScan, evaluateSignalTransition, selectContractBatch, selectContracts, shouldNotifyOperationalAlert, validateCandleFreshness } from "./worker.mjs";
+import worker, { analyzeStructure, buildSignalSetup, enqueueManualScan, evaluateSignalTransition, formatSignalNotification, selectContractBatch, selectContracts, shouldNotifyOperationalAlert, validateCandleFreshness } from "./worker.mjs";
 
 function series(direction = "up") {
   const out = [];
@@ -227,6 +227,26 @@ test("Telegram diagnostics never disclose secrets and fail closed without creden
   const response=await worker.fetch(new Request("https://example.test/telegram-health"),{}, {waitUntil(){}});
   assert.equal(response.status,503);
   assert.deepEqual(await response.json(),{ok:false,telegramApi:"unavailable"});
+});
+
+test("signal notification shows fixed levels and decision evidence without calling quality a win probability", () => {
+  const message = formatSignalNotification({
+    kind: "ISSUED",
+    signal: {
+      symbol: "BTCUSDTM", direction: "LONG", entry_price: 100, stop_loss: 98,
+      take_profit_1: 104, leverage: 3, quality_score: 82,
+      quality_json: JSON.stringify({ reasons: ["حجم نسبی پایین‌تر از حد مطلوب است"] }),
+      market_regime: "TRENDING", independent_vote: "LONG", correlation_risk: "LOW",
+    },
+  });
+  assert.ok(message.startsWith("📣 سیگنال جدید ADNANI FUTURES | KuCoin\\n🟢 ▲ LONG"));
+  assert.match(message, /Enter: 100/);
+  assert.match(message, /Stop: 98/);
+  assert.match(message, /Take: 104/);
+  assert.match(message, /امتیاز کیفیت: 82\\/100 \\(احتمال برد نیست\\)/);
+  assert.match(message, /رأی موتور مستقل: LONG/);
+  assert.match(message, /ملاحظات کیفیت: حجم نسبی پایین‌تر از حد مطلوب است/);
+  assert.doesNotMatch(message, /احتمال موفقیت: 82%/);
 });
 
 test("operational alert cooldown deduplicates repeated failures and allows recovery notification",()=>{
