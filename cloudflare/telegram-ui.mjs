@@ -105,7 +105,7 @@ export async function notifyWatchSubscribers(env,text) {
 async function mySubscription(env,id,chat) {
   const keyboard=userKeyboard(await userFeatures(env,id));
   const r=await env.DB.prepare("SELECT p.title,s.starts_at,s.expires_at FROM user_subscriptions s JOIN subscription_plans p ON p.id=s.plan_id WHERE s.telegram_user_id=? AND s.status='ACTIVE' AND s.expires_at>? ORDER BY s.expires_at DESC LIMIT 1").bind(String(id),now()).first();
-  if(r) return send(env,chat,"👤 اشتراک فعال\nطرح: "+r.title+"\nشروع: "+r.starts_at+"\nپایان: "+r.expires_at,MAIN);
+  if(r) return send(env,chat,"👤 اشتراک فعال\nطرح: "+r.title+"\nشروع: "+r.starts_at+"\nپایان: "+r.expires_at,keyboard);
   const q=await env.DB.prepare("SELECT id FROM membership_requests WHERE telegram_user_id=? AND status='PENDING' ORDER BY id DESC LIMIT 1").bind(String(id)).first();
   return send(env,chat,q ? "درخواست عضویت شما در انتظار بررسی مدیر است. شماره: "+q.id : "اشتراک فعالی ندارید. از بخش طرح‌ها درخواست دهید.",keyboard);
 }
