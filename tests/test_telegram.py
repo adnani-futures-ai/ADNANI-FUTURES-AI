@@ -97,3 +97,15 @@ async def test_subscriber_cannot_trigger_admin_callback(tmp_path):
     })
     bot.answer_callback.assert_awaited_once()
     assert "مخصوص مدیر" in bot.send_message.await_args.args[1]
+
+@pytest.mark.asyncio
+async def test_subscriber_can_check_own_subscription_expiry(tmp_path):
+    db = Database(tmp_path / "users.sqlite3")
+    db.initialize()
+    db.set_user_access(123, 999, active=True, subscribed=True, subscription_days=30)
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
+    bot.send_message = AsyncMock()
+    await bot.handle_update({
+        "message": {"from": {"id": 999}, "chat": {"id": 999}, "text": "/mysub"}
+    })
+    assert "اشتراک شما فعال است" in bot.send_message.await_args.args[1]
