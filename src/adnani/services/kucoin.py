@@ -264,7 +264,8 @@ class KuCoinPublicMarketData:
         ]
         if len(completed) != expected:
             raise ValueError(
-                f"Incomplete historical candle range: expected {expected}, received {len(completed)}"
+                "Incomplete historical candle range: "
+                f"expected {expected}, received {len(completed)}"
             )
         for previous, current in zip(completed, completed[1:]):
             if current["timestamp"] - previous["timestamp"] != interval_ms:
