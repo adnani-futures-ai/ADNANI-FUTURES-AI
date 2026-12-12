@@ -63,7 +63,7 @@ def run_backtest(
         signal_close = closes[index]
         if fast > slow and signal_close > fast:
             side, direction = "LONG", 1
-        elif fast < slow and signal_close < fast:
+        elif fast < slow and signal_close < slow:
             side, direction = "SHORT", -1
         else:
             index += 1
@@ -76,14 +76,25 @@ def run_backtest(
         if direction == 1:
             stop = entry - stop_distance
             target = entry + stop_distance * 1.8
+            estimated_stop_fill = stop * (1 - slip_rate)
         else:
             stop = entry + stop_distance
             target = entry - stop_distance * 1.8
+            estimated_stop_fill = stop * (1 + slip_rate)
         if stop <= 0 or target <= 0:
             index += 1
             continue
 
-        quantity = equity * risk_fraction / stop_distance
+        risk_cash = equity * risk_fraction
+        loss_per_contract = (
+            abs(entry - estimated_stop_fill)
+            + abs(entry) * fee_rate
+            + abs(estimated_stop_fill) * fee_rate
+        )
+        if loss_per_contract <= 0:
+            index += 1
+            continue
+        quantity = risk_cash / loss_per_contract
         entry_fee = abs(quantity * entry) * fee_rate
         last_index = min(len(candles) - 1, index + max_holding_bars)
         exit_index = last_index
@@ -105,7 +116,6 @@ def run_backtest(
         gross_pnl = quantity * (exit_fill - entry) * direction
         total_fees = entry_fee + exit_fee
         net_pnl = gross_pnl - total_fees
-        risk_cash = equity * risk_fraction
         r_multiple = net_pnl / risk_cash if risk_cash else 0.0
         equity_before = equity
         equity += net_pnl
@@ -136,9 +146,7 @@ def run_backtest(
     gross_profit = sum(trade["net_pnl"] for trade in wins)
     gross_loss = abs(sum(trade["net_pnl"] for trade in losses))
     profit_factor = gross_profit / gross_loss if gross_loss else None
-    expectancy_r = (
-        mean(trade["return_r"] for trade in trades) if trades else None
-    )
+    expectancy_r = mean(trade["return_r"] for trade in trades) if trades else None
     return {
         "status": "INSUFFICIENT_SAMPLE" if len(trades) < 100 else "RESEARCH_ONLY",
         "strategy": "EMA 8/34 trend baseline with rolling-range stop and 1.8R target",

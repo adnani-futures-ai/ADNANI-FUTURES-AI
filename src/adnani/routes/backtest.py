@@ -1,6 +1,8 @@
+import asyncio
+import math
+
 from fastapi import APIRouter, HTTPException, Query
 import httpx
-import math
 
 from adnani.engine.backtest import run_backtest
 from adnani.services.kucoin import KuCoinPublicMarketData
@@ -17,7 +19,10 @@ async def run_symbol_backtest(
     slippage_bps: float = Query(2.0, ge=0, le=100),
 ):
     try:
-        contracts, candles = await __load_inputs(symbol, interval, limit)
+        contracts, candles = await asyncio.gather(
+            provider.active_contracts(),
+            provider.candles(symbol, interval, limit),
+        )
         contract = next((item for item in contracts if item.get("symbol") == symbol), None)
         if contract is None:
             raise ValueError("Contract is not currently active on KuCoin")
@@ -37,17 +42,3 @@ async def run_symbol_backtest(
         }
     except (KeyError, TypeError, ValueError, httpx.HTTPError) as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-
-
-async def __load_inputs(symbol: str, interval: str, limit: int):
-    contracts, candles = await __fetch(symbol, interval, limit)
-    return contracts, candles
-
-
-async def __fetch(symbol: str, interval: str, limit: int):
-    import asyncio
-
-    return await asyncio.gather(
-        provider.active_contracts(),
-        provider.candles(symbol, interval, limit),
-    )
