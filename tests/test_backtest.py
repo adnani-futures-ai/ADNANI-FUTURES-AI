@@ -112,6 +112,15 @@ def test_funding_is_included_in_stop_risk_sizing():
     assert stop_trade["return_r"] >= -1.0001
 
 
+def test_chronological_holdout_start_index_excludes_training_entries():
+    candles = _uptrend_candles(400)
+    split_index = 280
+    warmup_candles = candles[split_index - 60:]
+    result = run_backtest(warmup_candles, fee_bps=6, start_index=60)
+    assert result["trades"] > 0
+    assert result["trade_history"][0]["entry_timestamp"] > candles[split_index]["timestamp"]
+
+
 def test_backtest_rejects_missing_candle_intervals():
     candles = _uptrend_candles()
     candles.pop(80)
