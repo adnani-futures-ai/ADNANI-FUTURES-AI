@@ -402,6 +402,9 @@ async function updateSignalLedger(env, report, runId) {
             .bind(transition.outcome,transition.exitPrice,transition.realizedR,transition.reason,report.completedAt,report.completedAt,active.id));
           activeCount=Math.max(0,activeCount-1);
           changes.push({kind:transition.outcome,signal:active,result:transition});
+        }else{
+          statements.push(env.DB.prepare("UPDATE signal_events SET source_scan_id=?,updated_at=? WHERE id=? AND status=?")
+            .bind(runId,report.completedAt,active.id,active.status));
         }
       }
       continue;
