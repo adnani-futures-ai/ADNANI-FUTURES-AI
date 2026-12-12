@@ -6,7 +6,7 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 - Public KuCoin Futures API only: `https://api-futures.kucoin.com`.
 - Active contracts, candles, mark/index price, current funding, historical funding, partial order-book snapshots and recent public trades.
 - Symbols use KuCoin contract notation such as `XBTUSDTM` and `ETHUSDTM`.
-- KuCoin's seconds-based Kline response timestamps are normalized to milliseconds internally.
+- KuCoin Kline request bounds and response candle timestamps use milliseconds and are retained as epoch milliseconds internally.
 - Legacy Toobit adapter has been removed from this branch.
 - Order-book imbalance is based on a single REST snapshot; recent-trade delta covers at most 100 trades. Neither is cumulative CVD or a real-time order-flow stream.
 - USDT-M compatibility of the order-book endpoint still requires live verification.
