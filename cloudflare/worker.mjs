@@ -245,7 +245,7 @@ async function ensureTelegramWebhook(env) {
     await telegram(env, "setWebhook", {
       url,
       secret_token: env.WEBHOOK_SECRET,
-      allowed_updates: ["message"],
+      allowed_updates: ["message", "callback_query"],
       drop_pending_updates: false,
     });
   }
