@@ -153,3 +153,16 @@ test("strategy health uses a warmup, degraded threshold and hard circuit breaker
   assert.ok(paused.hardBlockers.includes("STRATEGY_CIRCUIT_BREAKER"));
   assert.equal(paused.eligible,false);
 });
+
+test("economic calendar parser requires complete high-impact UTC events",()=>{
+  const now=new Date("2026-12-13T12:00:00Z");
+  const parsed=parseEconomicCalendar({total:1,events:[{
+    name:"US CPI",country:"US",impact:"High",
+    release_at_utc:"2026-12-13T12:15:00Z",source_name:"Official source"
+  }]});
+  assert.equal(parsed[0].name,"US CPI");
+  assert.equal(evaluateNewsRisk(parsed,now.getTime(),30).risk,"HIGH");
+  assert.equal(evaluateNewsRisk(parsed,now.getTime()+60*60_000,30).risk,"LOW");
+  assert.throws(()=>parseEconomicCalendar({total:2,events:[{impact:"High",release_at_utc:"2026-12-13T12:15:00Z"}]}),/truncated/);
+  assert.throws(()=>parseEconomicCalendar({total:1,events:[{impact:"High"}]}),/missing_utc_time/);
+});
