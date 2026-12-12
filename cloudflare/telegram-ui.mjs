@@ -210,8 +210,13 @@ async function signalDashboard(env,chat,keyboard,isAdminUser=false) {
   const byStatus=Object.fromEntries((rows.results||[]).map(x=>[x.status,Number(x.n)]));
   const outcomes=await env.DB.prepare("SELECT outcome,COUNT(*) AS n FROM signal_events WHERE status='FINISHED' AND outcome IS NOT NULL GROUP BY outcome").all();
   const byOutcome=Object.fromEntries((outcomes.results||[]).map(x=>[x.outcome,Number(x.n)]));
-  const perf=await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN realized_r>0 THEN realized_r ELSE 0 END),0) AS gross_profit,COALESCE(SUM(CASE WHEN realized_r<0 THEN -realized_r ELSE 0 END),0) AS gross_loss,COALESCE(SUM(realized_r),0) AS net_r,COUNT(*) AS closed_count FROM signal_events WHERE status='FINISHED' AND realized_r IS NOT NULL").first();
+  const perf=await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN realized_r>0 THEN realized_r ELSE 0 END),0) AS gross_profit,COALESCE(SUM(CASE WHEN realized_r<0 THEN -realized_r ELSE 0 END),0) AS gross_loss,COALESCE(SUM(realized_r),0) AS net_r,COUNT(*) AS closed_count,AVG(realized_r) AS expectancy_r FROM signal_events WHERE status='FINISHED' AND realized_r IS NOT NULL").first();
   const total=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events WHERE status<>'MONITORING'").first();
+  const quality=await env.DB.prepare("SELECT AVG(quality_score) AS avg_score,COUNT(quality_score) AS scored_count FROM signal_events WHERE quality_score IS NOT NULL").first();
+  const closedRows=await env.DB.prepare("SELECT realized_r FROM signal_events WHERE status='FINISHED' AND realized_r IS NOT NULL ORDER BY finished_at,id").all();
+  let curve=0,peak=0,maxDrawdownR=0;
+  for(const row of closedRows.results||[]){curve+=Number(row.realized_r||0);peak=Math.max(peak,curve);maxDrawdownR=Math.max(maxDrawdownR,peak-curve);}
+  const regimeRows=await env.DB.prepare("SELECT market_regime,COUNT(*) AS n FROM signal_events WHERE status<>'MONITORING' GROUP BY market_regime ORDER BY n DESC").all();
   const pf=Number(perf?.gross_loss||0)>0
     ? (Number(perf.gross_profit||0)/Number(perf.gross_loss)).toFixed(2)
     : Number(perf?.gross_profit||0)>0 ? "بدون زیان ثبت‌شده" : "داده کافی نیست";
@@ -226,9 +231,14 @@ async function signalDashboard(env,chat,keyboard,isAdminUser=false) {
     "❌ ناموفق: "+fmt(byOutcome.FAILED)+"\n"+"⚠️ بی‌اعتبار/خنثی: "+fmt(byOutcome.NEUTRAL)+"\n"+
     "📨 کل سیگنال‌های صادرشده: "+fmt(total?.n)+"\n\n"+
     "📈 نسبت سود به ضرر (Profit Factor): "+pf+"\n"+
+    "نرخ برد (فقط برد/باخت قطعی): "+(Number(byOutcome.SUCCESS||0)+Number(byOutcome.FAILED||0)>0?(100*Number(byOutcome.SUCCESS||0)/(Number(byOutcome.SUCCESS||0)+Number(byOutcome.FAILED||0))).toFixed(1)+"%":"داده کافی نیست")+"\n"+
+    "امید ریاضی: "+(perf?.expectancy_r==null?"—":Number(perf.expectancy_r).toFixed(3)+"R")+
+    " | افت سرمایه بیشینه: "+maxDrawdownR.toFixed(2)+"R\n"+
     "خالص عملکرد: "+Number(perf?.net_r||0).toFixed(2)+"R"+
-    " | سیگنال‌های بسته‌شده: "+fmt(perf?.closed_count)+"\n\n"+
-    "محاسبه فقط بر اساس سیگنال‌های پایان‌یافته و نتیجه ثبت‌شده است؛ WATCH به‌تنهایی سیگنال معاملاتی محسوب نمی‌شود. عملکرد R فعلاً پیش از کارمزد، فاندینگ و لغزش قیمت است.";
+    " | سیگنال‌های بسته‌شده: "+fmt(perf?.closed_count)+"\n"+
+    "امتیاز کیفیت میانگین: "+(quality?.avg_score==null?"—":Number(quality.avg_score).toFixed(1)+"/100")+" | دارای امتیاز: "+fmt(quality?.scored_count)+"\n"+
+    "تفکیک رژیم بازار: "+(regimeRows.results||[]).map(x=>(x.market_regime||"UNKNOWN")+": "+fmt(x.n)).join(" | ")+"\n\n"+
+    "محاسبه فقط بر اساس سیگنال‌های پایان‌یافته و نتیجه ثبت‌شده است؛ WATCH به‌تنهایی سیگنال معاملاتی محسوب نمی‌شود. عملکرد R فعلاً پیش از کارمزد، فاندینگ و لغزش قیمت است. افت سرمایه بر مبنای منحنی تجمعی R محاسبه شده است.";
   return send(env,chat,textBody,{
     inline_keyboard:[
       [{text:"🔭 در حال رصد",callback_data:"sig:MONITORING"},{text:"🟡 منتظر شروع",callback_data:"sig:PENDING"}],
@@ -245,7 +255,7 @@ async function signalList(env,chat,filter,page=0) {
   const where=filter==="ALL"?" WHERE status<>'MONITORING'":
     ["MONITORING","PENDING","STARTED","FINISHED"].includes(filter)?" WHERE status=?":
     ["SUCCESS","FAILED"].includes(filter)?" WHERE status='FINISHED' AND outcome=?":" WHERE 1=0";
-  let sql="SELECT id,symbol,direction,status,outcome,entry_price,stop_loss,take_profit_1,leverage,exit_price,realized_r,reason,created_at,updated_at FROM signal_events"+where;
+  let sql="SELECT id,symbol,direction,status,outcome,entry_price,stop_loss,take_profit_1,leverage,quality_score,market_regime,independent_vote,exit_price,realized_r,reason,created_at,updated_at FROM signal_events"+where;
   const binds=[];
   if(["MONITORING","PENDING","STARTED","FINISHED"].includes(filter)) binds.push(filter);
   else if(filter==="SUCCESS"||filter==="FAILED") binds.push(filter);
@@ -277,6 +287,9 @@ async function signalList(env,chat,filter,page=0) {
       "\nStop: "+(x.stop_loss??"—")+
       "\nTake profit: "+(x.take_profit_1??"—")+
       "\nLeverage: "+(x.leverage??3)+"x"+
+      "\nQuality: "+(x.quality_score==null?"—":x.quality_score+"/100")+
+      " | Regime: "+(x.market_regime||"UNKNOWN")+
+      " | موتور دوم: "+(x.independent_vote||"NEUTRAL")+
       (x.exit_price!=null?"\nقیمت خروج/ابطال: "+x.exit_price:"")+
       (x.realized_r!=null?" | نتیجه: "+Number(x.realized_r).toFixed(2)+"R":"")+
       (x.status==="FINISHED"?"\nعلت پایان: "+(reasonLabels[x.reason]||x.reason||"ثبت نشده"):"")+
