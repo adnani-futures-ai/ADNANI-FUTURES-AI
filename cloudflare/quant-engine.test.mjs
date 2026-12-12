@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  calculateCorrelation, calculatePositionRisk, classifyMarketRegime,
+  calculateCorrelation, calculateOrderBookSpread, calculatePositionRisk, classifyMarketRegime,
   detectFalseBreakout, evaluateNewsRisk, independentTrendVote,
   relativeVolume, scoreSignalQuality,
 } from "./quant-engine.mjs";
@@ -84,4 +84,13 @@ test("quality gate does not promote missing evidence to a positive score",()=>{
 test("correlation refuses to compare candles with unmatched timestamps",()=>{
   const a=candles("up"), b=candles("up").map(c=>({...c,timestamp:c.timestamp+1}));
   assert.equal(calculateCorrelation(a,b).status,"UNALIGNED_DATA");
+});
+
+test("order-book spread validates top-of-book and timestamp freshness",()=>{
+  const now=1_800_000_000_000;
+  const good=calculateOrderBookSpread({ts:now*1_000_000,bids:[["100","5"]],asks:[["100.1","4"]]},now);
+  assert.equal(good.valid,true);
+  assert.ok(good.spreadPct>0);
+  assert.equal(calculateOrderBookSpread({ts:(now-120_000)*1_000_000,bids:[["100","5"]],asks:[["101","4"]]},now).valid,false);
+  assert.equal(calculateOrderBookSpread({ts:now*1_000_000,bids:[["101","5"]],asks:[["100","4"]]},now).valid,false);
 });
