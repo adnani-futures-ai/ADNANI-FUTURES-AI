@@ -249,7 +249,9 @@ async function getNewsRiskState(env) {
   const nowMs=Date.now();
   const nowIso=new Date(nowMs).toISOString();
   const manual=await env.DB.prepare("SELECT state,source,expires_at FROM news_risk_state WHERE id=1").first();
-  if(manual?.source==="ADMIN_MANUAL"&&Date.parse(manual.expires_at||"")>nowMs)return manual.state;
+  const manualExpiry=Date.parse(manual?.expires_at||"");
+  const manualActive=manual?.source==="ADMIN_MANUAL"&&Number.isFinite(manualExpiry)&&manualExpiry>nowMs;
+  if(manualActive&&["HIGH","CRITICAL","UNKNOWN"].includes(manual.state))return manual.state;
 
   let cache=await env.DB.prepare("SELECT events_json,status,fetched_at,expires_at FROM news_risk_cache WHERE id=1").first();
   let events=null;
@@ -260,7 +262,7 @@ async function getNewsRiskState(env) {
     catch{return "UNKNOWN";}
   }
   if(!cacheFresh){
-    if(!env.FINANCE_CALENDAR_API_KEY)return "UNKNOWN";
+    if(!env.FINANCE_CALENDAR_API_KEY)return manualActive&&manual.state==="LOW"?"LOW":"UNKNOWN";
     const expiresAt=new Date(nowMs+NEWS_CALENDAR_CACHE_MS).toISOString();
     try{
       const response=await fetch(NEWS_CALENDAR_URL,{
@@ -284,9 +286,9 @@ async function getNewsRiskState(env) {
   }
   const risk=evaluateNewsRisk(events,nowMs,30);
   const stateRow=await env.DB.prepare("SELECT state,source FROM news_risk_state WHERE id=1").first();
-  const manualExpiry=Date.parse(manual?.expires_at||"");
   const manualExpired=manual?.source==="ADMIN_MANUAL"&&(!Number.isFinite(manualExpiry)||manualExpiry<=nowMs);
-  if((stateRow?.source!=="ADMIN_MANUAL"||manualExpired)&&(stateRow?.state!==risk.risk||stateRow?.source!=="FINANCE_CALENDAR")){
+  const automaticRiskOverridesManualLow=manualActive&&manual.state==="LOW"&&["HIGH","CRITICAL"].includes(risk.risk);
+  if((stateRow?.source!=="ADMIN_MANUAL"||manualExpired||automaticRiskOverridesManualLow)&&(stateRow?.state!==risk.risk||stateRow?.source!=="FINANCE_CALENDAR")){
     await env.DB.prepare("INSERT INTO news_risk_state (id,state,source,checked_at,expires_at,updated_by,updated_at) VALUES (1,?,'FINANCE_CALENDAR',?,?,NULL,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state,source='FINANCE_CALENDAR',checked_at=excluded.checked_at,expires_at=excluded.expires_at,updated_by=NULL,updated_at=excluded.updated_at")
       .bind(risk.risk,cache.fetched_at,cache.expires_at,nowIso).run();
   }
