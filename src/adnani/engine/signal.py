@@ -1,31 +1,51 @@
-from statistics import mean
-
 from adnani.engine.risk import validate_levels
+from adnani.engine.structure import analyze_structure
 
 
 def build_signal(symbol: str, timeframe: str, candles: list[dict]) -> dict:
     if len(candles) < 60:
         return {"status": "REJECTED", "reason": "insufficient_history", "symbol": symbol}
 
-    closes = [float(item["close"]) for item in candles]
-    highs = [float(item["high"]) for item in candles]
-    lows = [float(item["low"]) for item in candles]
-    if any(value <= 0 for value in closes) or any(
-        high < low for high, low in zip(highs, lows)
-    ):
+    try:
+        structure = analyze_structure(candles)
+    except (KeyError, TypeError, ValueError):
         return {"status": "REJECTED", "reason": "invalid_ohlc", "symbol": symbol}
 
-    fast, slow, entry = mean(closes[-8:]), mean(closes[-34:]), closes[-1]
-    width = max(highs[-20:]) - min(lows[-20:])
-    if width <= 0 or fast == slow:
-        return {"status": "NO_SIGNAL", "reason": "no_directional_bias", "symbol": symbol}
+    side = None
+    if structure["trend"] == "BULLISH" and (
+        structure["bullish_bos"] or structure["bullish_liquidity_sweep"]
+    ):
+        side = "LONG"
+    elif structure["trend"] == "BEARISH" and (
+        structure["bearish_bos"] or structure["bearish_liquidity_sweep"]
+    ):
+        side = "SHORT"
+    if side is None:
+        return {
+            "status": "NO_SIGNAL",
+            "reason": "no_confirmed_structure_trigger",
+            "symbol": symbol,
+            "structure": structure["trend"],
+        }
 
-    side = "LONG" if fast > slow else "SHORT"
-    distance = max(width * 0.35, entry * 0.002)
+    entry = structure["close"]
+    swing_level = structure["swing_low"] if side == "LONG" else structure["swing_high"]
+    if swing_level is None:
+        return {"status": "NO_SIGNAL", "reason": "missing_confirmed_swing", "symbol": symbol}
+
+    recent_range = (
+        max(float(item["high"]) for item in candles[-20:])
+        - min(float(item["low"]) for item in candles[-20:])
+    )
+    buffer = max(entry * 0.001, recent_range * 0.03)
     if side == "LONG":
-        stop, target = entry - distance, entry + distance * 1.8
+        stop = swing_level - buffer
+        distance = entry - stop
+        target = entry + distance * 1.8
     else:
-        stop, target = entry + distance, entry - distance * 1.8
+        stop = swing_level + buffer
+        distance = stop - entry
+        target = entry - distance * 1.8
 
     valid, reason = validate_levels(entry, stop, target, side)
     if not valid:
@@ -41,5 +61,15 @@ def build_signal(symbol: str, timeframe: str, candles: list[dict]) -> dict:
         "take_profit": round(target, 10),
         "risk_reward": 1.8,
         "confidence": None,
-        "note": "Unvalidated prototype. No backtest or forward test has been performed.",
+        "structure": structure["trend"],
+        "trigger": (
+            "BULLISH_BOS" if structure["bullish_bos"] else
+            "BULLISH_LIQUIDITY_SWEEP" if structure["bullish_liquidity_sweep"] else
+            "BEARISH_BOS" if structure["bearish_bos"] else
+            "BEARISH_LIQUIDITY_SWEEP"
+        ),
+        "note": (
+            "Raw price-structure candidate only. Higher-timeframe confluence, "
+            "funding/order-flow filters and out-of-sample validation are still required."
+        ),
     }
