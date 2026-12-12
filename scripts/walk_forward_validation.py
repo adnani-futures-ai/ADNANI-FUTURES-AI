@@ -23,6 +23,7 @@ def summarize(result: dict) -> dict:
         "expectancy_r": result["expectancy_r"],
         "net_return_pct": result["net_return_pct"],
         "max_drawdown_pct": result["max_drawdown_pct"],
+        "diagnostics": result["diagnostics"],
     }
 
 
