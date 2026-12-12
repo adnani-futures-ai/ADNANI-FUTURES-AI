@@ -62,6 +62,9 @@ jobs:
           missing = expected - actual
           if missing:
               raise SystemExit(f"Missing migration tables: {sorted(missing)}")
+          membership_columns = {row[1] for row in db.execute("PRAGMA table_info(membership_requests)")}
+          if "decision_token" not in membership_columns:
+              raise SystemExit("Membership approval idempotency column missing")
           signal_columns = {row[1] for row in db.execute("PRAGMA table_info(signal_events)")}
           if "leverage" not in signal_columns:
               raise SystemExit("Signal leverage snapshot column missing")
