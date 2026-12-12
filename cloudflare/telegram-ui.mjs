@@ -13,6 +13,7 @@ const ADMIN = {
     [{ text: "📊 بررسی سیگنال‌ها" }],
     [{ text: "👥 کاربران" }, { text: "🛂 درخواست‌ها" }],
     [{ text: "💎 تعرفه‌ها" }, { text: "📣 ارسال پیام" }],
+    [{ text: "📰 ریسک اخبار" }],
     [{ text: "🆘 راهنما" }]
   ],
   resize_keyboard: true,
@@ -118,13 +119,14 @@ export async function notifySignalSubscribers(env,text) {
 }
 export async function notifyWatchSubscribers(env,text) {
   const r=await env.DB.prepare("SELECT DISTINCT u.chat_id FROM bot_users u JOIN user_subscriptions s ON s.telegram_user_id=u.telegram_user_id JOIN subscription_plans p ON p.id=s.plan_id WHERE u.status='ACTIVE' AND s.status='ACTIVE' AND s.expires_at>? AND p.features_json LIKE '%watch_alerts%'").bind(now()).all();
-  let delivered=0;
+  let delivered=0,attempted=0;
   for(const u of r.results||[]) {
-    try { await send(env,u.chat_id,text); }
+    attempted++;
+    try { await send(env,u.chat_id,text); delivered++; }
     catch(error) { console.error("Subscriber WATCH notification failed"); }
-    delivered++;
-    if(delivered%20===0) await new Promise(resolve=>setTimeout(resolve,1000));
+    if(attempted%20===0) await new Promise(resolve=>setTimeout(resolve,1000));
   }
+  return {attempted,delivered,failed:attempted-delivered};
 }
 async function mySubscription(env,id,chat) {
   const keyboard=userKeyboard(await userFeatures(env,id));
@@ -153,6 +155,24 @@ async function adminUsers(env,chat) {
     });
   }
   return send(env,chat,"خلاصه کاربران: "+summary+"\nفقط ۲۰ عضو اخیر نمایش داده شدند.",ADMIN);
+}
+async function newsRiskPanel(env,chat) {
+  const row=await env.DB.prepare("SELECT state,source,checked_at,expires_at,updated_by FROM news_risk_state WHERE id=1").first();
+  const valid=!!row?.expires_at&&Date.parse(row.expires_at)>Date.now();
+  const state=valid?row.state:"UNKNOWN";
+  const labels={UNKNOWN:"نامشخص / مسدود",LOW:"کم‌ریسک با تأیید مدیر",HIGH:"ریسک بالا",CRITICAL:"ریسک بحرانی"};
+  return send(env,chat,"📰 کنترل ریسک خبری\nوضعیت فعلی: "+(labels[state]||state)+
+    "\nمنبع: "+(row?.source||"ثبت نشده")+
+    "\nآخرین بررسی: "+(row?.checked_at||"ثبت نشده")+
+    "\nاعتبار تا: "+(valid?row.expires_at:"منقضی / نامشخص")+
+    "\n\nاین کنترل دستی است، نه فید خودکار اخبار. فقط پس از بررسی تقویم اقتصادی و اخبار معتبر، وضعیت کم‌ریسک را انتخاب کنید. وضعیت کم‌ریسک پس از ۳۰ دقیقه منقضی می‌شود؛ وضعیت نامشخص مانع صدور سیگنال جدید است.",{
+      inline_keyboard:[
+        [{text:"🟢 کم‌ریسک، ۳۰ دقیقه",callback_data:"newsrisk_set:LOW"}],
+        [{text:"🟠 ریسک بالا، ۶۰ دقیقه",callback_data:"newsrisk_set:HIGH"}],
+        [{text:"🔴 بحرانی، ۶۰ دقیقه",callback_data:"newsrisk_set:CRITICAL"}],
+        [{text:"⚪ نامشخص و توقف سیگنال جدید",callback_data:"newsrisk_set:UNKNOWN"}]
+      ]
+    });
 }
 async function planAdmin(env,chat) {
   const r=await env.DB.prepare("SELECT id,title,price_minor,currency,duration_days,is_active FROM subscription_plans ORDER BY id").all();
@@ -295,6 +315,18 @@ async function callback(env,q) {
   if(action==="sig"){
     if(value==="BACK") return send(env,chat,"منوی مدیریت ADNANI FUTURES",ADMIN);
     if(["MONITORING","PENDING","STARTED","FINISHED","SUCCESS","FAILED","ALL"].includes(value)) return signalList(env,chat,value);
+  }
+  if(action==="newsrisk") return newsRiskPanel(env,chat);
+  if(action==="newsrisk_set"){
+    const stateName=String(value||"").toUpperCase();
+    if(!["UNKNOWN","LOW","HIGH","CRITICAL"].includes(stateName)) return send(env,chat,"وضعیت خبری نامعتبر است.",ADMIN);
+    const t=now();
+    const duration=stateName==="LOW"?30:stateName==="UNKNOWN"?0:60;
+    const expires=new Date(Date.now()+duration*60_000).toISOString();
+    await env.DB.prepare("INSERT INTO news_risk_state (id,state,source,checked_at,expires_at,updated_by,updated_at) VALUES (1,?,'ADMIN_MANUAL',?,?,?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state,source=excluded.source,checked_at=excluded.checked_at,expires_at=excluded.expires_at,updated_by=excluded.updated_by,updated_at=excluded.updated_at")
+      .bind(stateName,t,expires,id,t).run();
+    await audit(env,id,"NEWS_RISK_STATE_CHANGED",null,{state:stateName,duration_minutes:duration});
+    return newsRiskPanel(env,chat);
   }
   if(action==="sigreset"&&value==="ask"){
     return send(env,chat,"⚠️ تأیید نهایی ریست اطلاعات سیگنال‌ها\n\nتمام سیگنال‌های ثبت‌شده، وضعیت‌ها و آمار سود و ضرر حذف می‌شوند. تاریخچه اسکن بازار، فهرست ارزها، کاربران و اشتراک‌ها حذف نخواهند شد.",{
