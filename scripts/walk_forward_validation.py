@@ -194,7 +194,8 @@ async def main(symbol: str) -> int:
         ),
         "limitations": [
             "The 32-day recent sample may not include multiple independent market regimes.",
-            "Three ten-day folds are still a limited research sample, not a long-term validation window.",
+            "Three ten-day folds are still a limited research sample, "
+            "not a long-term validation window.",
             "Funding uses completed-candle-close proxy prices, not exact historical mark prices.",
             "Parameter grid is sensitivity analysis, not a fitted or "
             "optimized parameter selection.",
