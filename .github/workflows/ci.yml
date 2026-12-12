@@ -56,7 +56,7 @@ jobs:
           for path in sorted(Path("cloudflare/migrations").glob("*.sql")):
               db.executescript(path.read_text(encoding="utf-8"))
               print(f"Applied {path}")
-          expected = {"bot_users", "subscription_plans", "membership_requests", "user_subscriptions", "admin_broadcasts", "broadcast_deliveries", "admin_audit_log", "telegram_ui_state", "signal_events", "scan_runs", "scan_locks", "scan_cursor"}
+          expected = {"bot_users", "subscription_plans", "membership_requests", "user_subscriptions", "admin_broadcasts", "broadcast_deliveries", "admin_audit_log", "telegram_ui_state", "signal_events", "scan_runs", "scan_locks", "scan_cursor", "news_risk_state"}
           actual = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
           missing = expected - actual
           if missing:
@@ -64,6 +64,10 @@ jobs:
           signal_columns = {row[1] for row in db.execute("PRAGMA table_info(signal_events)")}
           if "leverage" not in signal_columns:
               raise SystemExit("Signal leverage snapshot column missing")
+          scan_columns = {row[1] for row in db.execute("PRAGMA table_info(scan_items)")}
+          required_scan_columns = {"quality_score", "quality_json", "market_regime", "independent_vote", "false_breakout", "spread_pct"}
+          if not required_scan_columns.issubset(scan_columns):
+              raise SystemExit(f"Quantitative scan columns missing: {sorted(required_scan_columns - scan_columns)}")
           plans = {row[0]: json.loads(row[1]) for row in db.execute("SELECT code, features_json FROM subscription_plans")}
           if "signals" not in plans.get("PRO", []) or "signals" not in plans.get("VIP", []):
               raise SystemExit("Signal dashboard entitlement missing from PRO/VIP plans")
