@@ -4,7 +4,7 @@
   "main": "worker.mjs",
   "compatibility_date": "2026-12-12",
   "workers_dev": true,
-  "triggers": { "crons": ["*/5 * * * *"] },
+  "triggers": { "crons": ["*/1 * * * *"] },
   "vars": {
     "PUBLIC_BASE_URL": "https://adnani-kucoin-staging.tir140412.workers.dev",
     "ADMIN_TELEGRAM_IDS": "SET_NUMERIC_TELEGRAM_USER_ID"
