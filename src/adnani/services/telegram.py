@@ -67,6 +67,7 @@ class TelegramControlPlane:
                 ],
                 [
                     {"text": "📈 سیگنال‌ها", "callback_data": "signals"},
+                    {"text": "📊 عملکرد فرضی", "callback_data": "performance"},
                     {"text": "👥 کاربران", "callback_data": "users"},
                 ],
                 [
@@ -87,6 +88,7 @@ class TelegramControlPlane:
         return {
             "inline_keyboard": [
                 [{"text": "📈 مشاهده سیگنال‌ها", "callback_data": "signals"}],
+                [{"text": "📊 عملکرد معاملات فرضی", "callback_data": "performance"}],
                 [{"text": "📊 وضعیت سامانه", "callback_data": "status"}],
             ]
         }
@@ -184,6 +186,7 @@ class TelegramControlPlane:
             "/users": "users", "/adduser": "adduser", "/removeuser": "removeuser",
             "/subscribe": "subscribe", "/unsubscribe": "unsubscribe",
             "/mysub": "mysub", "/history": "history",
+            "/performance": "performance",
             "/backtest": "backtest", "/backtests": "backtests", "/verify": "verify",
             "/setscaninterval": "setscaninterval", "/setscanlimit": "setscanlimit",
         }
@@ -220,14 +223,15 @@ class TelegramControlPlane:
                     "/subscribe ID DAYS | /unsubscribe ID\n"
                     "/backtest XBTUSDTM | /backtests | /verify XBTUSDTM\n"
                     "/setscaninterval 300 | /setscanlimit 15\n"
-                    "/status | /settings"
+                    "/status | /settings | /performance"
                 )
             else:
                 help_text = (
                     "راهنمای کاربر:\n"
                     "/signals مشاهده نامزدهای تحقیقاتی آزمایشی\n"
                     "/mysub بررسی اشتراک\n"
-                    "/status وضعیت سامانه"
+                    "/status وضعیت سامانه\n"
+                    "/performance گزارش معاملات فرضی بر اساس R"
                 )
             await self.send_message(chat_id, help_text, markup)
         elif action == "status":
@@ -524,6 +528,52 @@ class TelegramControlPlane:
                     ])
                 reply = "\n".join(rows)
             await self.send_message(chat_id, reply, markup)
+        elif action == "performance":
+            report = self.database.get_paper_performance()
+            win_rate = (
+                f"{report['win_rate_pct']:.1f}%"
+                if report["win_rate_pct"] is not None else "هنوز داده کافی نیست"
+            )
+            profit_factor = (
+                f"{report['profit_factor']:.2f}"
+                if report["profit_factor"] is not None
+                else ("بدون زیان ثبت‌شده" if report["resolved"] else "هنوز داده کافی نیست")
+            )
+            average_r = (
+                f"{report['average_r']:+.2f}R"
+                if report["average_r"] is not None else "-"
+            )
+            lines = [
+                "📊 عملکرد معاملات فرضی ADNANI",
+                f"معاملات تعیین‌تکلیف‌شده: {report['resolved']}",
+                f"برد: {report['wins']} | باخت: {report['losses']}",
+                f"Win rate: {win_rate}",
+                f"Profit Factor: {profit_factor}",
+                f"خالص: {report['net_r']:+.2f}R | میانگین: {average_r}",
+                f"بیشترین افت سرمایه: {report['max_drawdown_r']:.2f}R",
+                f"نتایج مبهم و خارج از نرخ برد: {report['ambiguous']}",
+                f"در انتظار ورود: {report['pending_entry']} | فعال فرضی: {report['paper_open']}",
+                "",
+                "تفکیک نمادها:",
+            ]
+            if report["by_symbol"]:
+                for symbol, metrics in sorted(
+                    report["by_symbol"].items(),
+                    key=lambda item: item[1]["net_r"],
+                    reverse=True,
+                )[:8]:
+                    lines.append(
+                        f"{symbol}: {metrics['wins']}W/{metrics['losses']}L | "
+                        f"{metrics['net_r']:+.2f}R"
+                    )
+            else:
+                lines.append("هنوز معامله فرضی بسته‌شده‌ای ثبت نشده است.")
+            lines.extend([
+                "",
+                "⚠️ محاسبه بر پایه R و قبل از کارمزد، فاندینگ و لغزش قیمت است؛ سود دلاری نیست.",
+                "این آمار بک‌تست یا تضمین سودآوری محسوب نمی‌شود.",
+            ])
+            await self.send_message(chat_id, "\n".join(lines), markup)
         elif action in ("setscaninterval", "setscanlimit"):
             parts = raw_text.split()
             if len(parts) != 2:
