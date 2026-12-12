@@ -61,10 +61,8 @@ async def run_scanner_worker() -> None:
             }
 
         scan_id = database.save_scan_run(result)
-        changes = _watchlist_changes(
-            previous["payload"] if previous else None,
-            result,
-        )
+        notified_watch = database.get_scanner_notification_state()
+        changes = _watchlist_changes(notified_watch, result)
 
         if changes and settings.admin_ids:
             lines = [
@@ -77,11 +75,15 @@ async def run_scanner_worker() -> None:
                     f"{new_status or 'خروج از فهرست مراقبت'}"
                 )
             message = "\n".join(lines)
+            delivered = True
             for admin_id in settings.admin_ids:
                 try:
                     await bot.send_message(admin_id, message, bot.admin_keyboard())
                 except Exception as exc:
+                    delivered = False
                     print(f"Telegram notification failed: {type(exc).__name__}")
+            if delivered:
+                database.set_scanner_notification_state(current_watch)
 
         print(
             f"Scan #{scan_id}: {result.get('status')} | "
