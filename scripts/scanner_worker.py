@@ -49,7 +49,6 @@ async def run_scanner_worker() -> None:
     )
 
     while True:
-        previous = database.get_latest_scan()
         try:
             result = await scanner.scan(settings.scan_max_symbols)
         except Exception as exc:
