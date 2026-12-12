@@ -115,4 +115,4 @@ Configure `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (webhook mode), `ADMIN
 - Research timeframes: 4H, 1H and 15M; planned risk is capped at 1%.
 - Signal-only: no order placement, account access, leverage changes, transfers or withdrawals.
 - No confidence percentage until statistical calibration and independent validation.
-- Do not deploy until CI passes, live KuCoin endpoints and USDT-M order-book support are verified, funding alignment is reviewed, walk-forward and out-of-sample tests pass, and monitoring/security/backup/rollback procedures are ready.
+- Latest GitHub Actions run #308 passed on 2026-12-12: runner allocation, dependency installation, Ruff lint and all 97 pytest tests passed under Python 3.12. Do not deploy until live KuCoin endpoints and USDT-M order-book support are verified, funding alignment is reviewed, walk-forward and out-of-sample tests pass, and monitoring/security/backup/rollback procedures are ready.
