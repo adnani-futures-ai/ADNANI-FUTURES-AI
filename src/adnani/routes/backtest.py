@@ -4,6 +4,7 @@ import math
 from fastapi import APIRouter, HTTPException, Query
 import httpx
 
+from adnani.config import settings
 from adnani.engine.backtest import run_backtest
 from adnani.services.kucoin import KuCoinPublicMarketData
 
@@ -33,6 +34,7 @@ async def run_symbol_backtest(
             candles,
             fee_bps=fee_rate * 10_000,
             slippage_bps=slippage_bps,
+            risk_fraction=settings.risk_per_trade_percent / 100,
         )
         return {
             "symbol": symbol,
