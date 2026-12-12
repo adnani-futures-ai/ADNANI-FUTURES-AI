@@ -485,38 +485,36 @@ class TelegramControlPlane:
                 reply = f"✅ اشتراک شما فعال است. تاریخ پایان: {expiry_text}"
             await self.send_message(chat_id, reply, self.user_keyboard())
         elif action == "signals":
-            latest = self.database.get_latest_scan()
-            candidates = []
-            if latest:
-                payload = latest.get("payload", {})
-                for item in payload.get("watchlist", []):
-                    candidate = item.get("research_candidate")
-                    if isinstance(candidate, dict):
-                        candidates.append((item["symbol"], candidate))
-            if not latest:
-                reply = "📈 هنوز اسکن ذخیره‌شده‌ای وجود ندارد. ابتدا مدیر باید /scan را اجرا کند."
-            elif not candidates:
-                reply = (
-                    f"📈 در آخرین اسکن #{latest['id']} نامزد تحقیقاتی واجد شرایطی پیدا نشد.\n"
-                    "فیلترها برای افزایش تعداد، تضعیف نمی‌شوند."
-                )
+            candidates = self.database.get_recent_signal_candidates(10)
+            if not candidates:
+                latest = self.database.get_latest_scan()
+                if not latest:
+                    reply = "📈 هنوز اسکن ذخیره‌شده‌ای وجود ندارد. ابتدا مدیر باید /scan را اجرا کند."
+                else:
+                    reply = (
+                        f"📈 در آخرین اسکن #{latest['id']} نامزد تحقیقاتی واجد شرایطی پیدا نشد.\\n"
+                        "فیلترها برای افزایش تعداد، تضعیف نمی‌شوند."
+                    )
             else:
                 rows = [
-                    f"📈 نامزدهای تحقیقاتی آخرین اسکن #{latest['id']}",
-                    "⚠️ آزمایشی و تأییدنشده؛ این‌ها سیگنال زنده معتبر یا توصیه معامله نیستند.",
+                    "📈 دفتر ثبت نامزدهای تحقیقاتی",
+                    "⚠️ آزمایشی و تأییدنشده؛ هیچ سفارش یا معامله واقعی اجرا نمی‌شود.",
+                    "قیمت‌های Enter/Stop/Take پس از ثبت قابل تغییر نیستند.",
                 ]
-                for symbol, candidate in candidates[:10]:
+                for candidate in candidates:
                     arrow = "🟢 ▲ LONG" if candidate["side"] == "LONG" else "🔴 ▼ SHORT"
                     rows.extend([
                         "",
-                        f"{arrow} | {symbol} | {candidate.get('timeframe', '15m')}",
+                        f"#{candidate['id']} | {arrow} | {candidate['symbol']} | "
+                        f"{candidate['timeframe']}",
                         f"Enter: {candidate['entry']}",
                         f"Stop: {candidate['stop_loss']}",
                         f"Take: {candidate['take_profit']}",
                         f"نسبت سود به ریسک هدف: {candidate['risk_reward']:.2f}",
-                        f"محرک: {candidate.get('trigger', 'N/A')}",
+                        f"وضعیت: {candidate['status']} | رویدادها: {candidate['event_count']}",
+                        f"محرک: {candidate['trigger']}",
                     ])
-                reply = "\n".join(rows)
+                reply = "\\n".join(rows)
             await self.send_message(chat_id, reply, markup)
         elif action in ("setscaninterval", "setscanlimit"):
             parts = raw_text.split()
