@@ -138,11 +138,6 @@ async function candles(symbol, timeframe) {
   return unique.slice(-80);
 }
 
-const PREFERRED_SYMBOLS = [
-  "XBTUSDTM", "ETHUSDTM", "SOLUSDTM", "BNBUSDTM", "XRPUSDTM",
-  "ADAUSDTM", "DOGEUSDTM", "AVAXUSDTM", "LINKUSDTM", "DOTUSDTM",
-];
-
 export function validateCandleFreshness(rows, intervalMinutes, now = Date.now()) {
   if (!Array.isArray(rows) || !rows.length) throw new Error("Empty candle history");
   const latest = Number(rows.at(-1)?.timestamp);
@@ -153,28 +148,33 @@ export function validateCandleFreshness(rows, intervalMinutes, now = Date.now())
   return rows;
 }
 
-export function selectContracts(contracts) {
+export function selectContracts(contracts, limit = 100) {
   if (!Array.isArray(contracts)) throw new Error("Malformed active-contract response");
-  const rank = new Map(PREFERRED_SYMBOLS.map((symbol, index) => [symbol, index]));
-  return contracts.filter((c) =>
+  const eligible = contracts.filter((c) =>
     c && typeof c.symbol === "string" && /^[A-Z0-9]+USDTM$/.test(c.symbol) &&
     c.quoteCurrency === "USDT" && c.settleCurrency === "USDT" && (c.status ?? "Open") === "Open"
-  ).sort((a, b) => {
-    const ar = rank.get(a.symbol) ?? 999;
-    const br = rank.get(b.symbol) ?? 999;
-    if (ar !== br) return ar - br;
-    return Number(b.turnoverOf24h || 0) - Number(a.turnoverOf24h || 0) ||
-      a.symbol.localeCompare(b.symbol);
-  }).slice(0, 10);
+  ).sort((a, b) =>
+    Number(b.turnoverOf24h || 0) - Number(a.turnoverOf24h || 0) ||
+    a.symbol.localeCompare(b.symbol)
+  );
+  const safeLimit = Math.min(300, Math.max(61, Number.isInteger(Number(limit)) ? Number(limit) : 100));
+  return eligible.slice(0, safeLimit);
 }
 
-async function scanMarket() {
+async function scanMarket(env = {}) {
   const contracts = await kucoin("/api/v1/contracts/active");
-  const universe = selectContracts(contracts);
-  if (!universe.length) throw new Error("KuCoin returned no eligible USDT-M contracts");
+  const eligibleCount = contracts.filter((c) =>
+    c && typeof c.symbol === "string" && /^[A-Z0-9]+USDTM$/.test(c.symbol) &&
+    c.quoteCurrency === "USDT" && c.settleCurrency === "USDT" && (c.status ?? "Open") === "Open"
+  ).length;
+  const configuredLimit = Number(env.SCAN_UNIVERSE_LIMIT || 100);
+  const universe = selectContracts(contracts, Number.isFinite(configuredLimit) ? configuredLimit : 100);
+  if (universe.length < 61) throw new Error("KuCoin returned fewer than 61 eligible USDT-M contracts");
   const results = new Array(universe.length);
   let cursor = 0;
-  const workers = Array.from({ length: Math.min(2, universe.length) }, async () => {
+  const configuredConcurrency = Number(env.SCAN_CONCURRENCY || 4);
+  const concurrency = Math.min(8, Math.max(1, Number.isFinite(configuredConcurrency) ? Math.floor(configuredConcurrency) : 4));
+  const workers = Array.from({ length: Math.min(concurrency, universe.length) }, async () => {
     while (true) {
       const index = cursor++;
       if (index >= universe.length) return;
@@ -200,7 +200,7 @@ async function scanMarket() {
     }
   });
   await Promise.all(workers);
-  return { scanned: universe.length, items: results, completedAt: new Date().toISOString() };
+  return { scanned: universe.length, eligibleCount, items: results, completedAt: new Date().toISOString() };
 }
 
 function adminIds(env) {
@@ -261,8 +261,8 @@ async function registeredAdmin(env, senderId) {
 
 async function persistScan(env, report, status) {
   const insert = await env.DB.prepare(
-    "INSERT INTO scan_runs (completed_at, scanned_count, status) VALUES (?, ?, ?)"
-  ).bind(report.completedAt, report.scanned, status).run();
+    "INSERT INTO scan_runs (completed_at, scanned_count, status, eligible_count) VALUES (?, ?, ?, ?)"
+  ).bind(report.completedAt, report.scanned, status, report.eligibleCount ?? report.scanned).run();
   const runId = insert.meta.last_row_id;
   if (report.items.length) {
     await env.DB.batch(report.items.map((item) => env.DB.prepare(
@@ -358,7 +358,7 @@ export default {
     const url = new URL(request.url);
     if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
       const latest = await env.DB.prepare(
-        "SELECT completed_at, scanned_count, status FROM scan_runs ORDER BY id DESC LIMIT 1"
+        "SELECT completed_at, scanned_count, status, eligible_count FROM scan_runs ORDER BY id DESC LIMIT 1"
       ).first();
       const watch = await env.DB.prepare(
         "SELECT COUNT(*) AS count FROM latest_watchlist"
