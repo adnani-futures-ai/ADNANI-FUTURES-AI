@@ -122,7 +122,13 @@ class KuCoinPublicMarketData:
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         if now_ms - normalized[-1]["timestamp"] > interval_ms * 2:
             raise ValueError("Stale KuCoin market data")
-        return normalized[-limit:]
+        completed = [
+            candle for candle in normalized
+            if candle["timestamp"] + interval_ms <= now_ms
+        ]
+        if len(completed) < 60:
+            raise ValueError("Insufficient completed KuCoin candles")
+        return completed[-limit:]
 
     async def mark_price(self, symbol: str) -> dict:
         if not self._valid_symbol(symbol):
