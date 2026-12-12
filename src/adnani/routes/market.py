@@ -1,12 +1,14 @@
 from fastapi import APIRouter, HTTPException, Query
+
 from adnani.services.toobit import ToobitPublicMarketData
 
 router = APIRouter(tags=["market"])
 provider = ToobitPublicMarketData()
 
+
 @router.get("/market/candles")
 async def candles(
-    symbol: str = Query(pattern=r"^[A-Z0-9]{3,20}$"),
+    symbol: str = Query(pattern=r"^[A-Z0-9]+-SWAP-USDT$"),
     interval: str = Query("1h", pattern=r"^(5m|15m|1h|4h|1d)$"),
     limit: int = Query(100, ge=20, le=500),
 ):
