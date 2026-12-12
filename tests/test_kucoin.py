@@ -165,3 +165,12 @@ async def test_recent_trades_reject_invalid_side():
     with patch.object(provider, "_get", new=AsyncMock(return_value=payload)):
         with pytest.raises(ValueError):
             await provider.recent_trades("XBTUSDTM")
+
+@pytest.mark.asyncio
+async def test_incomplete_latest_candle_is_excluded():
+    provider = KuCoinPublicMarketData()
+    rows = _rows()
+    with patch.object(provider, "_get", new=AsyncMock(return_value=rows)):
+        result = await provider.candles("XBTUSDTM", "1h", 60)
+    assert len(result) == 60
+    assert result[-1]["timestamp"] < rows[-1][0]
