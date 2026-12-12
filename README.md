@@ -2,18 +2,21 @@
 
 Clean-room, signal-only cryptocurrency futures research platform.
 
-## Safety boundary
-- Public market data only.
-- No exchange order placement, leverage changes, withdrawals, or account-trading credentials.
-- Signals are research outputs, not guarantees.
-- Missing, stale, malformed, or insufficient market data must fail closed.
+## Exchange scope
+- **KuCoin Classic Futures, USDT-margined perpetual contracts only.**
+- Public market data only through `https://api-futures.kucoin.com`.
+- Contract discovery: `GET /api/v1/contracts/active`.
+- Candles: `GET /api/v1/kline/query`, with `symbol`, `granularity`, `from` and `to`.
+- KuCoin contract symbols use forms such as `XBTUSDTM` and `ETHUSDTM`. Do not use spot symbols or Toobit-style suffixes.
 
-## Architecture
-- FastAPI service
-- Read-only market-data adapter (Toobit target; endpoint/schema verification required)
-- Deterministic signal prototype and mandatory risk gate
-- PostgreSQL-ready configuration; SQLite local-development default
-- Telegram control plane is a later milestone and must enforce administrator allowlists
+## Strategy and safety scope
+- Multi-timeframe research: 4H, 1H and 15M.
+- Price action, market structure, liquidity and Fibonacci are intended analysis inputs.
+- Maximum planned risk per trade: 1% of equity. This is a risk policy target, not a guarantee.
+- Initial signal presentation exposes TP1 only.
+- Signal-only: no order placement, account access, leverage changes, transfers or withdrawals.
+- No confidence percentage until statistically calibrated and independently validated.
+- Missing, stale, malformed or insufficient market data must fail closed.
 
 ## Local development
 Python 3.12+:
@@ -27,8 +30,7 @@ uvicorn adnani.main:app --reload
 
 API docs: http://127.0.0.1:8000/docs
 
-## Important
-This initial foundation is not production-ready and is not a validated trading strategy.
-Before deployment: verify Toobit public API responses, add persistence and migrations, implement Telegram authorization,
-backtests including fees/funding/slippage, forward testing, monitoring, security review, and rollback procedures.
-Never commit .env files, bot tokens, or credentials.
+## Validation gates
+The current signal evaluator remains a prototype, not a validated strategy. Before deployment, complete tests against live public KuCoin responses, historical-data integrity checks, walk-forward backtests with fees/funding/slippage, out-of-sample validation, Telegram administrator authorization, persistence, monitoring, security review and rollback procedures.
+
+Never commit `.env`, bot tokens or credentials.

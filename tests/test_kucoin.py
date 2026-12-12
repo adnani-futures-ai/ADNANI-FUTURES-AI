@@ -1,0 +1,72 @@
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from adnani.services.kucoin import KuCoinPublicMarketData
+
+
+def _rows(count=65):
+    now = int(datetime.now(timezone.utc).timestamp() * 1000)
+    step = 60 * 60_000
+    start = now - (count - 1) * step
+    return [[start + i * step, 100, 102, 99, 101, 12, 1200] for i in range(count)]
+
+
+@pytest.mark.asyncio
+async def test_candles_normalize_and_use_kucoin_params():
+    provider = KuCoinPublicMarketData()
+    with patch.object(provider, "_get", new=AsyncMock(return_value=_rows())) as get:
+        result = await provider.candles("XBTUSDTM", "1h", 60)
+    assert len(result) == 60
+    assert result[-1]["close"] == 101
+    args = get.await_args
+    assert args.args[0] == "/api/v1/kline/query"
+    assert args.args[1]["symbol"] == "XBTUSDTM"
+    assert args.args[1]["granularity"] == 60
+    assert args.args[1]["from"] < args.args[1]["to"]
+
+
+@pytest.mark.asyncio
+async def test_active_contracts_only_usdtm_open_contracts():
+    provider = KuCoinPublicMarketData()
+    payload = [
+        {"symbol": "XBTUSDTM", "quoteCurrency": "USDT", "settleCurrency": "USDT", "status": "Open"},
+        {"symbol": "XBTUSDM", "quoteCurrency": "USD", "settleCurrency": "XBT", "status": "Open"},
+        {"symbol": "ETHUSDTM", "quoteCurrency": "USDT", "settleCurrency": "USDT", "status": "Open"},
+        {"symbol": "OLDUSDTM", "quoteCurrency": "USDT", "settleCurrency": "USDT", "status": "DeListing"},
+    ]
+    with patch.object(provider, "_get", new=AsyncMock(return_value=payload)):
+        result = await provider.active_contracts()
+    assert [x["symbol"] for x in result] == ["ETHUSDTM", "XBTUSDTM"]
+
+
+@pytest.mark.asyncio
+async def test_rejects_non_kucoin_symbols_and_bad_intervals():
+    provider = KuCoinPublicMarketData()
+    with pytest.raises(ValueError):
+        await provider.candles("BTC-SWAP-USDT", "1h", 60)
+    with pytest.raises(ValueError):
+        await provider.candles("XBTUSDTM", "2h", 60)
+
+
+@pytest.mark.asyncio
+async def test_rejects_bad_ohlc():
+    provider = KuCoinPublicMarketData()
+    rows = _rows()
+    rows[-1] = [rows[-1][0], 100, 98, 99, 101, 1]
+    with patch.object(provider, "_get", new=AsyncMock(return_value=rows)):
+        with pytest.raises(ValueError):
+            await provider.candles("XBTUSDTM", "1h", 60)
+
+
+@pytest.mark.asyncio
+async def test_rejects_stale_candles():
+    provider = KuCoinPublicMarketData()
+    rows = _rows()
+    old = int(datetime(2020, 1, 1, tzinfo=timezone.utc).timestamp() * 1000)
+    for i, row in enumerate(rows):
+        row[0] = old + i * 60 * 60_000
+    with patch.object(provider, "_get", new=AsyncMock(return_value=rows)):
+        with pytest.raises(ValueError, match="Stale"):
+            await provider.candles("XBTUSDTM", "1h", 60)
