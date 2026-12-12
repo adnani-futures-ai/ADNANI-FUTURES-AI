@@ -200,7 +200,8 @@ async function decide(env,reqId,admin,chat,approve) {
   if(!r || r.status!=="PENDING") return send(env,chat,"درخواست قبلاً بررسی شده یا وجود ندارد.");
   const t=now();
   if(!approve){
-    await env.DB.prepare("UPDATE membership_requests SET status='REJECTED',decided_at=?,decided_by=? WHERE id=? AND status='PENDING'").bind(t,String(admin),Number(reqId)).run();
+    const rejected=await env.DB.prepare("UPDATE membership_requests SET status='REJECTED',decided_at=?,decided_by=? WHERE id=? AND status='PENDING'").bind(t,String(admin),Number(reqId)).run();
+    if(Number(rejected.meta?.changes||0)!==1) return send(env,chat,"درخواست قبلاً بررسی شده یا وجود ندارد.");
     await audit(env,admin,"MEMBERSHIP_REJECTED",reqId,{user_id:r.telegram_user_id});
     const u=await env.DB.prepare("SELECT chat_id FROM bot_users WHERE telegram_user_id=?").bind(r.telegram_user_id).first();
     if(u?.chat_id) await send(env,u.chat_id,"درخواست عضویت شما تأیید نشد.",MAIN);
@@ -209,12 +210,14 @@ async function decide(env,reqId,admin,chat,approve) {
   const p=await env.DB.prepare("SELECT id,title,price_minor,currency,duration_days FROM subscription_plans WHERE id=? AND is_active=1").bind(r.plan_id).first();
   if(!p) return send(env,chat,"طرح غیرفعال است؛ ابتدا آن را بررسی کنید.");
   const exp=new Date(Date.now()+Number(p.duration_days)*86400000).toISOString();
-  await env.DB.batch([
-    env.DB.prepare("UPDATE membership_requests SET status='APPROVED',decided_at=?,decided_by=? WHERE id=? AND status='PENDING'").bind(t,String(admin),Number(reqId)),
-    env.DB.prepare("UPDATE bot_users SET status='ACTIVE',updated_at=? WHERE telegram_user_id=?").bind(t,r.telegram_user_id),
-    env.DB.prepare("UPDATE user_subscriptions SET status='CANCELLED' WHERE telegram_user_id=? AND status='ACTIVE'").bind(r.telegram_user_id),
-    env.DB.prepare("INSERT INTO user_subscriptions (telegram_user_id,plan_id,status,starts_at,expires_at,price_minor_at_purchase,currency_at_purchase,approved_by,created_at) VALUES (?,?,'ACTIVE',?,?,?,?,?,?)").bind(r.telegram_user_id,p.id,t,exp,p.price_minor,p.currency,String(admin),t)
+  const decisionToken=crypto.randomUUID();
+  const results=await env.DB.batch([
+    env.DB.prepare("UPDATE membership_requests SET status='APPROVED',decided_at=?,decided_by=?,decision_token=? WHERE id=? AND status='PENDING'").bind(t,String(admin),decisionToken,Number(reqId)),
+    env.DB.prepare("UPDATE bot_users SET status='ACTIVE',updated_at=? WHERE telegram_user_id=? AND EXISTS (SELECT 1 FROM membership_requests WHERE id=? AND status='APPROVED' AND decision_token=?)").bind(t,r.telegram_user_id,Number(reqId),decisionToken),
+    env.DB.prepare("UPDATE user_subscriptions SET status='CANCELLED' WHERE telegram_user_id=? AND status='ACTIVE' AND EXISTS (SELECT 1 FROM membership_requests WHERE id=? AND status='APPROVED' AND decision_token=?)").bind(r.telegram_user_id,Number(reqId),decisionToken),
+    env.DB.prepare("INSERT INTO user_subscriptions (telegram_user_id,plan_id,status,starts_at,expires_at,price_minor_at_purchase,currency_at_purchase,approved_by,created_at) SELECT ?,?,'ACTIVE',?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM membership_requests WHERE id=? AND status='APPROVED' AND decision_token=?)").bind(r.telegram_user_id,p.id,t,exp,p.price_minor,p.currency,String(admin),t,Number(reqId),decisionToken)
   ]);
+  if(Number(results?.[0]?.meta?.changes||0)!==1) return send(env,chat,"درخواست قبلاً بررسی شده یا وجود ندارد.");
   await audit(env,admin,"MEMBERSHIP_APPROVED",reqId,{user_id:r.telegram_user_id,plan_id:p.id});
   const u=await env.DB.prepare("SELECT chat_id FROM bot_users WHERE telegram_user_id=?").bind(r.telegram_user_id).first();
   if(u?.chat_id) await send(env,u.chat_id,"🎉 عضویت شما فعال شد\nطرح: "+p.title+"\nاعتبار تا: "+exp,userKeyboard(await userFeatures(env,r.telegram_user_id)));
