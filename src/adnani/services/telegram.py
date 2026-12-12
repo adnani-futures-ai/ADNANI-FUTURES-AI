@@ -194,8 +194,26 @@ class TelegramControlPlane:
             return
         is_admin = actor_id in self.admin_ids
         markup = self.admin_keyboard() if is_admin else self.user_keyboard()
-        if action in ("menu", "help"):
+        if action == "menu":
             await self.send_message(chat_id, self._menu_text(), markup)
+        elif action == "help":
+            if is_admin:
+                help_text = (
+                    self._menu_text()
+                    + "\n\nفرمان‌های مدیر:\n"
+                    "/scan | /history | /backtest XBTUSDTM | /backtests\n"
+                    "/users | /adduser ID | /removeuser ID\n"
+                    "/subscribe ID DAYS | /unsubscribe ID\n"
+                    "/status | /settings"
+                )
+            else:
+                help_text = (
+                    "راهنمای کاربر:\n"
+                    "/signals مشاهده وضعیت انتشار سیگنال\n"
+                    "/mysub بررسی اشتراک\n"
+                    "/status وضعیت سامانه"
+                )
+            await self.send_message(chat_id, help_text, markup)
         elif action == "status":
             latest = self.database.get_latest_scan()
             last_scan = (
