@@ -275,7 +275,6 @@ class Database:
                 "DELETE FROM processed_telegram_updates WHERE update_id = ?", (update_id,)
             )
 
-
     def save_scan_run(self, result: dict) -> int:
         if not isinstance(result, dict):
             raise ValueError("Scan result must be an object")
