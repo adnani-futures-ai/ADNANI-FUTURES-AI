@@ -63,15 +63,21 @@ async function register(env,m) {
 async function status(env,chat,keyboard) {
   const r=await env.DB.prepare("SELECT completed_at,scanned_count,eligible_count,universe_count,batch_offset,status FROM scan_runs ORDER BY id DESC LIMIT 1").first();
   const w=await env.DB.prepare("SELECT COUNT(*) AS n FROM latest_watchlist").first();
-  const ts=r ? Date.parse(r.completed_at) : NaN, age=Number.isFinite(ts) ? Math.max(0,Math.floor((Date.now()-ts)/60000)) : null;
-  const fresh=!!r && r.status==="COMPLETED" && age!==null && age<=3;
-  const next=Number.isFinite(ts) ? new Date(Math.ceil((Date.now()+1)/60000)*60000).toISOString() : "پس از اولین اسکن";
-  const universe=Number(r?.universe_count||100),batch=Number(r?.scanned_count||0),minutes=Math.ceil(universe/10);
-  await send(env,chat,"📡 وضعیت رصد KuCoin Futures\n"+(!r ? "⚪ هنوز اسکن ثبت نشده" : fresh ? "🟢 فعال و به‌روز" : "🟠 بسته اخیر دارای خطا یا داده قدیمی")+
-    "\nآخرین بسته: "+(r?.completed_at || "نامشخص")+"\nسن داده: "+(age===null ? "نامشخص" : age+" دقیقه")+
-    "\nقراردادهای واجد شرایط: "+(r?.eligible_count ?? 0)+"\nیونیورس منتخب: "+universe+" قرارداد\nنمادهای این بسته: "+batch+
-    " (شروع از ردیف "+(Number(r?.batch_offset||0)+1)+")\nچرخش کامل یونیورس: حدود "+minutes+" دقیقه\nموارد WATCH فعلی: "+(w?.n ?? 0)+
-    "\nبسته بعدی مورد انتظار: "+next+"\nاسکن بسته‌ای هر دقیقه انجام می‌شود؛ این سامانه استریم لحظه‌ای دائمی نیست.",keyboard);
+  const ts=r?Date.parse(r.completed_at):NaN;
+  const age=Number.isFinite(ts)?Math.max(0,Math.floor((Date.now()-ts)/60000)):null;
+  const fresh=!!r&&(r.status==="COMPLETED"||r.status==="COMPLETED_WITH_GAPS")&&age!==null&&age<=8;
+  const next=Number.isFinite(ts)?new Date(Math.ceil((Date.now()+1)/300000)*300000).toISOString():"پس از اولین اسکن";
+  const universe=Number(r?.universe_count||100),batch=Number(r?.scanned_count||0);
+  const active=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events WHERE status IN ('MONITORING','PENDING','STARTED')").first();
+  const rotatingPerBatch=Math.max(1,batch-Math.min(4,Number(active?.n||0)));
+  const minutes=Math.ceil(universe/rotatingPerBatch)*5;
+  await send(env,chat,"📡 وضعیت رصد KuCoin Futures\n"+(!r?"⚪ هنوز اسکن ثبت نشده":fresh?"🟢 رصد فعال و داده تازه":"🟠 بسته اخیر دارای خطا یا داده قدیمی")+
+    "\nآخرین بسته: "+(r?.completed_at||"نامشخص")+"\nسن داده: "+(age===null?"نامشخص":age+" دقیقه")+
+    "\nقراردادهای واجد شرایط KuCoin: "+(r?.eligible_count??0)+"\nیونیورس منتخب در صف: "+universe+
+    "\nبررسی‌شده در آخرین بسته: "+batch+"\nموارد WATCH فعلی: "+(w?.n??0)+
+    "\nچرخش کامل یونیورس: حدود "+minutes+" دقیقه"+
+    "\nبسته بعدی مورد انتظار: "+next+
+    "\nهر ۵ دقیقه یک بسته بررسی می‌شود؛ حداکثر ۴ سیگنال فعال برای پیگیری اولویت‌دار. این سامانه استریم لحظه‌ای دائمی نیست.",keyboard);
 }
 async function plans(env,chat,userId) {
   const r=await env.DB.prepare("SELECT id,title,description,price_minor,currency,duration_days FROM subscription_plans WHERE is_active=1 ORDER BY price_minor,id").all();
