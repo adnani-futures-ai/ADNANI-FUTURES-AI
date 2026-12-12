@@ -5,6 +5,7 @@ on:
     branches: ["main", "rebuild/**", "feature/**"]
   pull_request:
     branches: ["main", "rebuild/**", "feature/**"]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -81,7 +82,7 @@ jobs:
 
   live_kucoin_public:
     name: Live KuCoin public API verification
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    if: (github.event_name == 'pull_request' && github.event.pull_request.draft == false) || github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
     timeout-minutes: 8
     steps:
