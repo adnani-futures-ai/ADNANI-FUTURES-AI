@@ -55,7 +55,7 @@ async function getState(env, id) {
 async function clearState(env,id) { await env.DB.prepare("DELETE FROM telegram_ui_state WHERE telegram_user_id=?").bind(String(id)).run(); }
 async function register(env,m) {
   const id=String(m.from.id), chat=String(m.chat.id), t=now();
-  await env.DB.prepare("INSERT INTO bot_users (telegram_user_id,chat_id,username,first_name,status,joined_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(telegram_user_id) DO UPDATE SET chat_id=excluded.chat_id,username=excluded.username,first_name=excluded.first_name,updated_at=excluded.updated_at")
+  await env.DB.prepare("INSERT INTO bot_users (telegram_user_id,chat_id,username,first_name,status,joined_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(telegram_user_id) DO UPDATE SET chat_id=excluded.chat_id,username=excluded.username,first_name=excluded.first_name,status=CASE WHEN excluded.status='ACTIVE' THEN 'ACTIVE' ELSE bot_users.status END,updated_at=excluded.updated_at")
     .bind(id,chat,m.from.username || null,m.from.first_name || null,adminSet(env).has(id) ? "ACTIVE" : "PENDING",t,t).run();
   if (adminSet(env).has(id)) await env.DB.prepare("INSERT OR IGNORE INTO bot_admins (telegram_user_id,chat_id,claimed_at) VALUES (?,?,?)").bind(id,chat,t).run();
 }
@@ -72,7 +72,7 @@ async function status(env,chat,keyboard) {
 }
 async function plans(env,chat,userId) {
   const r=await env.DB.prepare("SELECT id,title,description,price_minor,currency,duration_days FROM subscription_plans WHERE is_active=1 ORDER BY price_minor,id").all();
-  const keyboard=userId?userKeyboard(await userFeatures(env,userId)):MAIN;
+  const keyboard=userId?(await isAdmin(env,userId)?ADMIN:userKeyboard(await userFeatures(env,userId))):MAIN;
   if (!(r.results||[]).length) return send(env,chat,"فعلاً طرح فعالی وجود ندارد.",keyboard);
   for (const p of r.results) await send(env,chat,"💎 "+p.title+"\n"+(p.description||"")+"\nتعرفه: "+formatPrice(p.price_minor,p.currency)+"\nمدت: "+p.duration_days+" روز",{
     inline_keyboard:[[{text:"درخواست عضویت در این طرح",callback_data:"plan:"+p.id}]]
@@ -162,7 +162,7 @@ async function decide(env,reqId,admin,chat,approve) {
   ]);
   await audit(env,admin,"MEMBERSHIP_APPROVED",reqId,{user_id:r.telegram_user_id,plan_id:p.id});
   const u=await env.DB.prepare("SELECT chat_id FROM bot_users WHERE telegram_user_id=?").bind(r.telegram_user_id).first();
-  if(u?.chat_id) await send(env,u.chat_id,"🎉 عضویت شما فعال شد\nطرح: "+p.title+"\nاعتبار تا: "+exp,MAIN);
+  if(u?.chat_id) await send(env,u.chat_id,"🎉 عضویت شما فعال شد\nطرح: "+p.title+"\nاعتبار تا: "+exp,userKeyboard(await userFeatures(env,r.telegram_user_id)));
   return send(env,chat,"درخواست #"+reqId+" تأیید شد.",ADMIN);
 }
 async function callback(env,q) {
@@ -361,7 +361,7 @@ export async function handleTelegramUpdate(update,env,ctx,manualScan) {
     return send(env,chat,(r.results||[]).map(x=>x.completed_at+" | "+x.scanned_count+" | "+x.status).join("\n")||"تاریخچه خالی است.",keyboard);
   }
   if(text==="👤 اشتراک من"||cmd==="/mysub")return mySubscription(env,id,chat);
-  if(text==="💎 طرح‌ها"||cmd==="/plans")return plans(env,chat);
+  if(text==="💎 طرح‌ها"||cmd==="/plans")return plans(env,chat,id);
   if(!admin)return send(env,chat,"از دکمه‌های پنل استفاده کنید.",MAIN);
   if(text==="🛂 درخواست‌ها"||cmd==="/requests")return requests(env,chat);
   if(text==="💎 تعرفه‌ها"||cmd==="/plans_admin")return planAdmin(env,chat);
