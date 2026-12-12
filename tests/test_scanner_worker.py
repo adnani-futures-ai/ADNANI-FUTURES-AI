@@ -39,7 +39,7 @@ def test_watchlist_changes_detects_new_reversed_and_removed_watch_states():
 
 
 def test_incomplete_scan_never_generates_watchlist_change_alerts():
-    previous = {"watchlist": [{"symbol": "XBTUSDTM", "status": "WATCH_LONG"}]}
+    previous = {"XBTUSDTM": "WATCH_LONG"}
     partial = {"status": "COMPLETED_WITH_GAPS", "watchlist": []}
     assert _watchlist_changes(previous, partial) == []
 
