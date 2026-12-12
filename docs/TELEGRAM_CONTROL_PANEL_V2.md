@@ -4,7 +4,7 @@ Status: implementation in a review branch. Not deployed to the live Worker.
 
 ## Implemented in this branch
 1. Persian reply keyboard for members and a separate administrator keyboard; inline buttons handle approvals, tariff edits and broadcast confirmation. Text commands remain as fallback.
-2. Monitoring status shows the last scan, age/freshness, number of symbols, current WATCH count and expected next five-minute check. It explicitly distinguishes scheduled polling from continuous real-time streaming.
+2. Monitoring status shows the last scan, age/freshness, number of symbols, current WATCH count and expected next one-minute check. It explicitly distinguishes scheduled polling from continuous real-time streaming.
 3. Three seeded plans (BASIC, PRO, VIP), administrator approval/rejection of membership requests, expiry tracking, plan feature entitlements and administrator tariff/duration/currency editing. The administrator can browse the 20 most recently updated users, inspect each member's current plan and expiry, and assign a different active plan after an explicit confirmation; the assignment snapshots the current plan price and duration and notifies the member.
 4. Admin-only broadcasts to all active members, a selected plan cohort, or one selected member. The panel previews the message, requires confirmation, records each delivery result and writes an audit entry.
 5. PRO/VIP plan members with the watch_alerts entitlement receive notifications when a new WATCH state appears. BASIC includes status, watchlist and history; PRO/VIP additionally include manual scan and WATCH alerts.
@@ -21,11 +21,11 @@ Status: implementation in a review branch. Not deployed to the live Worker.
 - No exchange order execution is added.
 
 ## Telegram UX
-- `/start` and the first Telegram Start-button interaction show a role-specific Persian welcome. The member introduction explains the actual KuCoin market scope, 4h/1h/15m structure checks, five-minute polling, WATCH-only output, data-delay limitations, futures risk, no guaranteed profit, no order execution and manual administrator approval. The administrator receives a separate control-panel introduction. Telegram itself renders its native Start button for users who have not started the bot; the bot cannot force that platform button to appear before the user opens the chat.
+- `/start` and the first Telegram Start-button interaction show a role-specific Persian welcome. The member introduction explains the actual KuCoin market scope, 4h/1h/15m structure checks, one-minute polling, WATCH-only output, data-delay limitations, futures risk, no guaranteed profit, no order execution and manual administrator approval. The administrator receives a separate control-panel introduction. Telegram itself renders its native Start button for users who have not started the bot; the bot cannot force that platform button to appear before the user opens the chat.
 - A non-admin user may browse plans and submit a membership request after starting. The user remains without subscription entitlements until an authorized administrator approves the request; approval activates the selected plan and sends an activation notice.
 - Member menu: 📡 وضعیت رصد، 🎯 فهرست پایش، 🕘 تاریخچه، 👤 اشتراک من، 💎 طرح‌ها، 🆘 راهنما. PRO/VIP also show 🔎 اسکن اکنون.
 - Administrator menu: status, manual scan, watchlist, history, user directory and per-member plan management, membership requests, plan tariffs, broadcasts and help.
-- Scheduled scanner cadence remains every five minutes. It is not a continuous market-data stream.
+- Scheduled scanner cadence remains every minute. It is not a continuous market-data stream.
 - Broadcast delivery is sequential with pacing; failed recipients are recorded. Automatic retry and mid-send cancellation are not implemented in this iteration.
 
 ## Database
@@ -61,4 +61,7 @@ These rules are an initial deterministic bookkeeping engine, not a validated pro
 A live staging scan confirmed that 100 contracts × 3 timeframes exceeded the Cloudflare Worker subrequest budget (86 of 100 symbols returned the platform's "Too many subrequests" error). The scanner is being changed to rotate 10 contracts per one-minute invocation across the top-100 turnover-ranked universe. This gives a nominal full-universe revisit interval of about 10 minutes while keeping each invocation bounded. Successful symbols in a partially failed batch still update their own signal/watch records; unavailable symbols are skipped, not treated as neutral. The watchlist is updated per symbol rather than wiped by each partial batch. Migration 0007 adds the persistent round-robin cursor and scan-batch metadata. Migration 0007 has been applied to staging D1. Worker version 19 is deployed at 100% traffic with the existing secrets and bindings preserved, and the Cron Trigger is configured for every minute. The first successful rotating batch and cursor advancement still require post-deployment confirmation.
 
 
-The five-minute Cron processes a rotating batch of 10-12 symbols, not the entire 100-symbol universe in one Worker invocation. The expected full pass is approximately 45-65 minutes depending on how many active signals are prioritized. Up to four active signal symbols are included in each batch to keep their status current; no more than four lifecycle records may remain active simultaneously. The Telegram status view must show this cadence explicitly.
+The one-minute Cron processes a rotating batch of 10-12 symbols, not the entire 100-symbol universe in one Worker invocation. The expected full pass is approximately 45-65 minutes depending on how many active signals are prioritized. Up to four active signal symbols are included in each batch to keep their status current; no more than four lifecycle records may remain active simultaneously. The Telegram status view must show this cadence explicitly.
+
+
+Operational schedule is currently configured in Cloudflare as `*/1 * * * *`. With 12 symbols per batch and up to four active signal symbols prioritized, a complete pass over the 100-contract selected universe takes approximately 9-13 minutes. The Telegram status view reflects this actual one-minute schedule.
