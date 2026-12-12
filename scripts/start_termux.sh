@@ -22,11 +22,12 @@ fi
 
 python -m uvicorn adnani.main:app --host 127.0.0.1 --port 8000 &
 API_PID=$!
-python scripts/scanner_worker.py &
-SCANNER_PID=$!
+SCANNER_PID=""
 
 cleanup() {
-  kill "$SCANNER_PID" 2>/dev/null || true
+  if [ -n "$SCANNER_PID" ]; then
+    kill "$SCANNER_PID" 2>/dev/null || true
+  fi
   kill "$API_PID" 2>/dev/null || true
   if command -v termux-wake-unlock >/dev/null 2>&1; then
     termux-wake-unlock || true
@@ -51,5 +52,9 @@ else:
     raise SystemExit("ADNANI API did not become healthy.")
 PY
 
-echo "Starting Telegram long polling. Keep this Termux session alive."
+python scripts/scanner_worker.py &
+SCANNER_PID=$!
+
+echo "API, scheduled scanner and Telegram polling are running."
+echo "Keep this Termux session alive."
 python scripts/telegram_polling.py
