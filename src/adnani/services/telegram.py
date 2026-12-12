@@ -8,6 +8,11 @@ from adnani.services.scanner import MarketScanner
 class TelegramControlPlane:
     """Admin and subscriber commands. No exchange trading execution."""
 
+    ADMIN_ACTIONS = {
+        "users", "adduser", "removeuser", "subscribe",
+        "unsubscribe", "scan", "settings",
+    }
+
     def __init__(
         self,
         token: str | None = None,
@@ -104,15 +109,24 @@ class TelegramControlPlane:
             self.database.register_seen_user(
                 user_id, sender.get("username", ""), sender.get("first_name", "")
             )
-            if user_id not in self.admin_ids and not self.database.is_active_subscriber(user_id):
+            is_admin = user_id in self.admin_ids
+            is_subscriber = self.database.is_active_subscriber(user_id)
+            action = str(callback.get("data", ""))
+            if not is_admin and not is_subscriber:
                 if callback_id:
                     await self.answer_callback(str(callback_id), "دسترسی غیرمجاز")
                 if isinstance(chat_id, int):
                     await self.send_message(chat_id, "⛔ اشتراک فعال ندارید.")
                 return
+            if action in self.ADMIN_ACTIONS and not is_admin:
+                if callback_id:
+                    await self.answer_callback(str(callback_id), "این بخش مخصوص مدیر است")
+                if isinstance(chat_id, int):
+                    await self.send_message(chat_id, "⛔ این بخش مخصوص مدیر سامانه است.")
+                return
             if callback_id:
                 await self.answer_callback(str(callback_id))
-            await self._dispatch(chat_id, str(callback.get("data", "")), user_id, "")
+            await self._dispatch(chat_id, action, user_id, "")
             return
 
         message = update.get("message")
@@ -144,11 +158,7 @@ class TelegramControlPlane:
             "/subscribe": "subscribe", "/unsubscribe": "unsubscribe",
         }
         action = aliases.get(command, "menu")
-        admin_actions = {
-            "users", "adduser", "removeuser", "subscribe",
-            "unsubscribe", "scan", "settings",
-        }
-        if action in admin_actions and not is_admin:
+        if action in self.ADMIN_ACTIONS and not is_admin:
             await self.send_message(chat_id, "⛔ این فرمان مخصوص مدیر سامانه است.")
             return
         await self._dispatch(chat_id, action, user_id, raw_text)

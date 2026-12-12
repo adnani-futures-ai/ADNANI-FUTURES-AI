@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from adnani.database import Database
+from adnani.services.scanner import MarketScanner
 from adnani.services.telegram import TelegramControlPlane
 
 
@@ -74,4 +75,25 @@ async def test_non_admin_cannot_access_user_management(tmp_path):
     await bot.handle_update({
         "message": {"from": {"id": 999}, "chat": {"id": 999}, "text": "/users"}
     })
+    assert "مخصوص مدیر" in bot.send_message.await_args.args[1]
+
+
+@pytest.mark.asyncio
+async def test_subscriber_cannot_trigger_admin_callback(tmp_path):
+    db = Database(tmp_path / "users.sqlite3")
+    db.initialize()
+    db.set_user_access(123, 999, active=True, subscribed=True)
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
+    bot.answer_callback = AsyncMock()
+    bot.send_message = AsyncMock()
+    bot.scanner = MarketScanner()
+    await bot.handle_update({
+        "callback_query": {
+            "id": "cb-admin",
+            "from": {"id": 999},
+            "message": {"chat": {"id": 999}},
+            "data": "scan",
+        }
+    })
+    bot.answer_callback.assert_awaited_once()
     assert "مخصوص مدیر" in bot.send_message.await_args.args[1]
