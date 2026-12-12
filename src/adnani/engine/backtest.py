@@ -2,7 +2,9 @@ from statistics import mean
 import math
 
 
-def _validate_candles(candles: list[dict]) -> tuple[list[float], list[float], list[float], list[float]]:
+def _validate_candles(
+    candles: list[dict],
+) -> tuple[list[float], list[float], list[float], list[float]]:
     if len(candles) < 100:
         raise ValueError("At least 100 candles are required for this prototype backtest")
     opens, highs, lows, closes = [], [], [], []
@@ -167,7 +169,9 @@ def run_backtest(
         "slippage_bps_per_side": slippage_bps,
         "funding_included": False,
         "funding_warning": "Historical funding cashflows are not included in this prototype.",
-        "intrabar_policy": "If stop and target are both touched in one candle, stop-loss is assumed first.",
+        "intrabar_policy": (
+            "If stop and target are both touched in one candle, stop-loss is assumed first."
+        ),
         "validation_warning": (
             "Prototype baseline only. No walk-forward split, out-of-sample test, "
             "funding model or parameter robustness test has been completed."
