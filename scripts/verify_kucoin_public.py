@@ -31,7 +31,7 @@ async def main() -> int:
             print(f"PASS candles {interval}: {len(candles)} normalized candles")
         except Exception as exc:
             failures.append(f"candles {interval}")
-            print(f"FAIL candles {interval}: {type(exc).__name__}")
+            print(f"FAIL candles {interval}: {type(exc).__name__}: {str(exc)[:180]}")
 
     end_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     start_ms = int((datetime.now(timezone.utc) - timedelta(days=1)).timestamp() * 1000)
@@ -44,7 +44,7 @@ async def main() -> int:
             print("FAIL historical funding: empty response")
     except Exception as exc:
         failures.append("historical funding")
-        print(f"FAIL historical funding: {type(exc).__name__}")
+        print(f"FAIL historical funding: {type(exc).__name__}: {str(exc)[:180]}")
 
     checks = (
         ("mark price", provider.mark_price(symbol)),
@@ -59,7 +59,7 @@ async def main() -> int:
     for (label, _), result in zip(checks, results):
         if isinstance(result, Exception):
             failures.append(label)
-            print(f"FAIL {label}: {type(result).__name__}")
+            print(f"FAIL {label}: {type(result).__name__}: {str(result)[:180]}")
         else:
             print(f"PASS {label}")
 
