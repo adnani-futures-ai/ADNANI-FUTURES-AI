@@ -598,15 +598,24 @@ async function updateSignalLedger(env, report, runId) {
           if(crossedBeforeIssue){
             statements.push(env.DB.prepare("UPDATE signal_events SET status='FINISHED',outcome='NEUTRAL',reason='entry_trigger_crossed_before_signal_issue',finished_at=?,updated_at=? WHERE id=? AND status='MONITORING'")
               .bind(report.completedAt,report.completedAt,active.id));
+            statements.push(env.DB.prepare(
+              "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,observed_high,observed_low,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,outcome,reason,evidence_json) SELECT id,'INVALIDATED_BEFORE_ISSUE','MONITORING',status,?,?,?,?,?,?,?,?,?,? FROM signal_events WHERE id=? AND status='FINISHED'"
+            ).bind(report.completedAt,runId,candle.high,candle.low,active.entry_price,active.stop_loss,active.take_profit_1,"NEUTRAL","entry_trigger_crossed_before_signal_issue",JSON.stringify({symbol:item.symbol}),active.id));
             activeCount=Math.max(0,activeCount-1);
           }else{
             statements.push(env.DB.prepare("UPDATE signal_events SET status='PENDING',source_scan_id=?,updated_at=? WHERE id=? AND status='MONITORING'")
               .bind(runId,report.completedAt,active.id));
+            statements.push(env.DB.prepare(
+              "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,observed_high,observed_low,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,reason,evidence_json) SELECT id,'SIGNAL_PUBLISHED','MONITORING',status,?,?,?,?,?,?,?,?,? FROM signal_events WHERE id=? AND status='PENDING'"
+            ).bind(report.completedAt,runId,candle.high,candle.low,active.entry_price,active.stop_loss,active.take_profit_1,active.reason,JSON.stringify({symbol:item.symbol}),active.id));
             changes.push({kind:"ISSUED",signal:{...active,status:"PENDING"}});
           }
         }else{
           statements.push(env.DB.prepare("UPDATE signal_events SET status='FINISHED',outcome='NEUTRAL',reason='confluence_lost_before_issue',finished_at=?,updated_at=? WHERE id=? AND status='MONITORING'")
             .bind(report.completedAt,report.completedAt,active.id));
+          statements.push(env.DB.prepare(
+            "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,observed_high,observed_low,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,outcome,reason,evidence_json) SELECT id,'INVALIDATED_BEFORE_ISSUE','MONITORING',status,?,?,?,?,?,?,?,?,?,? FROM signal_events WHERE id=? AND status='FINISHED'"
+          ).bind(report.completedAt,runId,candle.high,candle.low,active.entry_price,active.stop_loss,active.take_profit_1,"NEUTRAL","confluence_lost_before_issue",JSON.stringify({symbol:item.symbol}),active.id));
           activeCount=Math.max(0,activeCount-1);
         }
       }else if(active.status==="PENDING"||active.status==="STARTED"){
@@ -614,10 +623,16 @@ async function updateSignalLedger(env, report, runId) {
         if(active.status==="PENDING"&&transition.status==="STARTED"){
           statements.push(env.DB.prepare("UPDATE signal_events SET status='STARTED',started_at=?,source_scan_id=?,updated_at=? WHERE id=? AND status='PENDING'")
             .bind(report.completedAt,runId,report.completedAt,active.id));
+          statements.push(env.DB.prepare(
+            "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,observed_high,observed_low,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,reason,evidence_json) SELECT id,'ENTRY_TRIGGERED','PENDING',status,?,?,?,?,?,?,?,?,? FROM signal_events WHERE id=? AND status='STARTED'"
+          ).bind(report.completedAt,runId,candle.high,candle.low,active.entry_price,active.stop_loss,active.take_profit_1,"entry_trigger_touched",JSON.stringify({symbol:item.symbol}),active.id));
           changes.push({kind:"STARTED",signal:active});
         }else if(transition.status==="FINISHED"){
           statements.push(env.DB.prepare("UPDATE signal_events SET status='FINISHED',outcome=?,exit_price=?,realized_r=?,reason=?,finished_at=?,updated_at=? WHERE id=? AND status IN ('PENDING','STARTED')")
             .bind(transition.outcome,transition.exitPrice,transition.realizedR,transition.reason,report.completedAt,report.completedAt,active.id));
+          statements.push(env.DB.prepare(
+            "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,observed_high,observed_low,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,exit_price,realized_r,outcome,reason,evidence_json) SELECT id,'EXITED',?,status,?,?,?,?,?,?,?,?,?,?,?,?,? FROM signal_events WHERE id=? AND status='FINISHED'"
+          ).bind(active.status,report.completedAt,runId,candle.high,candle.low,active.entry_price,active.stop_loss,active.take_profit_1,transition.exitPrice,transition.realizedR,transition.outcome,transition.reason,JSON.stringify({symbol:item.symbol}),active.id));
           activeCount=Math.max(0,activeCount-1);
           changes.push({kind:transition.outcome==="NEUTRAL"?"INVALIDATED":transition.outcome,signal:active,result:transition});
         }else{
@@ -640,6 +655,11 @@ async function updateSignalLedger(env, report, runId) {
       item.marketContext.correlation.maxCorrelation,item.marketContext.correlation.correlatedSymbol,
       "ساختار سه‌تایم‌فریمی + موتور مستقل + کنترل کیفیت و همبستگی؛ در انتظار لمس نقطه ورود",
       runId,report.completedAt,report.completedAt));
+    statements.push(env.DB.prepare(
+      "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,reason,evidence_json) SELECT id,'SIGNAL_PUBLISHED',NULL,status,?,?,?,?,?,?,? FROM signal_events WHERE symbol=? AND direction=? AND status='PENDING' AND created_at=? ORDER BY id DESC LIMIT 1"
+    ).bind(report.completedAt,runId,setup.entry,setup.stop,setup.target,
+      "quality_gate_passed_and_signal_published",JSON.stringify({quality:item.quality,marketContext:item.marketContext,strategyVersion:"quant-structure-breakout-2R-v3"}),
+      item.symbol,setup.direction,report.completedAt));
     changes.push({kind:"ISSUED",signal:{symbol:item.symbol,direction:setup.direction,status:"PENDING",entry_price:setup.entry,stop_loss:setup.stop,take_profit_1:setup.target,leverage:setup.leverage,quality_score:item.quality.score}});
     activeCount++;
   }
