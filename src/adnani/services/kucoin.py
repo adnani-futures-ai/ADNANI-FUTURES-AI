@@ -264,3 +264,46 @@ class KuCoinPublicMarketData:
             "trades": trades,
             "warning": "Last 100 public trades only; sample delta is not cumulative CVD.",
         }
+
+
+    async def funding_history(
+        self, symbol: str, start_ms: int, end_ms: int
+    ) -> list[dict]:
+        if not self._valid_symbol(symbol):
+            raise ValueError("Invalid KuCoin futures symbol")
+        if start_ms <= 0 or end_ms <= start_ms:
+            raise ValueError("Invalid KuCoin funding-history time range")
+        if end_ms - start_ms > 90 * 24 * 60 * 60 * 1000:
+            raise ValueError("Funding-history range cannot exceed 90 days")
+
+        data = await self._get(
+            "/api/v1/contract/funding-rates",
+            {"symbol": symbol, "from": start_ms, "to": end_ms},
+        )
+        if not isinstance(data, list):
+            raise ValueError("Unexpected KuCoin public funding-history response")
+
+        normalized = []
+        seen_timestamps = set()
+        for item in data:
+            if not isinstance(item, dict) or item.get("symbol") != symbol:
+                raise ValueError("Malformed KuCoin public funding-history record")
+            try:
+                rate = float(item["fundingRate"])
+                timestamp = int(item["timepoint"])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValueError("Malformed KuCoin public funding-history values") from exc
+            if not math.isfinite(rate) or timestamp <= 0:
+                raise ValueError("Invalid KuCoin public funding-history values")
+            if not start_ms <= timestamp <= end_ms:
+                raise ValueError("KuCoin funding-history timestamp is outside requested range")
+            if timestamp in seen_timestamps:
+                raise ValueError("Duplicate KuCoin funding-history timestamp")
+            seen_timestamps.add(timestamp)
+            normalized.append({
+                "symbol": symbol,
+                "funding_rate": rate,
+                "timestamp": timestamp,
+            })
+        normalized.sort(key=lambda item: item["timestamp"])
+        return normalized
