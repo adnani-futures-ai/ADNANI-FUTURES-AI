@@ -21,6 +21,20 @@ def _watch_map(payload: dict | None) -> dict[str, str]:
     }
 
 
+def _watchlist_changes(previous_payload: dict | None, result: dict) -> list[tuple]:
+    if result.get("status") != "COMPLETED":
+        return []
+    previous_watch = _watch_map(previous_payload)
+    current_watch = _watch_map(result)
+    symbols = sorted(set(previous_watch) | set(current_watch))
+    return [
+        (symbol, previous_watch.get(symbol), current_watch.get(symbol))
+        for symbol in symbols
+        if previous_watch.get(symbol) != current_watch.get(symbol)
+        and (previous_watch.get(symbol) is not None or current_watch.get(symbol) is not None)
+    ]
+
+
 async def run_scanner_worker() -> None:
     database = Database()
     database.initialize()
@@ -45,20 +59,10 @@ async def run_scanner_worker() -> None:
             }
 
         scan_id = database.save_scan_run(result)
-        previous_watch = _watch_map(previous["payload"] if previous else None)
-        current_watch = _watch_map(result)
-        changed_symbols = sorted(set(previous_watch) | set(current_watch))
-        changes = []
-        if result.get("status") == "COMPLETED":
-            changes = [
-                (symbol, previous_watch.get(symbol), current_watch.get(symbol))
-                for symbol in changed_symbols
-                if previous_watch.get(symbol) != current_watch.get(symbol)
-            ]
-            changes = [
-                item for item in changes
-                if item[1] is not None or item[2] is not None
-            ]
+        changes = _watchlist_changes(
+            previous["payload"] if previous else None,
+            result,
+        )
 
         if changes and settings.admin_ids:
             lines = [
