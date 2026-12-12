@@ -158,6 +158,7 @@ async def test_admin_can_view_scan_history(tmp_path):
     assert "#1" in bot.send_message.await_args.args[1]
     assert "مراقبت: 1" in bot.send_message.await_args.args[1]
 
+
 @pytest.mark.asyncio
 async def test_admin_can_run_and_store_backtest(monkeypatch, tmp_path):
     async def fake_backtest(symbol, limit, slippage_bps):
