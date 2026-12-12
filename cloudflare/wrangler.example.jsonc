@@ -3,7 +3,7 @@
   "name": "adnani-kucoin-staging",
   "main": "worker.mjs",
   "compatibility_date": "2026-12-12",
-  "workers_dev": false,
+  "workers_dev": true,
   "triggers": { "crons": ["*/5 * * * *"] },
   "vars": {
     "ADMIN_TELEGRAM_IDS": "SET_NUMERIC_ADMIN_ID",
