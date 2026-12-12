@@ -267,6 +267,9 @@ export function parseEconomicCalendar(payload) {
       country: String(event.country || event.currency || "").slice(0, 8),
       sourceUrl: typeof event.source_url === "string" ? event.source_url.slice(0, 500) : null,
       sourceName: typeof event.source_name === "string" ? event.source_name.slice(0, 100) : "FinanceCalendar",
+      sourceLicense: typeof event.source_license === "string" ? event.source_license.slice(0, 200) : null,
+      sourceLicenseUrl: typeof event.source_license_url === "string" ? event.source_license_url.slice(0, 500) : null,
+      sourceNotice: typeof event.source_notice === "string" ? event.source_notice.slice(0, 300) : null,
     };
   });
 }
