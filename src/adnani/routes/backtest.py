@@ -83,7 +83,18 @@ async def run_symbol_backtest(
             "max_position_notional": max_position_notional,
             "max_contracts": max_contracts,
         }
-        full = run_backtest(candles, funding_history=funding, **parameters)
+        full_structure = run_backtest(
+            candles,
+            funding_history=funding,
+            strategy="price_structure",
+            **parameters,
+        )
+        full_ema = run_backtest(
+            candles,
+            funding_history=funding,
+            strategy="ema_baseline",
+            **parameters,
+        )
 
         split_index = int(len(candles) * 0.7)
         training_candles = candles[:split_index]
@@ -101,15 +112,30 @@ async def run_symbol_backtest(
         if not training_funding or not test_funding:
             raise ValueError("Funding history does not cover both chronological test windows")
 
-        in_sample = run_backtest(
+        structure_in = run_backtest(
             training_candles,
             funding_history=training_funding,
+            strategy="price_structure",
             **parameters,
         )
-        out_sample = run_backtest(
+        structure_out = run_backtest(
             test_candles,
             funding_history=test_funding,
             start_index=60,
+            strategy="price_structure",
+            **parameters,
+        )
+        ema_in = run_backtest(
+            training_candles,
+            funding_history=training_funding,
+            strategy="ema_baseline",
+            **parameters,
+        )
+        ema_out = run_backtest(
+            test_candles,
+            funding_history=test_funding,
+            start_index=60,
+            strategy="ema_baseline",
             **parameters,
         )
         return {
@@ -117,14 +143,22 @@ async def run_symbol_backtest(
             "interval": interval,
             "fee_source": "KuCoin active-contract takerFeeRate",
             "funding_source": "KuCoin public funding history",
-            **full,
+            **full_structure,
             "chronological_holdout": {
                 "split": "70% earlier candles / 30% later candles",
                 "split_timestamp": candles[split_index]["timestamp"],
                 "warmup_bars_for_out_of_sample": 60,
                 "parameters_changed_after_split": False,
-                "in_sample": _summary(in_sample),
-                "out_of_sample": _summary(out_sample),
+                "price_structure": {
+                    "full_sample": _summary(full_structure),
+                    "in_sample": _summary(structure_in),
+                    "out_of_sample": _summary(structure_out),
+                },
+                "ema_baseline_comparator": {
+                    "full_sample": _summary(full_ema),
+                    "in_sample": _summary(ema_in),
+                    "out_of_sample": _summary(ema_out),
+                },
                 "warning": (
                     "Fixed-parameter chronological holdout only; it is not a walk-forward "
                     "optimization and does not establish future profitability."
