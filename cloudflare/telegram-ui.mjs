@@ -185,7 +185,7 @@ async function newsRiskPanel(env,chat) {
     "\nآخرین بررسی: "+(row?.checked_at||"ثبت نشده")+
     "\nاعتبار تا: "+(valid?row.expires_at:"منقضی / نامشخص")+
     eventText+
-    "\n\nمنبع تقویم اقتصادی خودکار در صورت تنظیم Secret مربوطه فعال می‌شود. در نبود منبع معتبر، وضعیت نامشخص می‌ماند و سیگنال جدید صادر نمی‌شود. انتخاب دستی مدیر فقط موقت است: کم‌ریسک ۳۰ دقیقه و ریسک بالا/بحرانی ۶۰ دقیقه.",{
+    "\n\nمنبع تقویم اقتصادی خودکار در صورت تنظیم Secret مربوطه فعال می‌شود. در نبود منبع معتبر، وضعیت نامشخص می‌ماند و سیگنال جدید صادر نمی‌شود. انتخاب دستی مدیر فقط موقت است: کم‌ریسک ۳۰ دقیقه و وضعیت نامشخص/ریسک بالا/بحرانی ۶۰ دقیقه.",{
       inline_keyboard:riskButtons
     });
 }
@@ -408,7 +408,7 @@ async function callback(env,q) {
       return send(env,chat,"⛔ تقویم اقتصادی خودکار یک رویداد پرریسک را در پنجره فعلی شناسایی کرده است. کاهش دستی وضعیت به کم‌ریسک در این حالت مجاز نیست.",ADMIN);
     }
     const t=now();
-    const duration=stateName==="LOW"?30:stateName==="UNKNOWN"?0:60;
+    const duration=stateName==="LOW"?30:60;
     const expires=new Date(Date.now()+duration*60_000).toISOString();
     await env.DB.prepare("INSERT INTO news_risk_state (id,state,source,checked_at,expires_at,updated_by,updated_at) VALUES (1,?,'ADMIN_MANUAL',?,?,?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state,source=excluded.source,checked_at=excluded.checked_at,expires_at=excluded.expires_at,updated_by=excluded.updated_by,updated_at=excluded.updated_at")
       .bind(stateName,t,expires,id,t).run();
