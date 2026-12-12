@@ -11,7 +11,7 @@ This document is the release checklist for the KuCoin-only rebuild. A green CI r
 - Cron: every five minutes
 - D1 history: scheduled scan runs and per-symbol results are being persisted
 - Latest observed sample: ten contracts scanned; no DATA_UNAVAILABLE rows
-- Telegram: NOT ACTIVATED; credentials and end-to-end owner test are pending
+- Telegram: NOT ACTIVATED; obsolete `ADMIN_SETUP_CODE` removed; only `WEBHOOK_SECRET` retained; bot token/admin allow-list and end-to-end owner test are pending
 - Strategy validation: NOT_VALIDATED; current rolling out-of-sample sample produced zero baseline trades
 - Live trading: DISABLED; no exchange trading credentials or order execution
 
@@ -33,6 +33,7 @@ This document is the release checklist for the KuCoin-only rebuild. A green CI r
 - [ ] Confirm rollback procedure and previous known-good deployment.
 
 ### C. Telegram
+- [x] Remove obsolete `ADMIN_SETUP_CODE` secret; retain only the webhook secret required by the current implementation.
 - [ ] Owner adds TELEGRAM_BOT_TOKEN as a Cloudflare Secret.
 - [ ] Owner adds numeric ADMIN_TELEGRAM_IDS as a plain-text variable.
 - [x] WEBHOOK_SECRET is installed in the staging Worker.
