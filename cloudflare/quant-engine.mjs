@@ -91,58 +91,143 @@ export function relativeVolume(rows, lookback = 20) {
 
 export function scoreSignalQuality(input = {}) {
   const reasons = [];
+  const missingEvidence = [];
+  const hardBlockers = [];
   let score = 0;
+  const numberOrMissing = value =>
+    value === null || value === undefined || value === "" ? NaN : Number(value);
   const direction = input.direction;
   const trends = input.trends || {};
   const expectedTrend = direction === "LONG" ? "BULLISH" : direction === "SHORT" ? "BEARISH" : null;
-  if (!expectedTrend) reasons.push("جهت سیگنال نامعتبر");
-  else {
+
+  if (!expectedTrend) {
+    missingEvidence.push("جهت سیگنال نامعتبر است");
+  } else {
     const aligned = ["4h","1h","15m"].filter(tf => trends[tf] === expectedTrend).length;
-    score += aligned * 12;
-    if (aligned !== 3) reasons.push("هم‌جهتی کامل سه تایم‌فریم وجود ندارد");
+    if (aligned === 3) score += 15;
+    else {
+      hardBlockers.push("TIMEFRAME_MISALIGNMENT");
+      reasons.push("هم‌جهتی کامل سه تایم‌فریم وجود ندارد");
+    }
   }
+
   const vote = input.independentVote?.direction;
-  if (vote === direction) score += 18;
-  else reasons.push("موتور مستقل جهت را تأیید نکرد");
+  if (vote === direction) score += 15;
+  else if (vote === "LONG" || vote === "SHORT") {
+    hardBlockers.push("ENGINE_DISAGREEMENT");
+    reasons.push("موتور مستقل جهت مخالف را تأیید کرده است");
+  } else missingEvidence.push("رأی موتور مستقل موجود نیست");
+
   const regime = input.regime?.regime;
-  if (regime === "TRENDING") score += 12;
-  else if (regime === "RANGING" || regime === "TRANSITIONAL") score += 5;
-  else reasons.push(regime === "HIGH_VOLATILITY" ? "نوسان بازار بیش از حد بالاست" : "رژیم بازار نامشخص است");
-  if (input.falseBreakout?.detected) reasons.push("شکست کاذب محتمل است");
-  else if (input.falseBreakout && input.falseBreakout.detected === false) score += 10;
-  else reasons.push("داده تشخیص شکست کاذب موجود نیست");
-  const volumeRatio = Number(input.relativeVolume?.ratio);
-  if (Number.isFinite(volumeRatio) && volumeRatio >= 1) score += 8;
-  else reasons.push("حجم نسبی تأییدکننده نیست");
-  const turnover = Number(input.turnover24h);
-  if (Number.isFinite(turnover) && turnover >= 1_000_000) score += 8;
-  else reasons.push("نقدشوندگی ۲۴ساعته کافی تأیید نشده");
-  const spread = Number(input.spreadPct);
-  if (Number.isFinite(spread) && spread <= 0.10) score += 8;
-  else reasons.push("اسپرد قابل قبول تأیید نشده");
-  const rr = Number(input.riskReward);
-  if (Number.isFinite(rr) && rr >= 2) score += 8;
-  else reasons.push("نسبت ریسک به بازده کمتر از ۲ یا نامشخص است");
-  const age = Number(input.dataAgeSeconds);
-  if (Number.isFinite(age) && age <= 120) score += 8;
-  else reasons.push("تازگی داده تأیید نشده");
+  let minimumScore = 75;
+  if (regime === "TRENDING") score += 10;
+  else if (regime === "RANGING") {
+    score += 6;
+    minimumScore = 80;
+    reasons.push("بازار رنج است؛ آستانه کیفیت سخت‌گیرانه‌تر شد");
+  } else if (regime === "TRANSITIONAL") {
+    score += 3;
+    minimumScore = 85;
+    reasons.push("بازار در حال گذار است؛ آستانه کیفیت سخت‌گیرانه‌تر شد");
+  } else if (regime === "HIGH_VOLATILITY") {
+    hardBlockers.push("HIGH_VOLATILITY");
+    reasons.push("نوسان بازار بیش از حد بالاست");
+  } else missingEvidence.push("رژیم بازار مشخص نیست");
+
+  if (input.falseBreakout?.detected === true) {
+    hardBlockers.push("FALSE_BREAKOUT");
+    reasons.push("شکست کاذب محتمل است");
+  } else if (input.falseBreakout?.detected === false) score += 10;
+  else missingEvidence.push("داده تشخیص شکست کاذب موجود نیست");
+
+  const volumeRatio = numberOrMissing(input.relativeVolume?.ratio);
+  if (Number.isFinite(volumeRatio)) {
+    if (volumeRatio >= 1.5) score += 10;
+    else if (volumeRatio >= 1) score += 7;
+    else if (volumeRatio >= 0.7) {
+      score += 3;
+      reasons.push("حجم نسبی پایین‌تر از حد مطلوب است");
+    } else reasons.push("حجم نسبی ضعیف است");
+  } else missingEvidence.push("حجم نسبی موجود نیست");
+
+  const turnover = numberOrMissing(input.turnover24h);
+  if (Number.isFinite(turnover)) {
+    if (turnover >= 1_000_000) score += 8;
+    else if (turnover >= 500_000) {
+      score += 6;
+      reasons.push("نقدشوندگی متوسط است");
+    } else if (turnover >= 100_000) {
+      score += 3;
+      reasons.push("نقدشوندگی پایین‌تر از حد مطلوب است");
+    } else {
+      hardBlockers.push("LOW_TURNOVER");
+      reasons.push("گردش مالی ۲۴ساعته برای ورود کافی نیست");
+    }
+  } else missingEvidence.push("گردش مالی ۲۴ساعته موجود نیست");
+
+  const spread = numberOrMissing(input.spreadPct);
+  if (Number.isFinite(spread)) {
+    if (spread <= 0.05) score += 8;
+    else if (spread <= 0.10) {
+      score += 6;
+      reasons.push("اسپرد قابل قبول است اما ایده‌آل نیست");
+    } else if (spread <= 0.15) {
+      score += 3;
+      reasons.push("اسپرد نسبتاً زیاد است");
+    } else {
+      hardBlockers.push("WIDE_SPREAD");
+      reasons.push("اسپرد بازار بیش از حد مجاز است");
+    }
+  } else missingEvidence.push("اسپرد معتبر دفتر سفارش موجود نیست");
+
+  const rr = numberOrMissing(input.riskReward);
+  if (Number.isFinite(rr)) {
+    if (rr >= 2.5) score += 8;
+    else if (rr >= 2) score += 6;
+    else {
+      hardBlockers.push("LOW_RISK_REWARD");
+      reasons.push("نسبت ریسک به بازده کمتر از ۲ است");
+    }
+  } else missingEvidence.push("نسبت ریسک به بازده مشخص نیست");
+
+  const age = numberOrMissing(input.dataAgeSeconds);
+  if (Number.isFinite(age)) {
+    if (age <= 10) score += 5;
+    else if (age <= 30) {
+      score += 4;
+      reasons.push("داده کمی قدیمی است");
+    } else if (age <= 60) {
+      score += 2;
+      reasons.push("تازگی داده نزدیک به حد مجاز است");
+    } else {
+      hardBlockers.push("STALE_DATA");
+      reasons.push("داده بازار قدیمی است");
+    }
+  } else missingEvidence.push("زمان آخرین snapshot معتبر موجود نیست");
+
   const news = input.newsRisk;
-  if (news === "LOW" || news === "NONE") score += 8;
-  else if (news === "HIGH" || news === "CRITICAL") reasons.push("ریسک خبری بالا یا بحرانی است");
-  else reasons.push("وضعیت ریسک خبری نامشخص است");
+  if (news === "LOW" || news === "NONE") score += 5;
+  else if (news === "HIGH" || news === "CRITICAL") {
+    hardBlockers.push("NEWS_RISK");
+    reasons.push("ریسک خبری بالا یا بحرانی است");
+  } else missingEvidence.push("وضعیت ریسک خبری نامشخص است");
+
   const correlationRisk = input.correlationRisk;
-  if (correlationRisk === "LOW" || correlationRisk === "NONE") score += 8;
-  else if (correlationRisk === "HIGH") reasons.push("همبستگی زیاد با موقعیت هم‌جهت فعال شناسایی شد");
-  else reasons.push("ریسک همبستگی قابل ارزیابی نیست");
-  const hardBlockers = [];
-  if (input.falseBreakout?.detected) hardBlockers.push("FALSE_BREAKOUT");
-  if (news === "HIGH" || news === "CRITICAL") hardBlockers.push("NEWS_RISK");
-  if (correlationRisk === "HIGH") hardBlockers.push("HIGH_CORRELATION");
-  if (Number.isFinite(age) && age > 120) hardBlockers.push("STALE_DATA");
-  if (Number.isFinite(spread) && spread > 0.15) hardBlockers.push("WIDE_SPREAD");
-  if (Number.isFinite(rr) && rr < 2) hardBlockers.push("LOW_RISK_REWARD");
-  return { score: clamp(score,0,100), eligible: score >= 80 && hardBlockers.length === 0 && reasons.length === 0,
-    complete: reasons.length === 0, reasons, hardBlockers };
+  if (correlationRisk === "LOW" || correlationRisk === "NONE") score += 6;
+  else if (correlationRisk === "HIGH") {
+    hardBlockers.push("HIGH_CORRELATION");
+    reasons.push("همبستگی زیاد با موقعیت هم‌جهت فعال شناسایی شد");
+  } else missingEvidence.push("ریسک همبستگی قابل ارزیابی نیست");
+
+  return {
+    score: clamp(score, 0, 100),
+    minimumScore,
+    eligible: score >= minimumScore && hardBlockers.length === 0 && missingEvidence.length === 0,
+    complete: missingEvidence.length === 0,
+    reasons: [...reasons, ...missingEvidence],
+    missingEvidence,
+    hardBlockers,
+  };
 }
 
 export function evaluateNewsRisk(events, now = Date.now(), horizonMinutes = 30) {
