@@ -43,6 +43,10 @@ Signal records are stored in `signal_events` by migration 0004. A reset is admin
 **Release limitation:** the current market scanner still emits structural WATCH states only. The entry/stop/target generator and price-driven lifecycle updater must populate and transition `signal_events` before the dashboard can show non-zero real trading-signal statistics. Until that engine is implemented and validated, the panel must show zero/insufficient-data rather than fabricated performance. Migration 0004 must be applied to D1 before deploying this branch.
 
 
+## Staging deployment
+
+The 0004-0006 D1 migrations were applied to the staging database on 2026-12-12. Worker version 18 was then uploaded and deployed to `adnani-kucoin-staging` at 100% traffic, preserving the existing Telegram token, webhook secret, administrator ID, public URL and D1 binding. The legacy Worker was not changed. This is a staging-only release; Telegram end-to-end verification and actual full-universe scan confirmation remain release gates.
+
 ## Signal lifecycle engine (initial conservative rules)
 
 When all 4h, 1h and 15m structures align, a candidate is stored as MONITORING. On a subsequent complete scan, if the setup remains aligned and its trigger has not already been crossed, it is issued as PENDING with a structural breakout entry, the opposing 15m swing as stop, and a 2R first target. Risk distance is filtered to 0.15%-4% of entry. The signal moves to STARTED when a later completed 15m candle crosses the entry trigger. It closes at +2R or -1R when target/stop is touched. If both are touched within the same candle, the engine conservatively records the stop first (-1R). This avoids optimistic intrabar assumptions.
