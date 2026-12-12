@@ -62,7 +62,7 @@ async def test_rejects_non_kucoin_symbols_and_bad_intervals():
 async def test_rejects_bad_ohlc():
     provider = KuCoinPublicMarketData()
     rows = _rows()
-    rows[-1] = [rows[-1][0], 100, 98, 99, 101, 1]
+    rows[-2] = [rows[-2][0], 100, 98, 99, 101, 1]
     with patch.object(provider, "_get", new=AsyncMock(return_value=rows)):
         with pytest.raises(ValueError):
             await provider.candles("XBTUSDTM", "1h", 60)
