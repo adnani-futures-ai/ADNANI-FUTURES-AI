@@ -64,24 +64,24 @@ export function formatSignalNotification(change) {
       "\nوضعیت: در حال پایش معامله فرضی. سطوح اولیه سیگنال ثابت می‌مانند.";
   }
   if (/^TP[1-4]$/.test(change?.kind || "")) {
-    return "💰 " + signal.symbol + " | هدف " + change.kind.slice(2) + " محقق شد (Paper Trade)\\n" +
-      direction + "\\nبرداشت فرضی: ۲۵٪ از حجم اولیه\\nباقی‌مانده: " +
-      Math.round((change.result?.remainingFraction ?? 0) * 100) + "%\\nحد محافظتی فعلی: " +
-      (change.result?.currentStop ?? "—") + "\\nسود تحقق‌یافته: " +
-      (change.result?.realizedR ?? 0) + "R\\nاقدام: بخشی از سود ثبت شد؛ ادامه معامله با حد محافظتی پایش می‌شود.";
+    return "💰 " + signal.symbol + " | هدف " + change.kind.slice(2) + " محقق شد (Paper Trade)\n" +
+      direction + "\nبرداشت فرضی: ۲۵٪ از حجم اولیه\nباقی‌مانده: " +
+      Math.round((change.result?.remainingFraction ?? 0) * 100) + "%\nحد محافظتی فعلی: " +
+      (change.result?.currentStop ?? "—") + "\nسود تحقق‌یافته: " +
+      (change.result?.realizedR ?? 0) + "R\nاقدام: بخشی از سود ثبت شد؛ ادامه معامله با حد محافظتی پایش می‌شود.";
   }
   if (change?.kind === "EXIT_WARNING") {
-    return "⚠️ هشدار مدیریت معامله " + signal.symbol + " | Paper Trade\\n" + direction +
-      "\\nعلت: " + (change.result?.reason || "تغییر شرایط بازار") +
-      "\\nباقی‌مانده: " + Math.round((change.result?.remainingFraction ?? 0) * 100) +
-      "%\\nحد محافظتی: " + (change.result?.currentStop ?? "—") +
-      "\\nپیشنهاد سامانه: بررسی خروج یا محافظت از باقیمانده؛ سفارش واقعی اجرا نشده است.";
+    return "⚠️ هشدار مدیریت معامله " + signal.symbol + " | Paper Trade\n" + direction +
+      "\nعلت: " + (change.result?.reason || "تغییر شرایط بازار") +
+      "\nباقی‌مانده: " + Math.round((change.result?.remainingFraction ?? 0) * 100) +
+      "%\nحد محافظتی: " + (change.result?.currentStop ?? "—") +
+      "\nپیشنهاد سامانه: بررسی خروج یا محافظت از باقیمانده؛ سفارش واقعی اجرا نشده است.";
   }
   if (change?.kind === "TP4_EXIT" || change?.kind === "STOP_EXIT") {
-    return "🏁 پایان معامله فرضی " + signal.symbol + "\\n" + direction +
-      "\\nعلت: " + (change.result?.reason || change.kind) +
-      "\\nسود/زیان تحقق‌یافته: " + (change.result?.realizedR ?? "—") +
-      "R\\nحجم باقی‌مانده: 0%\\nهیچ سفارش واقعی ارسال نشده است.";
+    return "🏁 پایان معامله فرضی " + signal.symbol + "\n" + direction +
+      "\nعلت: " + (change.result?.reason || change.kind) +
+      "\nسود/زیان تحقق‌یافته: " + (change.result?.realizedR ?? "—") +
+      "R\nحجم باقی‌مانده: 0%\nهیچ سفارش واقعی ارسال نشده است.";
   }
   if (change?.kind === "INVALIDATED") {
     return "⚠️ سیگنال " + (signal.symbol || "") + " بی‌اعتبار شد\n" + direction +
@@ -788,27 +788,6 @@ async function updateSignalLedger(env, report, runId) {
         }
       }
 
-        const transition=evaluateSignalTransition(active,candle,item);
-        if(active.status==="PENDING"&&transition.status==="STARTED"){
-          statements.push(env.DB.prepare("UPDATE signal_events SET status='STARTED',started_at=?,source_scan_id=?,updated_at=? WHERE id=? AND status='PENDING'")
-            .bind(report.completedAt,runId,report.completedAt,active.id));
-          statements.push(env.DB.prepare(
-            "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,observed_high,observed_low,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,reason,evidence_json) SELECT id,'ENTRY_TRIGGERED','PENDING',status,?,?,?,?,?,?,?,?,? FROM signal_events WHERE id=? AND status='STARTED'"
-          ).bind(report.completedAt,runId,candle.high,candle.low,active.entry_price,active.stop_loss,active.take_profit_1,"entry_trigger_touched",JSON.stringify({symbol:item.symbol}),active.id));
-          changes.push({kind:"STARTED",signal:active});
-        }else if(transition.status==="FINISHED"){
-          statements.push(env.DB.prepare("UPDATE signal_events SET status='FINISHED',outcome=?,exit_price=?,realized_r=?,reason=?,finished_at=?,updated_at=? WHERE id=? AND status IN ('PENDING','STARTED')")
-            .bind(transition.outcome,transition.exitPrice,transition.realizedR,transition.reason,report.completedAt,report.completedAt,active.id));
-          statements.push(env.DB.prepare(
-            "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,observed_high,observed_low,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,exit_price,realized_r,outcome,reason,evidence_json) SELECT id,'EXITED',?,status,?,?,?,?,?,?,?,?,?,?,?,? FROM signal_events WHERE id=? AND status='FINISHED'"
-          ).bind(active.status,report.completedAt,runId,candle.high,candle.low,active.entry_price,active.stop_loss,active.take_profit_1,transition.exitPrice,transition.realizedR,transition.outcome,transition.reason,JSON.stringify({symbol:item.symbol}),active.id));
-          activeCount=Math.max(0,activeCount-1);
-          changes.push({kind:transition.outcome==="NEUTRAL"?"INVALIDATED":transition.outcome,signal:active,result:transition});
-        }else{
-          statements.push(env.DB.prepare("UPDATE signal_events SET source_scan_id=?,updated_at=? WHERE id=? AND status=?")
-            .bind(runId,report.completedAt,active.id,active.status));
-        }
-      }
       continue;
     }
     if(activeCount>=4||recentBySymbol.has(item.symbol))continue;
