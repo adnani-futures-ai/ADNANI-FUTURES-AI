@@ -308,7 +308,7 @@ class TelegramControlPlane:
                 rows.append(f"داده ناقص/ناموجود: {len(result['unavailable'])} نماد")
             if not result["watchlist"]:
                 rows.append("مورد واجد شرایطی در فهرست مراقبت پیدا نشد.")
-            rows.append("این خروجی سیگنال ورود نیست و Entry/TP/SL صادر نمی‌کند.")
+            rows.append("سطوح احتمالی فقط نامزد پژوهشی CANDIDATE_NOT_LIVE هستند؛ هیچ سفارشی اجرا نمی‌شود.")
             await self.send_message(chat_id, "\n".join(rows), self.admin_keyboard())
         elif action == "verify":
             parts = raw_text.split()
