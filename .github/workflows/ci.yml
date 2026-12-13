@@ -157,11 +157,23 @@ jobs:
           audit_events = db.execute("SELECT COUNT(*) FROM signal_event_audit WHERE signal_id=?", (signal_id,)).fetchone()[0]
           if audit_events != 3:
               raise SystemExit(f"Expected 3 lifecycle audit events, found {audit_events}")
-          try:
-              db.execute("UPDATE signal_events SET entry_price=102 WHERE id=?", (signal_id,))
-              raise SystemExit("Published signal entry price was unexpectedly mutable")
-          except sqlite3.IntegrityError:
-              pass
+          immutable_snapshot_updates = [
+              ("direction", "'SHORT'"),
+              ("entry_price", "102"),
+              ("stop_loss", "98"),
+              ("take_profit_1", "106"),
+              ("take_profit_2", "107"),
+              ("take_profit_3", "108"),
+              ("take_profit_4", "109"),
+              ("leverage", "5"),
+              ("strategy_version", "'tampered'"),
+          ]
+          for column, value in immutable_snapshot_updates:
+              try:
+                  db.execute(f"UPDATE signal_events SET {column}={value} WHERE id=?", (signal_id,))
+                  raise SystemExit(f"Published signal {column} was unexpectedly mutable")
+              except sqlite3.IntegrityError:
+                  pass
           try:
               db.execute("UPDATE signal_event_audit SET reason='tampered' WHERE signal_id=?", (signal_id,))
               raise SystemExit("Signal lifecycle audit was unexpectedly mutable")
