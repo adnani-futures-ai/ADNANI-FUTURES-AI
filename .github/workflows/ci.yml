@@ -46,6 +46,7 @@ jobs:
         run: |
           node --check cloudflare/worker.mjs
           node --check cloudflare/telegram-ui.mjs
+          node --check cloudflare/trade-management.mjs
       - name: Apply Cloudflare D1 migrations to a clean SQLite database
         run: |
           python - <<'PY'
@@ -57,7 +58,7 @@ jobs:
           for path in sorted(Path("cloudflare/migrations").glob("*.sql")):
               db.executescript(path.read_text(encoding="utf-8"))
               print(f"Applied {path}")
-          expected = {"bot_users", "subscription_plans", "membership_requests", "user_subscriptions", "admin_broadcasts", "broadcast_deliveries", "admin_audit_log", "telegram_ui_state", "signal_events", "scan_runs", "scan_locks", "scan_cursor", "news_risk_state", "news_risk_cache", "ops_alert_state", "signal_event_audit"}
+          expected = {"bot_users", "subscription_plans", "membership_requests", "user_subscriptions", "admin_broadcasts", "broadcast_deliveries", "admin_audit_log", "telegram_ui_state", "signal_events", "scan_runs", "scan_locks", "scan_cursor", "news_risk_state", "news_risk_cache", "ops_alert_state", "signal_event_audit", "signal_trade_management", "signal_management_events"}
           actual = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
           missing = expected - actual
           if missing:
@@ -164,7 +165,7 @@ jobs:
           print("All D1 migrations applied successfully to clean SQLite database")
           PY
       - name: Test isolated Cloudflare Worker runtime
-        run: node --test cloudflare/worker.test.mjs cloudflare/quant-engine.test.mjs
+        run: node --test cloudflare/worker.test.mjs cloudflare/quant-engine.test.mjs cloudflare/trade-management.test.mjs
 
   live_kucoin_public:
     name: Live KuCoin public API verification
