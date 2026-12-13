@@ -40,6 +40,8 @@ def test_bullish_structure_break_creates_non_live_candidate():
     assert result["side"] == "LONG"
     assert result["trigger"] == "BULLISH_BOS"
     assert result["stop_loss"] < result["entry"] < result["take_profit"]
+    assert result["stop_loss"] < result["entry"] < result["take_profit_1"] < result["take_profit_2"] < result["take_profit_3"]
+    assert "smart_money" in result
 
 
 def test_bearish_structure_break_creates_non_live_candidate():
@@ -55,3 +57,5 @@ def test_bearish_structure_break_creates_non_live_candidate():
     assert result["side"] == "SHORT"
     assert result["trigger"] == "BEARISH_BOS"
     assert result["take_profit"] < result["entry"] < result["stop_loss"]
+    assert result["take_profit_3"] < result["take_profit_2"] < result["take_profit_1"] < result["entry"] < result["stop_loss"]
+    assert "smart_money" in result
