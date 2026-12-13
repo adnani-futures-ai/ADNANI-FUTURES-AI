@@ -148,3 +148,12 @@ Restore validates the source, creates a verified pre-restore safety copy when a 
 - Signal-only: no order placement, account access, leverage changes, transfers or withdrawals.
 - No confidence percentage until statistical calibration and independent validation.
 - GitHub Actions run #339 passed on commit `b5ebc1a`: 101 tests, Ruff, live KuCoin public endpoints and Docker image/Compose/health smoke checks. The live KuCoin walk-forward data run completed but returned `NOT_VALIDATED` with zero baseline out-of-sample trades. Telegram token delivery and Android Termux execution remain device-local checks. The webhook validates its secret with constant-time comparison and deduplicates Telegram update IDs. No exchange credentials are required or stored. Do not deploy or enable live signals as validated until broader multi-regime data, independent replication, device-local Telegram/Termux checks and restore/rollback drills are complete.
+
+
+## Smart Money indicator research module
+- A dependency-free Python port of selected Smart Money Signal Pine v5 calculations is available in `src/adnani/engine/smart_money.py`.
+- Reports Supertrend direction/value, 10/40 MA cloud direction, RSI(14) momentum, WaveTrend state, relative volume and a transparent 2-of-3 directional confluence score.
+- The multi-timeframe scanner attaches these diagnostics independently to 4H, 1H and 15M results; Telegram scan output summarizes directional agreement.
+- Structure-based signal candidates include Smart Money diagnostics and three risk-multiple targets (1R/2R/3R), while preserving the existing 1.8R target.
+- Indicator confluence is informational and is not yet a hard signal gate. It is explicitly marked unvalidated until a separate chronological out-of-sample backtest demonstrates improvement. No win probability is inferred from indicator votes.
+- The Pine watermark, chart drawing and TradingView table are presentation-only and are not copied into the Python market engine.
