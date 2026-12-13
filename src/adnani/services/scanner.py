@@ -2,6 +2,7 @@ import asyncio
 import math
 
 from adnani.engine.signal import build_signal
+from adnani.engine.smart_money import analyze_smart_money
 from adnani.engine.structure import analyze_structure
 from adnani.services.kucoin import KuCoinPublicMarketData
 
@@ -98,6 +99,23 @@ class MarketScanner:
             for timeframe, item in analyses.items()
         }
 
+        # Smart Money is a fail-soft diagnostic layer: missing/invalid indicator
+        # inputs never break the existing price-structure scan or suppress candidates.
+        smart_money = {}
+        for timeframe in TIMEFRAMES:
+            try:
+                smart_money[timeframe] = analyze_smart_money(candles_by_tf[timeframe])
+            except (KeyError, TypeError, ValueError, ZeroDivisionError):
+                smart_money[timeframe] = {
+                    "calibration": "UNAVAILABLE",
+                    "confluence": {"direction": "UNAVAILABLE"},
+                }
+        smart_money_aligned_timeframes = sum(
+            smart_money[timeframe].get("confluence", {}).get("direction")
+            == trends[timeframe]
+            for timeframe in TIMEFRAMES
+        )
+
         research_candidate = None
         candidate_reason = "higher_timeframe_confluence_not_confirmed"
         if aligned_trend in ("BULLISH", "BEARISH"):
@@ -106,6 +124,7 @@ class MarketScanner:
                 expected_side = "LONG" if aligned_trend == "BULLISH" else "SHORT"
                 if candidate.get("side") == expected_side:
                     research_candidate = candidate
+                    candidate["smart_money_confirmation"] = smart_money["15m"]
                     candidate_reason = None
                 else:
                     candidate_reason = "15m_signal_conflicts_with_higher_timeframes"
@@ -120,6 +139,8 @@ class MarketScanner:
             "last_price_15m": last_prices["15m"],
             "turnover_24h": self._turnover(contract),
             "aligned_timeframes": 3 if status.startswith("WATCH_") else 0,
+            "smart_money": smart_money,
+            "smart_money_aligned_timeframes": smart_money_aligned_timeframes,
             "research_candidate": research_candidate,
             "candidate_reason": candidate_reason,
             "note": (
@@ -168,6 +189,7 @@ class MarketScanner:
             key=lambda item: (
                 item.get("research_candidate") is not None,
                 item["status"].startswith("WATCH_"),
+                item.get("smart_money_aligned_timeframes", 0),
                 item["turnover_24h"],
             ),
             reverse=True,
