@@ -140,7 +140,7 @@ export function analyzeStructure(candles, intervalMinutes = 15) {
   const lastTwoHighs = highs.slice(-2);
   const lastTwoLows = lows.slice(-2);
   if (lastTwoHighs.length < 2 || lastTwoLows.length < 2) {
-    return { trend: "MIXED", close: rows.at(-1).close, swingHigh: null, swingLow: null };
+    return { trend: "MIXED", close: rows.at(-1).close, lastHigh: rows.at(-1).high, lastLow: rows.at(-1).low, lastTimestamp: rows.at(-1).timestamp, swingHigh: null, swingLow: null };
   }
   const bullish = lastTwoHighs[1].price > lastTwoHighs[0].price &&
     lastTwoLows[1].price > lastTwoLows[0].price;
@@ -151,6 +151,7 @@ export function analyzeStructure(candles, intervalMinutes = 15) {
     close: rows.at(-1).close,
     lastHigh: rows.at(-1).high,
     lastLow: rows.at(-1).low,
+    lastTimestamp: rows.at(-1).timestamp,
     swingHigh: lastTwoHighs[1].price,
     swingLow: lastTwoLows[1].price,
   };
@@ -491,6 +492,7 @@ async function scanMarket(env = {}, offset = 0) {
           swingLow: structures[2].swingLow,
           lastHigh: structures[2].lastHigh,
           lastLow: structures[2].lastLow,
+          lastCandleAt: structures[2].lastTimestamp,
           turnover24h: Number(contract.turnoverOf24h),
           marketContext: { regime, independentVote, falseBreakout, relativeVolume: volume, orderBook, newsRisk },
           quality,
@@ -717,7 +719,7 @@ async function updateSignalLedger(env, report, runId) {
           const transition=evaluateSignalTransition(active,candle,item);
           if(transition.status==="STARTED"){
             const state=createTradeManagementState(active);
-            state.lastCandleAt=Date.parse(report.completedAt);
+            state.lastCandleAt=Number(item.lastCandleAt);
             statements.push(env.DB.prepare("UPDATE signal_events SET status='STARTED',started_at=?,source_scan_id=?,updated_at=? WHERE id=? AND status='PENDING'")
               .bind(report.completedAt,runId,report.completedAt,active.id));
             statements.push(env.DB.prepare(
@@ -740,7 +742,7 @@ async function updateSignalLedger(env, report, runId) {
           let stored=await env.DB.prepare("SELECT * FROM signal_trade_management WHERE signal_id=?").bind(active.id).first();
           if(!stored){
             const initial=createTradeManagementState(active);
-            initial.lastCandleAt=Date.parse(report.completedAt);
+            initial.lastCandleAt=Number(item.lastCandleAt);
             await env.DB.prepare(
               "INSERT OR IGNORE INTO signal_trade_management (signal_id,policy_version,targets_json,hit_flags_json,current_stop,remaining_fraction,realized_r,last_candle_at,exit_warning_active,updated_at) VALUES (?,?,?,?,?,1,0,?,0,?)"
             ).bind(active.id,initial.version,JSON.stringify(initial.targets),JSON.stringify(initial.hit),initial.currentStop,initial.lastCandleAt,report.completedAt).run();
@@ -756,7 +758,7 @@ async function updateSignalLedger(env, report, runId) {
             exitWarningActive:Number(stored.exit_warning_active)===1
           };
           const management=evaluateTradeManagement(state,{
-            high:candle.high,low:candle.low,close:item.lastPrice,timestamp:Date.parse(report.completedAt)
+            high:candle.high,low:candle.low,close:item.lastPrice,timestamp:item.lastCandleAt
           },{trends:item.trends||{},structuralStop:item.structuralStop});
           if(management.action==="NOOP")continue;
           const next=management.state;
@@ -766,10 +768,11 @@ async function updateSignalLedger(env, report, runId) {
           const shouldNotify=["TP1","TP2","TP3","TP4_EXIT","STOP_EXIT"].includes(management.action) ||
             (management.action==="EXIT_WARNING" && !state.exitWarningActive);
           if(shouldNotify){
-            const eventKey=management.action+":"+String(Date.parse(report.completedAt));
+            const candleAt=Number(item.lastCandleAt);
+            const eventKey=management.action+":"+String(candleAt);
             const inserted=await env.DB.prepare(
               "INSERT OR IGNORE INTO signal_management_events (signal_id,event_key,event_type,candle_at,price,current_stop,remaining_fraction,realized_r,reason,details_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
-            ).bind(active.id,eventKey,management.action,Date.parse(report.completedAt),item.lastPrice??null,next.currentStop,next.remainingFraction,next.realizedR,management.reason||management.action,JSON.stringify({recommendation:management.recommendation,target:management.target,partialFraction:management.partialFraction}),report.completedAt).run();
+            ).bind(active.id,eventKey,management.action,candleAt,item.lastPrice??null,next.currentStop,next.remainingFraction,next.realizedR,management.reason||management.action,JSON.stringify({recommendation:management.recommendation,target:management.target,partialFraction:management.partialFraction}),report.completedAt).run();
             if(Number(inserted.meta?.changes||0)>0){
               changes.push({kind:management.action==="TP4_EXIT"?"TP4_EXIT":management.action,signal:active,result:management});
             }
