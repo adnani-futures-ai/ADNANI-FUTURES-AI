@@ -190,29 +190,81 @@ def _supertrend(
     return trend, float(line), float(atr)
 
 
+def _ema_optional(
+    values: list[float | None], period: int
+) -> list[float | None]:
+    """EMA that seeds only after a full contiguous window of valid observations."""
+    if period < 1:
+        raise ValueError("period_must_be_positive")
+    out: list[float | None] = [None] * len(values)
+    seed_values: list[float] = []
+    seed_index = None
+    alpha = 2.0 / (period + 1.0)
+    for index, value in enumerate(values):
+        if value is None:
+            seed_values.clear()
+            seed_index = None
+            continue
+        seed_values.append(float(value))
+        if len(seed_values) > period:
+            seed_values.pop(0)
+        if seed_index is None and len(seed_values) == period:
+            out[index] = sum(seed_values) / period
+            seed_index = index
+        elif seed_index is not None:
+            previous = out[index - 1]
+            if previous is not None:
+                out[index] = alpha * float(value) + (1.0 - alpha) * previous
+            else:
+                seed_values = [float(value)]
+                seed_index = None
+    return out
+
+
+def _sma_optional(
+    values: list[float | None], period: int
+) -> list[float | None]:
+    if period < 1:
+        raise ValueError("period_must_be_positive")
+    out: list[float | None] = [None] * len(values)
+    for index in range(period - 1, len(values)):
+        window = values[index - period + 1:index + 1]
+        if all(value is not None for value in window):
+            out[index] = sum(float(value) for value in window) / period
+    return out
+
+
+def _wave_trend_series(
+    highs: list[float], lows: list[float], closes: list[float],
+    channel: int, average: int,
+) -> list[float | None]:
+    """Calculate WT1 with Pine-style warm-up; unavailable values stay None."""
+    source = [
+        (high + low + close) / 3.0
+        for high, low, close in zip(highs, lows, closes)
+    ]
+    esa = _ema(source, channel)
+    deviation = [
+        abs(value - base) if base is not None else None
+        for value, base in zip(source, esa)
+    ]
+    smooth_deviation = _ema_optional(deviation, channel)
+    index_values = []
+    for value, base, spread in zip(source, esa, smooth_deviation):
+        if base is None or spread is None or spread == 0:
+            index_values.append(None)
+        else:
+            index_values.append((value - base) / (0.015 * spread))
+    return _ema_optional(index_values, average)
+
+
 def _wave_trend(
     highs: list[float], lows: list[float], closes: list[float],
     channel: int, average: int,
 ) -> tuple[float | None, float | None, bool, bool]:
-    # Standard WaveTrend source is HLC3, not close-only.
-    source = [(high + low + close) / 3.0 for high, low, close in zip(highs, lows, closes)]
-    esa = _ema(source, channel)
-    deviation = [
-        abs(value - base) if base is not None else 0.0
-        for value, base in zip(source, esa)
-    ]
-    smooth_deviation = _ema(deviation, channel)
-    index_values = []
-    for value, base, spread in zip(source, esa, smooth_deviation):
-        if base is None or spread is None or spread == 0:
-            index_values.append(0.0)
-        else:
-            index_values.append((value - base) / (0.015 * spread))
-
-    wt1_series = _ema(index_values, average)
-    wt2_series = _sma(
-        [value if value is not None else 0.0 for value in wt1_series],
-        DEFAULTS["wavetrend_signal_smoothing"]
+    wt1_series = _wave_trend_series(highs, lows, closes, channel, average)
+    wt2_series = _sma_optional(
+        wt1_series, DEFAULTS["wavetrend_signal_smoothing"]
     )
     wt1 = wt1_series[-1]
     wt2 = wt2_series[-1]
@@ -231,26 +283,12 @@ def _wave_trend(
     return wt1, wt2, bullish_cross, bearish_cross
 
 
-
 def _wave_trend_line(
     highs: list[float], lows: list[float], closes: list[float],
     channel: int, average: int,
 ) -> list[float | None]:
-    """Return causal WT1 values for confirmed-pivot divergence checks."""
-    source = [(high + low + close) / 3.0 for high, low, close in zip(highs, lows, closes)]
-    esa = _ema(source, channel)
-    deviation = [
-        abs(value - base) if base is not None else 0.0
-        for value, base in zip(source, esa)
-    ]
-    smooth_deviation = _ema(deviation, channel)
-    index_values = []
-    for value, base, spread in zip(source, esa, smooth_deviation):
-        if base is None or spread is None or spread == 0:
-            index_values.append(0.0)
-        else:
-            index_values.append((value - base) / (0.015 * spread))
-    return _ema(index_values, average)
+    """Return causally calculated WT1 values for confirmed-pivot divergence."""
+    return _wave_trend_series(highs, lows, closes, channel, average)
 
 
 def _confirmed_divergence(
