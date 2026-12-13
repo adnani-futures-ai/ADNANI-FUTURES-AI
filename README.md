@@ -27,6 +27,7 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 ## Structure-based signal candidates
 - The single-timeframe candidate endpoint uses confirmed swing structure and a break-of-structure or liquidity-sweep trigger.
 - Candidate levels are derived from the latest confirmed swing. The original 1.8R primary target is preserved and additional TP1/TP2/TP3 reference levels are shown at 1R/2R/3R. Every result remains CANDIDATE_NOT_LIVE until independent validation gates are complete.
+- The current SQLite paper lifecycle continues to evaluate its immutable primary 1.8R `take_profit` and stop-loss only. TP1/TP2/TP3 and the Supertrend trailing-stop reference are display/research diagnostics; they do not trigger partial exits, move stops, or change historical outcomes.
 - Administrators can run the full multi-timeframe backtest from Telegram with `/backtest XBTUSDTM` and review stored results with `/backtests`.
 - `/verify XBTUSDTM` probes KuCoin public contracts, completed 15M candles, mark price, funding, partial order book and recent trades. Unsupported or stale endpoints are reported explicitly.
 - The primary backtest simulates 15M structure triggers filtered by confirmed 1H and 4H trend alignment. Single-timeframe structure and EMA 8/34 are comparison baselines.
