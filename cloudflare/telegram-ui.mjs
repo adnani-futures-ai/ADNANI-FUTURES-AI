@@ -287,7 +287,6 @@ async function signalDashboard(env,chat,keyboard,isAdminUser=false) {
       [{text:"📨 همه سیگنال‌های صادرشده",callback_data:"sig:ALL"}],
       [{text:"📈 عملکرد نمادها",callback_data:"sigperf:symbol"},{text:"🧠 عملکرد استراتژی‌ها",callback_data:"sigperf:strategy"}],
       [{text:"✅ موفق‌ها",callback_data:"sig:SUCCESS"},{text:"❌ ناموفق‌ها",callback_data:"sig:FAILED"}],
-      ...(isAdminUser ? [[{text:"♻️ ریست همه اطلاعات سیگنال",callback_data:"sigreset:ask"}]] : []),
       [{text:"↩️ بازگشت",callback_data:"sig:BACK"}]
     ]
   });
@@ -419,19 +418,11 @@ async function callback(env,q) {
     return newsRiskPanel(env,chat);
   }
   if(action==="sigreset"&&value==="ask"){
-    return send(env,chat,"⚠️ تأیید نهایی ریست اطلاعات سیگنال‌ها\n\nتمام سیگنال‌های ثبت‌شده، وضعیت‌ها و آمار سود و ضرر حذف می‌شوند. تاریخچه اسکن بازار، فهرست ارزها، کاربران و اشتراک‌ها حذف نخواهند شد.",{
-      inline_keyboard:[[{text:"🗑 بله، همه سیگنال‌ها پاک شوند",callback_data:"sigreset:confirm"},{text:"لغو",callback_data:"sigreset:cancel"}]]
-    });
+    return send(env,chat,"⚠️ تأیید نهایی ریست اطلاعات سیگن  if(action==="sigreset"){
+    await audit(env,id,"SIGNALS_RESET_BLOCKED",null,{attempted_action:value||"unknown"});
+    return send(env,chat,"⛔ پاک‌کردن گروهی سیگنال‌ها از تلگرام غیرفعال شده است. تاریخچه سیگنال‌ها برای حفظ سوابق و ممیزی قابل حذف نیست.",ADMIN);
   }
-  if(action==="sigreset"&&value==="cancel") return signalDashboard(env,chat,ADMIN,true);
-  if(action==="sigreset"&&value==="confirm"){
-    const before=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events").first();
-    await env.DB.prepare("DELETE FROM signal_events").run();
-    await audit(env,id,"SIGNALS_RESET",null,{deleted_count:Number(before?.n||0)});
-    return send(env,chat,"♻️ اطلاعات سیگنال‌ها پاک شد. تاریخچه اسکن بازار و اطلاعات اعضا دست‌نخورده باقی ماند.",ADMIN);
-  }
-  if(action==="approve"||action==="reject") return decide(env,value,id,chat,action==="approve");
-  if(action==="toggle"){
+f(action==="toggle"){
     await env.DB.prepare("UPDATE subscription_plans SET is_active=1-is_active,updated_at=? WHERE id=?").bind(now(),Number(value)).run();
     await audit(env,id,"PLAN_TOGGLED",value,{});
     return planAdmin(env,chat);
