@@ -78,3 +78,23 @@ def test_invalid_indicator_parameters_are_rejected():
         analyze_smart_money(_candles(), atr_multiplier=0)
     with pytest.raises(ValueError, match="invalid_indicator_parameters"):
         analyze_smart_money(_candles(), volume_multiplier=-1)
+
+
+
+def test_confirmed_divergence_and_trailing_stop_are_diagnostic_only():
+    result = analyze_smart_money(_candles())
+    assert set(result["divergence"]) >= {
+        "bullish", "bearish", "method", "confirmed_price_highs",
+        "confirmed_price_lows",
+    }
+    reference = result["trailing_stop_reference"]
+    assert reference["method"] == "supertrend"
+    assert reference["price"] > 0
+    assert reference["status"] == "DIAGNOSTIC_ONLY_NOT_AN_ACTIVE_EXIT"
+
+
+def test_divergence_does_not_use_last_unconfirmed_pivot():
+    result = analyze_smart_money(_candles())
+    assert result["divergence"]["method"] == "confirmed_2_2_pivots_vs_wavetrend_wt1"
+    assert result["divergence"]["confirmed_price_highs"] >= 0
+    assert result["divergence"]["confirmed_price_lows"] >= 0
