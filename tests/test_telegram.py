@@ -119,7 +119,33 @@ async def test_admin_scan_command_persists_result(tmp_path):
             return {
                 "status": "COMPLETED",
                 "scanned": 1,
-                "watchlist": [{"symbol": "XBTUSDTM", "status": "WATCH_LONG"}],
+                "watchlist": [{
+                    "symbol": "XBTUSDTM",
+                    "status": "WATCH_LONG",
+                    "trend": {"4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH"},
+                    "smart_money": {
+                        timeframe: {
+                            "confluence": {
+                                "direction": "BULLISH",
+                                "bullish_votes": 3,
+                                "bearish_votes": 0,
+                            }
+                        }
+                        for timeframe in ("4h", "1h", "15m")
+                    },
+                    "smart_money_aligned_timeframes": 3,
+                    "research_candidate": {
+                        "status": "CANDIDATE_NOT_LIVE",
+                        "side": "LONG",
+                        "entry": 100.0,
+                        "stop_loss": 98.0,
+                        "take_profit": 103.6,
+                        "take_profit_1": 102.0,
+                        "take_profit_2": 104.0,
+                        "take_profit_3": 106.0,
+                        "risk_reward": 1.8,
+                    },
+                }],
                 "unavailable": [],
             }
 
@@ -138,6 +164,15 @@ async def test_admin_scan_command_persists_result(tmp_path):
     latest = db.get_latest_scan()
     assert latest["payload"]["watchlist"][0]["symbol"] == "XBTUSDTM"
     assert "شناسه اجرا" in bot.send_message.await_args.args[1]
+    report = bot.send_message.await_args.args[1]
+    assert "Smart Money" in report
+    assert "🟢 ▲ LONG" in report
+    assert "Enter: 100" in report
+    assert "Stop: 98" in report
+    assert "TP1 (1R): 102" in report
+    assert "TP2 (2R): 104" in report
+    assert "TP3 (3R): 106" in report
+    assert "هدف اصلی 1.8R: 103.6" in report
 
 
 @pytest.mark.asyncio
