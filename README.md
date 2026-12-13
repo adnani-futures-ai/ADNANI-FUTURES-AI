@@ -18,6 +18,7 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 - Uses confirmed 2-left/2-right price pivots, HH/HL and LH/LL structure, break-of-structure and liquidity-sweep flags.
 - Adds Smart Money diagnostics on 4H/1H/15M: Supertrend ATR(10) × 3, composite MA Cloud(10/40), RSI(14), EMA ribbon(12/26), WaveTrend HLC3(25/50) with SMA(4) signal, and volume against the median of the previous 10 completed candles (1.5× threshold).
 - Smart Money votes are diagnostics and a ranking tie-breaker only. Missing indicator data fails soft; it never disables the existing structure scan or silently blocks a candidate.
+- Adds confirmed 2-left/2-right CHoCH flags and confirmed-pivot WaveTrend WT1 divergence diagnostics. A Supertrend-based trailing-stop reference is displayed as diagnostic-only and is not connected to paper exits or live order execution.
 - Produces WATCH_LONG / WATCH_SHORT / NO_CONFLUENCE watchlist classifications. When all three price-structure timeframes align and a confirmed 15M structure trigger exists, it may attach a CANDIDATE_NOT_LIVE research setup.
 - A scheduled worker runs every 5 minutes by default (60–3600 seconds configurable), persists each scan and alerts admins only when WATCH_LONG/WATCH_SHORT membership changes. Incomplete scans do not trigger watchlist-change alerts.
 - No order is placed and no win-probability value is inferred from indicator votes.
