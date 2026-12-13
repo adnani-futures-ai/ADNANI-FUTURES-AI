@@ -545,7 +545,7 @@ class TelegramControlPlane:
                 f"MA Cloud: {DEFAULTS['cloud_fast_period']}/{DEFAULTS['cloud_slow_period']} | "
                 f"RSI: {DEFAULTS['rsi_period']}\n"
                 f"WaveTrend: {DEFAULTS['wavetrend_channel']}/{DEFAULTS['wavetrend_average']} "
-                f"| سیگنال SMA({4})\n"
+                f"| سیگنال SMA({DEFAULTS['wavetrend_signal_smoothing']})\n"
                 f"تأیید حجم: {DEFAULTS['volume_multiplier']:g}× میانه ۱۰ کندل قبلی\n"
                 f"هم‌جهتی: {DEFAULTS['required_votes']}/3 مؤلفه اصلی (صرفاً تشخیصی)\n"
                 "تایم‌فریم‌ها: 4H / 1H / 15M\n"
