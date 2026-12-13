@@ -1,4 +1,5 @@
 import { handleTelegramUpdate, notifyWatchSubscribers, notifySignalSubscribers } from "./telegram-ui.mjs";
+import { createTradeManagementState, evaluateTradeManagement } from "./trade-management.mjs";
 import { calculateCorrelation, calculateOrderBookSpread, classifyMarketRegime, detectFalseBreakout, evaluateNewsRisk, evaluateStrategyHealth, independentTrendVote, parseEconomicCalendar, relativeVolume, scoreSignalQuality } from "./quant-engine.mjs";
 
 const KUCOIN = "https://api-futures.kucoin.com";
@@ -61,6 +62,26 @@ export function formatSignalNotification(change) {
   if (change?.kind === "STARTED") {
     return "🟢 ورود فرضی فعال شد | KuCoin\n" + setup +
       "\nوضعیت: در حال پایش معامله فرضی. سطوح اولیه سیگنال ثابت می‌مانند.";
+  }
+  if (/^TP[1-4]$/.test(change?.kind || "")) {
+    return "💰 " + signal.symbol + " | هدف " + change.kind.slice(2) + " محقق شد (Paper Trade)\\n" +
+      direction + "\\nبرداشت فرضی: ۲۵٪ از حجم اولیه\\nباقی‌مانده: " +
+      Math.round((change.result?.remainingFraction ?? 0) * 100) + "%\\nحد محافظتی فعلی: " +
+      (change.result?.currentStop ?? "—") + "\\nسود تحقق‌یافته: " +
+      (change.result?.realizedR ?? 0) + "R\\nاقدام: بخشی از سود ثبت شد؛ ادامه معامله با حد محافظتی پایش می‌شود.";
+  }
+  if (change?.kind === "EXIT_WARNING") {
+    return "⚠️ هشدار مدیریت معامله " + signal.symbol + " | Paper Trade\\n" + direction +
+      "\\nعلت: " + (change.result?.reason || "تغییر شرایط بازار") +
+      "\\nباقی‌مانده: " + Math.round((change.result?.remainingFraction ?? 0) * 100) +
+      "%\\nحد محافظتی: " + (change.result?.currentStop ?? "—") +
+      "\\nپیشنهاد سامانه: بررسی خروج یا محافظت از باقیمانده؛ سفارش واقعی اجرا نشده است.";
+  }
+  if (change?.kind === "TP4_EXIT" || change?.kind === "STOP_EXIT") {
+    return "🏁 پایان معامله فرضی " + signal.symbol + "\\n" + direction +
+      "\\nعلت: " + (change.result?.reason || change.kind) +
+      "\\nسود/زیان تحقق‌یافته: " + (change.result?.realizedR ?? "—") +
+      "R\\nحجم باقی‌مانده: 0%\\nهیچ سفارش واقعی ارسال نشده است.";
   }
   if (change?.kind === "INVALIDATED") {
     return "⚠️ سیگنال " + (signal.symbol || "") + " بی‌اعتبار شد\n" + direction +
@@ -692,6 +713,81 @@ async function updateSignalLedger(env, report, runId) {
           activeCount=Math.max(0,activeCount-1);
         }
       }else if(active.status==="PENDING"||active.status==="STARTED"){
+        if(active.status==="PENDING"){
+          const transition=evaluateSignalTransition(active,candle,item);
+          if(transition.status==="STARTED"){
+            const state=createTradeManagementState(active);
+            state.lastCandleAt=Date.parse(report.completedAt);
+            statements.push(env.DB.prepare("UPDATE signal_events SET status='STARTED',started_at=?,source_scan_id=?,updated_at=? WHERE id=? AND status='PENDING'")
+              .bind(report.completedAt,runId,report.completedAt,active.id));
+            statements.push(env.DB.prepare(
+              "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,observed_high,observed_low,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,reason,evidence_json) SELECT id,'ENTRY_TRIGGERED','PENDING',status,?,?,?,?,?,?,?,?,? FROM signal_events WHERE id=? AND status='STARTED'"
+            ).bind(report.completedAt,runId,candle.high,candle.low,active.entry_price,active.stop_loss,active.take_profit_1,"entry_trigger_touched",JSON.stringify({symbol:item.symbol,managementPolicy:state.version}),active.id));
+            statements.push(env.DB.prepare(
+              "INSERT OR IGNORE INTO signal_trade_management (signal_id,policy_version,targets_json,hit_flags_json,current_stop,remaining_fraction,realized_r,last_candle_at,exit_warning_active,updated_at) VALUES (?,?,?,?,?,1,0,?,0,?)"
+            ).bind(active.id,state.version,JSON.stringify(state.targets),JSON.stringify(state.hit),state.currentStop,state.lastCandleAt,report.completedAt));
+            changes.push({kind:"STARTED",signal:active});
+          }else if(transition.status==="FINISHED"){
+            statements.push(env.DB.prepare("UPDATE signal_events SET status='FINISHED',outcome=?,exit_price=?,realized_r=?,reason=?,finished_at=?,updated_at=? WHERE id=? AND status='PENDING'")
+              .bind(transition.outcome,transition.exitPrice,transition.realizedR,transition.reason,report.completedAt,report.completedAt,active.id));
+            statements.push(env.DB.prepare(
+              "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,observed_high,observed_low,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,exit_price,realized_r,outcome,reason,evidence_json) SELECT id,'EXITED','PENDING',status,?,?,?,?,?,?,?,?,?,?,?,? FROM signal_events WHERE id=? AND status='FINISHED'"
+            ).bind(report.completedAt,runId,candle.high,candle.low,active.entry_price,active.stop_loss,active.take_profit_1,transition.exitPrice,transition.realizedR,transition.outcome,transition.reason,JSON.stringify({symbol:item.symbol}),active.id));
+            activeCount=Math.max(0,activeCount-1);
+            changes.push({kind:transition.outcome==="NEUTRAL"?"INVALIDATED":transition.outcome,signal:active,result:transition});
+          }
+        }else{
+          let stored=await env.DB.prepare("SELECT * FROM signal_trade_management WHERE signal_id=?").bind(active.id).first();
+          if(!stored){
+            const initial=createTradeManagementState(active);
+            initial.lastCandleAt=Date.parse(report.completedAt);
+            await env.DB.prepare(
+              "INSERT OR IGNORE INTO signal_trade_management (signal_id,policy_version,targets_json,hit_flags_json,current_stop,remaining_fraction,realized_r,last_candle_at,exit_warning_active,updated_at) VALUES (?,?,?,?,?,1,0,?,0,?)"
+            ).bind(active.id,initial.version,JSON.stringify(initial.targets),JSON.stringify(initial.hit),initial.currentStop,initial.lastCandleAt,report.completedAt).run();
+            continue;
+          }
+          const state={
+            version:stored.policy_version,direction:active.direction,entry:Number(active.entry_price),
+            initialStop:Number(active.stop_loss),currentStop:Number(stored.current_stop),
+            risk:Math.abs(Number(active.entry_price)-Number(active.stop_loss)),
+            targets:JSON.parse(stored.targets_json),hit:JSON.parse(stored.hit_flags_json),
+            remainingFraction:Number(stored.remaining_fraction),realizedR:Number(stored.realized_r),
+            lastCandleAt:stored.last_candle_at===null?null:Number(stored.last_candle_at),
+            exitWarningActive:Number(stored.exit_warning_active)===1
+          };
+          const management=evaluateTradeManagement(state,{
+            high:candle.high,low:candle.low,close:item.lastPrice,timestamp:Date.parse(report.completedAt)
+          },{trends:item.trends||{},structuralStop:item.structuralStop});
+          if(management.action==="NOOP")continue;
+          const next=management.state;
+          await env.DB.prepare(
+            "UPDATE signal_trade_management SET targets_json=?,hit_flags_json=?,current_stop=?,remaining_fraction=?,realized_r=?,last_candle_at=?,exit_warning_active=?,updated_at=? WHERE signal_id=?"
+          ).bind(JSON.stringify(next.targets),JSON.stringify(next.hit),next.currentStop,next.remainingFraction,next.realizedR,next.lastCandleAt,next.exitWarningActive?1:0,report.completedAt,active.id).run();
+          const shouldNotify=["TP1","TP2","TP3","TP4_EXIT","STOP_EXIT"].includes(management.action) ||
+            (management.action==="EXIT_WARNING" && !state.exitWarningActive);
+          if(shouldNotify){
+            const eventKey=management.action+":"+String(Date.parse(report.completedAt));
+            const inserted=await env.DB.prepare(
+              "INSERT OR IGNORE INTO signal_management_events (signal_id,event_key,event_type,candle_at,price,current_stop,remaining_fraction,realized_r,reason,details_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+            ).bind(active.id,eventKey,management.action,Date.parse(report.completedAt),item.lastPrice??null,next.currentStop,next.remainingFraction,next.realizedR,management.reason||management.action,JSON.stringify({recommendation:management.recommendation,target:management.target,partialFraction:management.partialFraction}),report.completedAt).run();
+            if(Number(inserted.meta?.changes||0)>0){
+              changes.push({kind:management.action==="TP4_EXIT"?"TP4_EXIT":management.action,signal:active,result:management});
+            }
+          }
+          if(management.action==="TP4_EXIT"||management.action==="STOP_EXIT"){
+            const outcome=next.realizedR>0?"SUCCESS":next.realizedR<0?"FAILED":"NEUTRAL";
+            statements.push(env.DB.prepare(
+              "UPDATE signal_events SET status='FINISHED',outcome=?,exit_price=?,realized_r=?,reason=?,finished_at=?,updated_at=? WHERE id=? AND status='STARTED'"
+            ).bind(outcome,management.exitPrice??item.lastPrice??null,next.realizedR,management.reason||management.action,report.completedAt,report.completedAt,active.id));
+            statements.push(env.DB.prepare(
+              "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,observed_high,observed_low,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,exit_price,realized_r,outcome,reason,evidence_json) SELECT id,'EXITED','STARTED',status,?,?,?,?,?,?,?,?,?,?,?,? FROM signal_events WHERE id=? AND status='FINISHED'"
+            ).bind(report.completedAt,runId,candle.high,candle.low,active.entry_price,active.stop_loss,active.take_profit_1,management.exitPrice??item.lastPrice??null,next.realizedR,outcome,management.reason||management.action,JSON.stringify({managementPolicy:next.version}),active.id));
+            activeCount=Math.max(0,activeCount-1);
+          }
+          if(statements.length)await env.DB.batch(statements.splice(0));
+        }
+      }
+
         const transition=evaluateSignalTransition(active,candle,item);
         if(active.status==="PENDING"&&transition.status==="STARTED"){
           statements.push(env.DB.prepare("UPDATE signal_events SET status='STARTED',started_at=?,source_scan_id=?,updated_at=? WHERE id=? AND status='PENDING'")
