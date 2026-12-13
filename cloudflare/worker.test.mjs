@@ -59,8 +59,28 @@ test("selectContracts selects a broad dynamic universe of liquid open USDT-M con
   assert.equal(selected[0].symbol, "COIN0USDTM");
   assert.ok(selected.every((item) => (item.status ?? "Open") === "Open" && item.settleCurrency === "USDT"));
   assert.ok(!selected.some((item) => item.symbol === "BTCUSDTM" || item.symbol === "ETHUSDT"));
-  assert.equal(selectContracts(contracts, 75).length, 75);
-  assert.equal(selectContracts(contracts, 10).length, 61);
+  assert.equal(selectContracts(contracts, 75).length, 100);
+  assert.equal(selectContracts(contracts, 10).length, 100);
+  assert.equal(selectContracts(contracts, 150).length, 125);
+});
+
+test("selectContracts requires 100 genuinely eligible liquid contracts", () => {
+  const contracts = Array.from({ length: 99 }, (_, i) => ({
+    symbol: `COIN${i}USDTM`, quoteCurrency: "USDT", settleCurrency: "USDT",
+    status: "Open", turnoverOf24h: String(1000 - i),
+  }));
+  assert.throws(() => selectContracts(contracts), /minimum is 100/);
+  contracts.push({
+    symbol: "ZEROUSDTM", quoteCurrency: "USDT", settleCurrency: "USDT",
+    status: "Open", turnoverOf24h: "0",
+  });
+  assert.throws(() => selectContracts(contracts), /minimum is 100/);
+  contracts.push({
+    symbol: "ONEUSDTM", quoteCurrency: "USDT", settleCurrency: "USDT",
+    status: "Open", turnoverOf24h: "1",
+  });
+  assert.equal(selectContracts(contracts).length, 100);
+  assert.ok(!selectContracts(contracts).some((item) => item.symbol === "ZEROUSDTM"));
 });
 
 test("selectContracts rejects malformed contract responses", () => {
