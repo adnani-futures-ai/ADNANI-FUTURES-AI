@@ -300,7 +300,11 @@ class TelegramControlPlane:
                         detail = smart.get(timeframe, {})
                         confluence = detail.get("confluence", {})
                         direction = confluence.get("direction", "UNAVAILABLE")
-                        votes = confluence.get("bullish_votes", 0) if direction == "BULLISH" else confluence.get("bearish_votes", 0)
+                        votes = (
+                            confluence.get("bullish_votes", 0)
+                            if direction == "BULLISH"
+                            else confluence.get("bearish_votes", 0)
+                        )
                         summaries.append(f"{timeframe}:{direction}({votes}/3)")
                     rows.append("  Smart Money | " + " | ".join(summaries))
                     rows.append(
@@ -642,7 +646,8 @@ class TelegramControlPlane:
                 f"سقف اهرم بک‌تست: {settings.max_backtest_leverage:g}x\n"
                 f"حداکثر نماد در هر اسکن: {scan_limit}\n"
                 f"فاصله اسکن خودکار: {scan_interval} ثانیه\n"
-                f"Supertrend: ATR({DEFAULTS['supertrend_atr_period']}) × {DEFAULTS['supertrend_multiplier']:g}\n"
+                f"Supertrend: ATR({DEFAULTS['supertrend_atr_period']}) "
+                f"× {DEFAULTS['supertrend_multiplier']:g}\n"
                 f"MA Cloud: {DEFAULTS['cloud_fast_period']}/{DEFAULTS['cloud_slow_period']} | "
                 f"RSI: {DEFAULTS['rsi_period']}\n"
                 f"WaveTrend: {DEFAULTS['wavetrend_channel']}/{DEFAULTS['wavetrend_average']} "
