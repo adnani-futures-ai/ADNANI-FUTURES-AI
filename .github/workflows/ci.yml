@@ -240,8 +240,8 @@ jobs:
           batch_size = int(scan.get("scanned_count", 0))
           if batch_size < 8 or batch_size > 12:
               raise SystemExit(f"Health check failed: unexpected rotating batch size {batch_size}")
-          if int(scan.get("universe_count", 0)) < 61 or int(scan.get("eligible_count", 0)) < 61:
-              raise SystemExit(f"Health check failed: selected/eligible KuCoin universe is too small: {scan}")
+          if int(scan.get("universe_count", 0)) < 100 or int(scan.get("eligible_count", 0)) < 100:
+              raise SystemExit(f"Health check failed: selected/eligible KuCoin universe is below the 100-contract minimum: {scan}")
 
           completed = datetime.fromisoformat(scan["completed_at"].replace("Z", "+00:00"))
           age_seconds = (datetime.now(timezone.utc) - completed).total_seconds()
