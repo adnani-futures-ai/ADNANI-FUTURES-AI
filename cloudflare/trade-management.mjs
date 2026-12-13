@@ -100,7 +100,9 @@ export function evaluateTradeManagement(state, candle, market = {}) {
   const trends = market.trends || {};
   const opposite = state.direction === "LONG" ? "BEARISH" : "BULLISH";
   const confirmedReversal = trends["1h"] === opposite && trends["15m"] === opposite;
-  const nearStop = Math.abs(close - state.currentStop) / state.risk <= 0.2;
+  const nearStop = state.direction === "LONG"
+    ? low >= state.currentStop && (low - state.currentStop) / state.risk <= 0.2
+    : high <= state.currentStop && (state.currentStop - high) / state.risk <= 0.2;
   if (state.hit.some(Boolean) && (confirmedReversal || nearStop)) {
     next.exitWarningActive = true;
     return {
