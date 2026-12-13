@@ -27,6 +27,7 @@ def test_smart_money_engine_returns_expected_components_and_defaults():
     result = analyze_smart_money(_candles())
     assert result["supertrend"]["direction"] in {"BULLISH", "BEARISH"}
     assert result["cloud"]["direction"] == "BULLISH"
+    assert result["volume"]["direction"] == "BULLISH"
     assert result["momentum"]["rsi_14"] is not None
     assert result["confluence"]["required_votes"] == 2
     assert result["calibration"] == "UNVALIDATED_INDICATOR_CONFLUENCE"
@@ -42,6 +43,7 @@ def test_smart_money_engine_returns_expected_components_and_defaults():
 def test_smart_money_engine_handles_bearish_market():
     result = analyze_smart_money(_candles(-1))
     assert result["cloud"]["direction"] == "BEARISH"
+    assert result["volume"]["direction"] == "BEARISH"
     assert result["momentum"]["direction"] == "BEARISH"
 
 
