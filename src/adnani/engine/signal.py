@@ -1,8 +1,20 @@
-from adnani.engine.risk import validate_levels
+from adnani.engine.risk import calculate_position_size, validate_levels
 from adnani.engine.structure import analyze_structure
 
 
-def build_signal(symbol: str, timeframe: str, candles: list[dict]) -> dict:
+def build_signal(
+    symbol: str,
+    timeframe: str,
+    candles: list[dict],
+    *,
+    account_equity: float | None = None,
+    risk_fraction: float = 0.01,
+    contract_multiplier: float = 1.0,
+    lot_size: float = 1.0,
+    max_leverage: float = 20.0,
+    max_contracts: float | None = None,
+    max_position_notional: float | None = None,
+) -> dict:
     if len(candles) < 60:
         return {"status": "REJECTED", "reason": "insufficient_history", "symbol": symbol}
 
@@ -51,7 +63,7 @@ def build_signal(symbol: str, timeframe: str, candles: list[dict]) -> dict:
     if not valid:
         return {"status": "REJECTED", "reason": reason, "symbol": symbol}
 
-    return {
+    result = {
         "status": "CANDIDATE_NOT_LIVE",
         "symbol": symbol,
         "timeframe": timeframe,
@@ -73,3 +85,34 @@ def build_signal(symbol: str, timeframe: str, candles: list[dict]) -> dict:
             "funding/order-flow filters and out-of-sample validation are still required."
         ),
     }
+
+    # Sizing is opt-in because a caller must supply actual equity and the
+    # exchange's current contract specifications. No order is ever submitted.
+    if account_equity is not None:
+        try:
+            sizing = calculate_position_size(
+                equity=account_equity,
+                entry=entry,
+                stop=stop,
+                side=side,
+                risk_fraction=risk_fraction,
+                contract_multiplier=contract_multiplier,
+                lot_size=lot_size,
+                max_leverage=max_leverage,
+                max_contracts=max_contracts,
+                max_position_notional=max_position_notional,
+            )
+        except ValueError as exc:
+            return {
+                "status": "REJECTED",
+                "reason": "invalid_position_sizing_inputs",
+                "detail": str(exc),
+                "symbol": symbol,
+            }
+        result["position_sizing"] = sizing
+        if sizing["status"] != "SIZED":
+            result["status"] = "REJECTED"
+            result["reason"] = sizing["reason"]
+            return result
+
+    return result

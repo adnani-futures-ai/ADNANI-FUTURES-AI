@@ -12,13 +12,14 @@ This document is the release checklist for the KuCoin-only rebuild. A green CI r
 - Latest owner-provided Telegram test: `/start`, `/status`, `/scan`, `/watchlist` and `/history` returned responses; scan/history showed ten symbols and completed runs.
 - Telegram settings: `TELEGRAM_BOT_TOKEN` Secret, `WEBHOOK_SECRET` Secret, `PUBLIC_BASE_URL` and numeric `ADMIN_TELEGRAM_IDS` are configured on staging. Secret values are not readable and must never be copied into chat or GitHub.
 - Current scan outcome: no candidates passed the WATCH filters. This is a valid no-signal result, not evidence of a malfunction.
-- Strategy validation: `NOT_VALIDATED`; current rolling out-of-sample sample produced zero baseline trades.
+- Strategy validation: `NOT_VALIDATED`; latest 32-day XBTUSDTM rolling out-of-sample run after higher-timeframe warmup correction produced 13 baseline trades across three folds (6, 4 and 3 trades), with only 1 profitable fold. The validation window has now been expanded to 80 days and eight chronological folds; the updated run is pending. Fold profit factors were 0.90, 1.28 and 0.00; the first and third folds had negative expectancy. The 100-trade minimum is not met; confidence intervals were withheld.
 - Live trading: DISABLED; no exchange trading credentials or order execution.
 
 ## Mandatory release gates
 
 ### A. Source and CI
 - [ ] Review the complete PR diff and branch protection settings.
+- [ ] Enable protection on `main` and require the CI checks; GitHub currently reports branch protection disabled and no required status checks.
 - [ ] Require all CI jobs to pass on the exact merge commit.
 - [ ] Confirm dependency and secret scanning; no credentials in repository history.
 - [ ] Confirm no legacy Toobit production resource is modified.
@@ -68,6 +69,9 @@ Do not weaken signal filters to force trades or present an unvalidated strategy 
 - Deployed the corrected Worker while preserving D1, bindings, observability settings and the five-minute Cron.
 - CI external health and unauthenticated webhook rejection checks passed.
 - Owner subsequently confirmed Telegram command responses for `/start`, `/status`, `/scan`, `/watchlist` and `/history`.
+- Added migration `0013_membership_approval_idempotency.sql` and guarded Telegram membership approval/rejection callbacks against duplicate decisions. CI now exercises duplicate approval attempts and verifies that only one active subscription is created. The clean-migration and application test jobs passed; staging migration deployment is still pending.
+- Latest walk-forward research after the higher-timeframe warmup correction completed successfully as a CI job but correctly returned `NOT_VALIDATED`: only 13 baseline out-of-sample trades across three folds, with just one profitable fold. The research window is now expanded to 80 days and eight chronological folds to sample more market regimes; re-validation is pending. CI success does not override the research verdict.
+- Walk-forward history coverage was corrected to include 30 completed 4-hour candles before the earliest out-of-sample fold; regression tests were added and passed. Re-validation on commit `dfedb5b7e9fdf86c48c91548e487fd796afa62b4` completed with all CI jobs green, but the research verdict remains `NOT_VALIDATED` at 13 baseline out-of-sample trades and only one profitable fold.
 
 ## Current release decision
 

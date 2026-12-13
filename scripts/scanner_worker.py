@@ -2,6 +2,7 @@ import asyncio
 
 from adnani.config import settings
 from adnani.database import Database
+from adnani.services.paper_monitor import PaperTradeMonitor
 from adnani.services.scanner import MarketScanner
 from adnani.services.telegram import TelegramControlPlane
 
@@ -39,6 +40,7 @@ async def run_scanner_worker() -> None:
     database = Database()
     database.initialize()
     scanner = MarketScanner()
+    paper_monitor = PaperTradeMonitor(database=database, provider=scanner.provider)
     bot = TelegramControlPlane(database=database, scanner=scanner)
     print("ADNANI scheduled scanner started.")
 
@@ -60,6 +62,17 @@ async def run_scanner_worker() -> None:
             }
 
         scan_id = database.save_scan_run(result)
+        try:
+            paper_result = await paper_monitor.run_once(limit=100)
+            print(
+                f"Paper monitor: entry_touches={paper_result['paper_entry_touches']} | "
+                f"resolved={paper_result['paper_take_or_stop_outcomes']} | "
+                f"ambiguous={paper_result['ambiguous_outcomes']} | "
+                f"unavailable={len(paper_result['unavailable'])} | orders=0"
+            )
+        except Exception as exc:
+            # Monitoring is isolated from scanning and Telegram notifications.
+            print(f"Paper monitor cycle failed: {type(exc).__name__}")
         notified_watch = database.get_scanner_notification_state()
         current_watch = _watch_map(result)
         changes = _watchlist_changes(notified_watch, result)

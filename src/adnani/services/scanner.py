@@ -1,6 +1,7 @@
 import asyncio
 import math
 
+from adnani.engine.signal import build_signal
 from adnani.engine.structure import analyze_structure
 from adnani.services.kucoin import KuCoinPublicMarketData
 
@@ -9,7 +10,7 @@ TIMEFRAME_MS = {"4h": 14_400_000, "1h": 3_600_000, "15m": 900_000}
 
 
 class MarketScanner:
-    """Bounded multi-timeframe price-structure watchlist scanner; no trade execution."""
+    """Bounded multi-timeframe KuCoin scanner; emits research candidates only."""
 
     def __init__(
         self,
@@ -71,18 +72,19 @@ class MarketScanner:
             ]
             return {"symbol": symbol, "status": "DATA_UNAVAILABLE", "errors": errors}
 
+        candles_by_tf = dict(zip(TIMEFRAMES, results))
         analyses = {
-            timeframe: self._trend(candles)
-            for timeframe, candles in zip(TIMEFRAMES, results)
+            timeframe: self._trend(candles_by_tf[timeframe])
+            for timeframe in TIMEFRAMES
         }
         trends = {timeframe: item["trend"] for timeframe, item in analyses.items()}
         last_prices = {timeframe: item["close"] for timeframe, item in analyses.items()}
         aligned = set(trends.values())
-        candidate = next(iter(aligned)) if len(aligned) == 1 else "MIXED"
-        if candidate not in ("BULLISH", "BEARISH"):
+        aligned_trend = next(iter(aligned)) if len(aligned) == 1 else "MIXED"
+        if aligned_trend not in ("BULLISH", "BEARISH"):
             status = "NO_CONFLUENCE"
         else:
-            status = "WATCH_LONG" if candidate == "BULLISH" else "WATCH_SHORT"
+            status = "WATCH_LONG" if aligned_trend == "BULLISH" else "WATCH_SHORT"
 
         structure = {
             timeframe: {
@@ -95,6 +97,21 @@ class MarketScanner:
             }
             for timeframe, item in analyses.items()
         }
+
+        research_candidate = None
+        candidate_reason = "higher_timeframe_confluence_not_confirmed"
+        if aligned_trend in ("BULLISH", "BEARISH"):
+            candidate = build_signal(symbol, "15m", candles_by_tf["15m"])
+            if candidate.get("status") == "CANDIDATE_NOT_LIVE":
+                expected_side = "LONG" if aligned_trend == "BULLISH" else "SHORT"
+                if candidate.get("side") == expected_side:
+                    research_candidate = candidate
+                    candidate_reason = None
+                else:
+                    candidate_reason = "15m_signal_conflicts_with_higher_timeframes"
+            else:
+                candidate_reason = candidate.get("reason", candidate.get("status", "not_confirmed"))
+
         return {
             "symbol": symbol,
             "status": status,
@@ -103,8 +120,11 @@ class MarketScanner:
             "last_price_15m": last_prices["15m"],
             "turnover_24h": self._turnover(contract),
             "aligned_timeframes": 3 if status.startswith("WATCH_") else 0,
+            "research_candidate": research_candidate,
+            "candidate_reason": candidate_reason,
             "note": (
-                "Price-structure watchlist only; no entry, stop or target is generated."
+                "A research candidate is not a validated strategy signal or a trade instruction. "
+                "No order is placed."
             ),
         }
 
@@ -113,10 +133,7 @@ class MarketScanner:
             raise ValueError("Scan limit must be between 1 and 50")
         contracts = await self.provider.active_contracts()
         ranked = sorted(
-            (
-                contract for contract in contracts
-                if self._turnover(contract) > 0
-            ),
+            (contract for contract in contracts if self._turnover(contract) > 0),
             key=self._turnover,
             reverse=True,
         )[:limit]
@@ -127,6 +144,7 @@ class MarketScanner:
                 "scanned": 0,
                 "watchlist": [],
                 "unavailable": [],
+                "research_candidate_count": 0,
             }
 
         results = await asyncio.gather(
@@ -148,10 +166,14 @@ class MarketScanner:
 
         watchlist.sort(
             key=lambda item: (
+                item.get("research_candidate") is not None,
                 item["status"].startswith("WATCH_"),
                 item["turnover_24h"],
             ),
             reverse=True,
+        )
+        candidate_count = sum(
+            item.get("research_candidate") is not None for item in watchlist
         )
         return {
             "status": "COMPLETED_WITH_GAPS" if unavailable else "COMPLETED",
@@ -159,8 +181,9 @@ class MarketScanner:
             "scanned": len(ranked),
             "watchlist": watchlist,
             "unavailable": unavailable,
+            "research_candidate_count": candidate_count,
             "warning": (
-                "Price-structure watchlist only. No entry, stop-loss, take-profit "
-                "or win probability is produced."
+                "Research candidates are experimental and NOT validated for live trading. "
+                "No win probability is calculated and no exchange order is submitted."
             ),
         }

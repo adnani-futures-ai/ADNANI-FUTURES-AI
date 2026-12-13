@@ -4,7 +4,8 @@ on:
   push:
     branches: ["main", "rebuild/**", "feature/**"]
   pull_request:
-    branches: ["main", "rebuild/**"]
+    branches: ["main", "rebuild/**", "feature/**"]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -56,24 +57,118 @@ jobs:
           for path in sorted(Path("cloudflare/migrations").glob("*.sql")):
               db.executescript(path.read_text(encoding="utf-8"))
               print(f"Applied {path}")
-          expected = {"bot_users", "subscription_plans", "membership_requests", "user_subscriptions", "admin_broadcasts", "broadcast_deliveries", "admin_audit_log", "telegram_ui_state", "signal_events", "scan_runs", "scan_locks", "scan_cursor"}
+          expected = {"bot_users", "subscription_plans", "membership_requests", "user_subscriptions", "admin_broadcasts", "broadcast_deliveries", "admin_audit_log", "telegram_ui_state", "signal_events", "scan_runs", "scan_locks", "scan_cursor", "news_risk_state", "news_risk_cache", "ops_alert_state", "signal_event_audit"}
           actual = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
           missing = expected - actual
           if missing:
               raise SystemExit(f"Missing migration tables: {sorted(missing)}")
+          membership_columns = {row[1] for row in db.execute("PRAGMA table_info(membership_requests)")}
+          if "decision_token" not in membership_columns:
+              raise SystemExit("Membership approval idempotency column missing")
+
+          # Reproduce two admins approving the same request concurrently/sequentially.
+          db.execute(
+              "INSERT INTO bot_users (telegram_user_id,chat_id,status,joined_at,updated_at) VALUES (?,?,?,?,?)",
+              ("ci-user", "ci-chat", "PENDING", "2026-12-13T00:00:00Z", "2026-12-13T00:00:00Z"),
+          )
+          plan_id = db.execute("SELECT id FROM subscription_plans WHERE code='BASIC'").fetchone()[0]
+          db.execute(
+              "INSERT INTO membership_requests (telegram_user_id,plan_id,status,requested_at) VALUES (?,?,?,?)",
+              ("ci-user", plan_id, "PENDING", "2026-12-13T00:00:00Z"),
+          )
+          request_id = db.execute("SELECT last_insert_rowid()").fetchone()[0]
+          db.commit()
+
+          def approve_once(token, admin):
+              db.execute("BEGIN")
+              cursor = db.execute(
+                  "UPDATE membership_requests SET status='APPROVED',decided_at=?,decided_by=?,decision_token=? WHERE id=? AND status='PENDING'",
+                  ("2026-12-13T00:01:00Z", admin, token, request_id),
+              )
+              db.execute(
+                  "UPDATE bot_users SET status='ACTIVE',updated_at=? WHERE telegram_user_id=? AND EXISTS (SELECT 1 FROM membership_requests WHERE id=? AND status='APPROVED' AND decision_token=?)",
+                  ("2026-12-13T00:01:00Z", "ci-user", request_id, token),
+              )
+              db.execute(
+                  "UPDATE user_subscriptions SET status='CANCELLED' WHERE telegram_user_id=? AND status='ACTIVE' AND EXISTS (SELECT 1 FROM membership_requests WHERE id=? AND status='APPROVED' AND decision_token=?)",
+                  ("ci-user", request_id, token),
+              )
+              db.execute(
+                  "INSERT INTO user_subscriptions (telegram_user_id,plan_id,status,starts_at,expires_at,price_minor_at_purchase,currency_at_purchase,approved_by,created_at) SELECT ?,?,'ACTIVE',?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM membership_requests WHERE id=? AND status='APPROVED' AND decision_token=?)",
+                  ("ci-user", plan_id, "2026-12-13T00:01:00Z", "2027-01-12T00:01:00Z", 0, "USD", admin, "2026-12-13T00:01:00Z", request_id, token),
+              )
+              db.commit()
+              return cursor.rowcount
+
+          if approve_once("decision-a", "admin-a") != 1:
+              raise SystemExit("First membership approval did not claim the pending request")
+          if approve_once("decision-b", "admin-b") != 0:
+              raise SystemExit("Duplicate membership approval unexpectedly claimed the request")
+          active_subscriptions = db.execute(
+              "SELECT COUNT(*) FROM user_subscriptions WHERE telegram_user_id='ci-user' AND status='ACTIVE'"
+          ).fetchone()[0]
+          if active_subscriptions != 1:
+              raise SystemExit(f"Duplicate approval created {active_subscriptions} active subscriptions")
+          audit_columns = {row[1] for row in db.execute("PRAGMA table_info(signal_event_audit)")}
+          required_audit_columns = {"signal_id", "event_type", "status_before", "status_after", "occurred_at", "source_scan_id", "entry_price_snapshot", "stop_loss_snapshot", "take_profit_snapshot", "reason", "evidence_json"}
+          if not required_audit_columns.issubset(audit_columns):
+              raise SystemExit(f"Signal audit columns missing: {sorted(required_audit_columns - audit_columns)}")
+
+          # Exercise the append-only lifecycle evidence path on the migrated schema.
+          stamp = "2026-12-13T00:00:00Z"
+          db.execute(
+              "INSERT INTO signal_events (symbol,direction,status,entry_price,stop_loss,take_profit_1,reason,strategy_version,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+              ("TESTUSDTM", "LONG", "PENDING", 101.0, 99.0, 105.0, "test signal", "ci-test", stamp, stamp),
+          )
+          signal_id = db.execute("SELECT last_insert_rowid()").fetchone()[0]
+          db.execute(
+              "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,reason,evidence_json) SELECT id,'SIGNAL_PUBLISHED',NULL,status,?,?,?,?,?,?,? FROM signal_events WHERE symbol=? AND direction=? AND status='PENDING' AND created_at=? ORDER BY id DESC LIMIT 1",
+              (stamp, 1, 101.0, 99.0, 105.0, "published", "{}", "TESTUSDTM", "LONG", stamp),
+          )
+          db.execute("UPDATE signal_events SET status='STARTED',started_at=?,updated_at=? WHERE id=?", (stamp, stamp, signal_id))
+          db.execute(
+              "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,observed_high,observed_low,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,reason,evidence_json) SELECT id,'ENTRY_TRIGGERED','PENDING',status,?,?,?,?,?,?,?,?,? FROM signal_events WHERE id=? AND status='STARTED'",
+              (stamp, 2, 102.0, 100.0, 101.0, 99.0, 105.0, "entry_trigger_touched", "{}", signal_id),
+          )
+          db.execute("UPDATE signal_events SET status='FINISHED',outcome='SUCCESS',exit_price=105,realized_r=2,reason='take_profit',finished_at=?,updated_at=? WHERE id=?", (stamp, stamp, signal_id))
+          db.execute(
+              "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,observed_high,observed_low,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,exit_price,realized_r,outcome,reason,evidence_json) SELECT id,'EXITED',?,status,?,?,?,?,?,?,?,?,?,?,?,? FROM signal_events WHERE id=? AND status='FINISHED'",
+              ("STARTED", stamp, 3, 105.0, 100.0, 101.0, 99.0, 105.0, 105.0, 2.0, "SUCCESS", "take_profit", "{}", signal_id),
+          )
+          audit_events = db.execute("SELECT COUNT(*) FROM signal_event_audit WHERE signal_id=?", (signal_id,)).fetchone()[0]
+          if audit_events != 3:
+              raise SystemExit(f"Expected 3 lifecycle audit events, found {audit_events}")
+          try:
+              db.execute("UPDATE signal_events SET entry_price=102 WHERE id=?", (signal_id,))
+              raise SystemExit("Published signal entry price was unexpectedly mutable")
+          except sqlite3.IntegrityError:
+              pass
+          try:
+              db.execute("UPDATE signal_event_audit SET reason='tampered' WHERE signal_id=?", (signal_id,))
+              raise SystemExit("Signal lifecycle audit was unexpectedly mutable")
+          except sqlite3.IntegrityError:
+              pass
           signal_columns = {row[1] for row in db.execute("PRAGMA table_info(signal_events)")}
           if "leverage" not in signal_columns:
               raise SystemExit("Signal leverage snapshot column missing")
+          required_signal_columns = {"quality_score", "quality_json", "market_regime", "independent_vote", "correlation_risk", "max_correlation", "correlated_symbol"}
+          if not required_signal_columns.issubset(signal_columns):
+              raise SystemExit(f"Signal quality columns missing: {sorted(required_signal_columns - signal_columns)}")
+          scan_columns = {row[1] for row in db.execute("PRAGMA table_info(scan_items)")}
+          required_scan_columns = {"quality_score", "quality_json", "market_regime", "independent_vote", "false_breakout", "spread_pct", "correlation_risk", "max_correlation", "correlated_symbol"}
+          if not required_scan_columns.issubset(scan_columns):
+              raise SystemExit(f"Quantitative scan columns missing: {sorted(required_scan_columns - scan_columns)}")
           plans = {row[0]: json.loads(row[1]) for row in db.execute("SELECT code, features_json FROM subscription_plans")}
           if "signals" not in plans.get("PRO", []) or "signals" not in plans.get("VIP", []):
               raise SystemExit("Signal dashboard entitlement missing from PRO/VIP plans")
           print("All D1 migrations applied successfully to clean SQLite database")
           PY
       - name: Test isolated Cloudflare Worker runtime
-        run: node --test cloudflare/worker.test.mjs
+        run: node --test cloudflare/worker.test.mjs cloudflare/quant-engine.test.mjs
 
   live_kucoin_public:
     name: Live KuCoin public API verification
+    if: (github.event_name == 'pull_request' && github.event.pull_request.draft == false) || github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
     timeout-minutes: 8
     steps:

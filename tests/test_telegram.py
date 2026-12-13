@@ -324,3 +324,65 @@ async def test_subscriber_cannot_change_scan_settings(tmp_path):
     })
     assert db.get_runtime_setting("scan_interval_seconds", 300) == 300
     assert "مخصوص مدیر" in bot.send_message.await_args.args[1]
+
+
+@pytest.mark.asyncio
+async def test_subscriber_can_view_research_candidates_from_latest_scan(tmp_path):
+    db = Database(tmp_path / "signals.sqlite3")
+    db.initialize()
+    db.set_user_access(123, 999, active=True, subscribed=True)
+    db.save_scan_run({
+        "status": "COMPLETED",
+        "scanned": 1,
+        "research_candidate_count": 1,
+        "watchlist": [{
+            "symbol": "XBTUSDTM",
+            "status": "WATCH_LONG",
+            "research_candidate": {
+                "status": "CANDIDATE_NOT_LIVE",
+                "symbol": "XBTUSDTM",
+                "timeframe": "15m",
+                "side": "LONG",
+                "entry": 100.0,
+                "stop_loss": 95.0,
+                "take_profit": 109.0,
+                "risk_reward": 1.8,
+                "trigger": "BULLISH_BOS",
+            },
+        }],
+        "unavailable": [],
+    })
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
+    bot.send_message = AsyncMock()
+    await bot.handle_update({
+        "message": {"from": {"id": 999}, "chat": {"id": 999}, "text": "/signals"}
+    })
+    reply = bot.send_message.await_args.args[1]
+    assert "نامزدهای تحقیقاتی" in reply
+    assert "XBTUSDTM" in reply
+    assert "Enter: 100.0" in reply
+    assert "Stop: 95.0" in reply
+    assert "Take: 109.0" in reply
+    assert "تأییدنشده" in reply
+
+
+@pytest.mark.asyncio
+async def test_subscriber_can_view_paper_performance_without_admin_access(tmp_path):
+    db = Database(tmp_path / "paper-performance-telegram.sqlite3")
+    db.initialize()
+    db.set_user_access(123, 999, active=True, subscribed=True)
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
+    bot.send_message = AsyncMock()
+
+    await bot.handle_update({
+        "message": {
+            "from": {"id": 999},
+            "chat": {"id": 999},
+            "text": "/performance",
+        }
+    })
+
+    reply = bot.send_message.await_args.args[1]
+    assert "عملکرد معاملات فرضی" in reply
+    assert "هنوز داده کافی نیست" in reply
+    assert "سود دلاری نیست" in reply

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { analyzeStructure, buildSignalSetup, enqueueManualScan, evaluateSignalTransition, selectContractBatch, selectContracts, validateCandleFreshness } from "./worker.mjs";
+import worker, { analyzeStructure, buildSignalSetup, enqueueManualScan, evaluateSignalTransition, formatSignalNotification, selectContractBatch, selectContracts, shouldNotifyOperationalAlert, validateCandleFreshness } from "./worker.mjs";
 
 function series(direction = "up") {
   const out = [];
@@ -227,4 +227,35 @@ test("Telegram diagnostics never disclose secrets and fail closed without creden
   const response=await worker.fetch(new Request("https://example.test/telegram-health"),{}, {waitUntil(){}});
   assert.equal(response.status,503);
   assert.deepEqual(await response.json(),{ok:false,telegramApi:"unavailable"});
+});
+
+test("signal notification shows fixed levels and decision evidence without calling quality a win probability", () => {
+  const message = formatSignalNotification({
+    kind: "ISSUED",
+    signal: {
+      symbol: "BTCUSDTM", direction: "LONG", entry_price: 100, stop_loss: 98,
+      take_profit_1: 104, leverage: 3, quality_score: 82,
+      quality_json: JSON.stringify({ reasons: ["حجم نسبی پایین‌تر از حد مطلوب است"] }),
+      market_regime: "TRENDING", independent_vote: "LONG", correlation_risk: "LOW",
+    },
+  });
+  assert.equal(message.split(String.fromCharCode(10))[0], "📣 سیگنال جدید ADNANI FUTURES | KuCoin");
+  assert.equal(message.split(String.fromCharCode(10))[1], "🟢 ▲ LONG");
+  assert.ok(message.includes("Enter: 100"));
+  assert.ok(message.includes("Stop: 98"));
+  assert.ok(message.includes("Take: 104"));
+  assert.ok(message.includes("امتیاز کیفیت: 82/100 (احتمال برد نیست)"));
+  assert.ok(message.includes("رأی موتور مستقل: LONG"));
+  assert.ok(message.includes("ملاحظات کیفیت: حجم نسبی پایین‌تر از حد مطلوب است"));
+  assert.ok(!message.includes("احتمال موفقیت: 82%"));
+  const short = formatSignalNotification({ kind: "ISSUED", signal: { symbol: "ETHUSDTM", direction: "SHORT", entry_price: 50, stop_loss: 52, take_profit_1: 46 } });
+  assert.ok(short.startsWith("📣 سیگنال جدید ADNANI FUTURES | KuCoin" + String.fromCharCode(10) + "🔴 ▼ SHORT"));
+});
+
+test("operational alert cooldown deduplicates repeated failures and allows recovery notification",()=>{
+  const now=1_800_000_000_000;
+  assert.equal(shouldNotifyOperationalAlert(null,now),true);
+  assert.equal(shouldNotifyOperationalAlert({active:1,last_notified_at:new Date(now-60_000).toISOString()},now),false);
+  assert.equal(shouldNotifyOperationalAlert({active:1,last_notified_at:new Date(now-16*60_000).toISOString()},now),true);
+  assert.equal(shouldNotifyOperationalAlert({active:0,last_notified_at:new Date(now).toISOString()},now),true);
 });

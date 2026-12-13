@@ -52,10 +52,10 @@ This read-only script checks active contracts, 15M/1H/4H candles, mark price, cu
 - Polling mode: long polling with `getUpdates`; no public HTTPS hostname is required.
 - Choose exactly one mode. Telegram does not permit webhook and polling to run simultaneously.
 - Numeric admin allowlist is configured in `ADMIN_TELEGRAM_IDS`.
-- Commands: `/start`, `/help`, `/status`, `/signals`, `/scan`, `/users`, `/adduser ID`, `/removeuser ID`, `/subscribe ID DAYS`, `/unsubscribe ID`, `/mysub`, `/history`, `/backtest SYMBOL`, `/backtests`, `/verify SYMBOL`, `/setscaninterval SECONDS`, `/setscanlimit COUNT`, `/settings`.
+- Commands: `/start`, `/help`, `/status`, `/signals`, `/scan`, `/users`, `/adduser ID`, `/removeuser ID`, `/subscribe ID DAYS`, `/unsubscribe ID`, `/mysub`, `/history`, `/performance`, `/backtest SYMBOL`, `/backtests`, `/verify SYMBOL`, `/setscaninterval SECONDS`, `/setscanlimit COUNT`, `/settings`.
 - Unknown users are recorded inactive. Administrators explicitly activate accounts and subscriptions.
 - Subscriptions default to 30 days and can be set from 1 to 3650 days; expired subscriptions are denied automatically.
-- SQLite stores user records, admin audit events, complete scan-run payloads, notification state, runtime scan settings and backtest summaries. Telegram provides 10-run scan and backtest history views. Telegram update IDs are deduplicated; failed updates can be retried.
+- SQLite stores user records, admin audit events, complete scan-run payloads, notification state, runtime scan settings, backtest summaries and a deduplicated research-candidate ledger. Candidate direction, entry, stop, target, timeframe and trigger are immutable after insertion; candidate events are append-only. `/signals` reads the ledger (latest 10), not a mutable latest-scan snapshot. Each candidate starts as `CANDIDATE_NOT_LIVE`. The SQLite API can record a paper entry touch from a mark-price observation and evaluate subsequent completed 15m OHLC candles: a single target or stop touch is recorded, while a candle touching both is conservatively marked `PAPER_AMBIGUOUS`. When the existing `scanner-worker` Compose profile is running, it invokes the read-only paper monitor once after each scan cycle. Entry checks use the KuCoin mark price; outcome checks use completed candles after the recorded entry observation. The monitor is not active when that worker profile is stopped. Telegram update IDs are deduplicated; failed updates can be retried.
 - Administrators can change scan interval (60–3600 seconds) and scan universe size (1–50 symbols) through Telegram. Changes are persistent and the scanner worker reads them on its next cycle.
 
 ## Android / Termux setup
@@ -131,6 +131,9 @@ Run:
 python scripts/walk_forward_validation.py XBTUSDTM
 ```
 This runs three chronological out-of-sample folds, using 60 earlier candles only as warmup, and compares 12 combinations of symmetric pivot confirmation windows (1–4 bars) and reward/risk targets (1.5R, 1.8R, 2.1R). A result below 100 baseline OOS trades or with fewer than two profitable folds is marked `NOT_VALIDATED`. This is a short recent-data screen, not a multi-year or independent validation. It does not tune parameters on the test folds.
+
+## Paper-monitor fairness and performance
+The scanner worker runs the read-only paper monitor after each scan. Open candidates are fairly rotated between batches using an additive SQLite `last_checked_at` field, including candidates whose public market-data request temporarily fails. Telegram `/performance` reports only resolved paper outcomes, win rate, Profit Factor, net/average R and maximum drawdown in R. Ambiguous outcomes are shown separately and excluded from win-rate calculations. R metrics exclude fees, funding and slippage and are not USDT PnL. No exchange orders are submitted.
 
 ## SQLite backup and recovery
 Create a consistent online SQLite backup:

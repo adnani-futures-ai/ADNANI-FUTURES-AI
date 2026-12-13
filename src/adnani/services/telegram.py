@@ -67,6 +67,7 @@ class TelegramControlPlane:
                 ],
                 [
                     {"text": "📈 سیگنال‌ها", "callback_data": "signals"},
+                    {"text": "📊 عملکرد فرضی", "callback_data": "performance"},
                     {"text": "👥 کاربران", "callback_data": "users"},
                 ],
                 [
@@ -87,6 +88,7 @@ class TelegramControlPlane:
         return {
             "inline_keyboard": [
                 [{"text": "📈 مشاهده سیگنال‌ها", "callback_data": "signals"}],
+                [{"text": "📊 عملکرد معاملات فرضی", "callback_data": "performance"}],
                 [{"text": "📊 وضعیت سامانه", "callback_data": "status"}],
             ]
         }
@@ -94,10 +96,16 @@ class TelegramControlPlane:
     @staticmethod
     def _menu_text() -> str:
         return (
-            "🤖 پنل مدیریت ADNANI FUTURES AI\n"
-            "صرافی: KuCoin Classic Futures (USDT-M)\n"
-            "حالت: فقط تحلیل و سیگنال، بدون اجرای سفارش\n\n"
-            "از دکمه‌های زیر برای مدیریت سامانه استفاده کنید."
+            "🧠 به ADNANI FUTURES AI خوش آمدید\n"
+            "سامانه تحلیل هوشمند بازار با مدیریت گروه تخصصی مهندس عدنانی\n\n"
+            "🤖 موتور تحلیل هوشمند، داده‌های عمومی KuCoin Classic Futures (USDT-M) را "
+            "با الگوریتم‌های ساختار قیمت بررسی می‌کند.\n"
+            "📊 تحلیل چندتایم‌فریمی: 4H، 1H و 15M\n"
+            "🔎 بررسی روند، شکست ساختار بازار (BOS) و نشانه‌های احتمالی جمع‌آوری نقدینگی\n"
+            "🎯 رتبه‌بندی قراردادها و ثبت نامزدهای تحقیقاتی برای ارزیابی\n\n"
+            "⚠️ خروجی‌ها تحلیلی و پژوهشی‌اند، نه پیش‌بینی قطعی یا تضمین سود. "
+            "این ربات سفارش واقعی ثبت نمی‌کند و دارایی شما را جابه‌جا نمی‌کند.\n\n"
+            "برای شروع، از دکمه‌های زیر استفاده کنید."
         )
 
     @staticmethod
@@ -184,6 +192,7 @@ class TelegramControlPlane:
             "/users": "users", "/adduser": "adduser", "/removeuser": "removeuser",
             "/subscribe": "subscribe", "/unsubscribe": "unsubscribe",
             "/mysub": "mysub", "/history": "history",
+            "/performance": "performance",
             "/backtest": "backtest", "/backtests": "backtests", "/verify": "verify",
             "/setscaninterval": "setscaninterval", "/setscanlimit": "setscanlimit",
         }
@@ -203,10 +212,15 @@ class TelegramControlPlane:
                 self._menu_text()
                 if is_admin
                 else (
-                    "🤖 پنل کاربری ADNANI FUTURES AI\n"
-                    "صرافی: KuCoin Classic Futures (USDT-M)\n"
-                    "دسترسی: مشاهده وضعیت و سیگنال‌های تأییدشده\n"
-                    "اجرای سفارش: غیرفعال"
+                    "🧠 به ADNANI FUTURES AI خوش آمدید\n"
+                    "سامانه تحلیل هوشمند بازار با مدیریت گروه تخصصی مهندس عدنانی\n\n"
+                    "🤖 موتور تحلیل هوشمند با الگوریتم‌های ساختار قیمت، بازار KuCoin Classic Futures (USDT-M) را بررسی می‌کند.\n"
+                    "📊 تحلیل چندتایم‌فریمی: 4H، 1H و 15M\n"
+                    "🔎 بررسی روند، شکست ساختار بازار (BOS) و نشانه‌های احتمالی جمع‌آوری نقدینگی\n"
+                    "🎯 شناسایی و ثبت نامزدهای تحقیقاتی برای ارزیابی عملکرد\n\n"
+                    "⚠️ خروجی‌ها آزمایشی و تحلیلی‌اند و تضمین سود یا پیش‌بینی قطعی نیستند. "
+                    "هیچ سفارش واقعی ثبت نمی‌شود.\n"
+                    "از دکمه‌های زیر برای مشاهده سیگنال‌ها و گزارش‌ها استفاده کنید."
                 )
             )
             await self.send_message(chat_id, menu_text, markup)
@@ -220,14 +234,15 @@ class TelegramControlPlane:
                     "/subscribe ID DAYS | /unsubscribe ID\n"
                     "/backtest XBTUSDTM | /backtests | /verify XBTUSDTM\n"
                     "/setscaninterval 300 | /setscanlimit 15\n"
-                    "/status | /settings"
+                    "/status | /settings | /performance"
                 )
             else:
                 help_text = (
                     "راهنمای کاربر:\n"
-                    "/signals مشاهده وضعیت انتشار سیگنال\n"
+                    "/signals مشاهده نامزدهای تحقیقاتی آزمایشی\n"
                     "/mysub بررسی اشتراک\n"
-                    "/status وضعیت سامانه"
+                    "/status وضعیت سامانه\n"
+                    "/performance گزارش معاملات فرضی بر اساس R"
                 )
             await self.send_message(chat_id, help_text, markup)
         elif action == "status":
@@ -277,11 +292,26 @@ class TelegramControlPlane:
                     f"4H:{trends.get('4h', '-')} 1H:{trends.get('1h', '-')} "
                     f"15m:{trends.get('15m', '-')}"
                 )
+                candidate = item.get("research_candidate")
+                if candidate:
+                    arrow = "🟢 ▲ LONG" if candidate["side"] == "LONG" else "🔴 ▼ SHORT"
+                    rows.extend([
+                        f"  {arrow} | نامزد تحقیقاتی 15m",
+                        f"  Enter: {candidate['entry']}",
+                        f"  Stop: {candidate['stop_loss']}",
+                        f"  Take: {candidate['take_profit']}",
+                        "  وضعیت: آزمایشی، تأییدنشده و بدون اجرای سفارش",
+                    ])
             if result["unavailable"]:
                 rows.append(f"داده ناقص/ناموجود: {len(result['unavailable'])} نماد")
             if not result["watchlist"]:
                 rows.append("مورد واجد شرایطی در فهرست مراقبت پیدا نشد.")
-            rows.append("این خروجی سیگنال ورود نیست و Entry/TP/SL صادر نمی‌کند.")
+            rows.append(
+                f"نامزدهای تحقیقاتی: {result.get('research_candidate_count', 0)}"
+            )
+            rows.append(
+                "این نامزدها سیگنال معاملاتی تأییدشده نیستند؛ کیفیت/احتمال برد ادعا نمی‌شود."
+            )
             await self.send_message(chat_id, "\n".join(rows), self.admin_keyboard())
         elif action == "verify":
             parts = raw_text.split()
@@ -470,11 +500,91 @@ class TelegramControlPlane:
                 reply = f"✅ اشتراک شما فعال است. تاریخ پایان: {expiry_text}"
             await self.send_message(chat_id, reply, self.user_keyboard())
         elif action == "signals":
-            await self.send_message(
-                chat_id,
-                "📈 هنوز سیگنال زنده معتبر منتشر نمی‌شود. موتور فعلی آزمایشی است.",
-                markup,
+            candidates = self.database.get_recent_signal_candidates(10)
+            if not candidates:
+                latest = self.database.get_latest_scan()
+                if not latest:
+                    reply = "📈 هنوز اسکن ذخیره‌شده‌ای وجود ندارد. ابتدا مدیر باید /scan را اجرا کند."
+                else:
+                    reply = (
+                        f"📈 در آخرین اسکن #{latest['id']} نامزد تحقیقاتی واجد شرایطی پیدا نشد.\n"
+                        "فیلترها برای افزایش تعداد، تضعیف نمی‌شوند."
+                    )
+            else:
+                rows = [
+                    "📈 دفتر ثبت نامزدهای تحقیقاتی",
+                    "⚠️ آزمایشی و تأییدنشده؛ هیچ سفارش یا معامله واقعی اجرا نمی‌شود.",
+                    "قیمت‌های Enter/Stop/Take پس از ثبت قابل تغییر نیستند.",
+                ]
+                status_labels = {
+                    "CANDIDATE_NOT_LIVE": "در انتظار ورود",
+                    "PAPER_ENTRY_TOUCHED": "معامله فرضی فعال",
+                    "PAPER_TP_HIT": "هدف فرضی ثبت شد",
+                    "PAPER_SL_HIT": "حدضرر فرضی ثبت شد",
+                    "PAPER_AMBIGUOUS": "نتیجه مبهم، بدون امتیازدهی",
+                }
+                for candidate in candidates:
+                    arrow = "🟢 ▲ LONG" if candidate["side"] == "LONG" else "🔴 ▼ SHORT"
+                    status_text = status_labels.get(candidate["status"], candidate["status"])
+                    rows.extend([
+                        "",
+                        f"#{candidate['id']} | {arrow} | {candidate['symbol']} | "
+                        f"{candidate['timeframe']}",
+                        f"Enter: {candidate['entry']}",
+                        f"Stop: {candidate['stop_loss']}",
+                        f"Take: {candidate['take_profit']}",
+                        f"نسبت سود به ریسک هدف: {candidate['risk_reward']:.2f}",
+                        f"وضعیت: {status_text} | رویدادها: {candidate['event_count']}",
+                        f"محرک: {candidate['trigger']}",
+                    ])
+                reply = "\n".join(rows)
+            await self.send_message(chat_id, reply, markup)
+        elif action == "performance":
+            report = self.database.get_paper_performance()
+            win_rate = (
+                f"{report['win_rate_pct']:.1f}%"
+                if report["win_rate_pct"] is not None else "هنوز داده کافی نیست"
             )
+            profit_factor = (
+                f"{report['profit_factor']:.2f}"
+                if report["profit_factor"] is not None
+                else ("بدون زیان ثبت‌شده" if report["resolved"] else "هنوز داده کافی نیست")
+            )
+            average_r = (
+                f"{report['average_r']:+.2f}R"
+                if report["average_r"] is not None else "-"
+            )
+            lines = [
+                "📊 عملکرد معاملات فرضی ADNANI",
+                f"معاملات تعیین‌تکلیف‌شده: {report['resolved']}",
+                f"برد: {report['wins']} | باخت: {report['losses']}",
+                f"Win rate: {win_rate}",
+                f"Profit Factor: {profit_factor}",
+                f"خالص: {report['net_r']:+.2f}R | میانگین: {average_r}",
+                f"بیشترین افت سرمایه: {report['max_drawdown_r']:.2f}R",
+                f"نتایج مبهم و خارج از نرخ برد: {report['ambiguous']}",
+                f"در انتظار ورود: {report['pending_entry']} | فعال فرضی: {report['paper_open']}",
+                "",
+                "تفکیک نمادها:",
+            ]
+            if report["by_symbol"]:
+                for symbol, metrics in sorted(
+                    report["by_symbol"].items(),
+                    key=lambda item: item[1]["net_r"],
+                    reverse=True,
+                )[:8]:
+                    lines.append(
+                        f"{symbol}: {metrics['wins']}W/{metrics['losses']}L | "
+                        f"{metrics['net_r']:+.2f}R"
+                    )
+            else:
+                lines.append("هنوز معامله فرضی بسته‌شده‌ای ثبت نشده است.")
+            lines.extend([
+                "",
+                "⚠️ محاسبه بر پایه R و قبل از کارمزد، فاندینگ و لغزش قیمت است؛ سود دلاری نیست.",
+                "این آمار بک‌تست یا تضمین سودآوری محسوب نمی‌شود.",
+            ])
+            await self.send_message(chat_id, "\n".join(lines), markup)
         elif action in ("setscaninterval", "setscanlimit"):
             parts = raw_text.split()
             if len(parts) != 2:
