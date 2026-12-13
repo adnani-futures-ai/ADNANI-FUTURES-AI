@@ -292,7 +292,10 @@ def analyze_smart_money(
 
     cloud = (
         "BULLISH" if cloud_fast is not None and cloud_slow is not None and cloud_fast > cloud_slow
-        else "BEARISH" if cloud_fast is not None and cloud_slow is not None and cloud_fast < cloud_slow
+        else (
+            "BEARISH"
+            if cloud_fast is not None and cloud_slow is not None and cloud_fast < cloud_slow
+        )
         else "NEUTRAL"
     )
     ribbon = (
