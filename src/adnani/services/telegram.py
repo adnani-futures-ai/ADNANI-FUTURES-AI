@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 from adnani.config import settings
 from adnani.database import Database
+from adnani.engine.smart_money import DEFAULTS
 from adnani.routes.backtest import run_symbol_backtest
 from adnani.services.scanner import MarketScanner
 
@@ -292,6 +293,20 @@ class TelegramControlPlane:
                     f"4H:{trends.get('4h', '-')} 1H:{trends.get('1h', '-')} "
                     f"15m:{trends.get('15m', '-')}"
                 )
+                smart = item.get("smart_money", {})
+                if smart:
+                    summaries = []
+                    for timeframe in ("4h", "1h", "15m"):
+                        detail = smart.get(timeframe, {})
+                        confluence = detail.get("confluence", {})
+                        direction = confluence.get("direction", "UNAVAILABLE")
+                        votes = confluence.get("bullish_votes", 0) if direction == "BULLISH" else confluence.get("bearish_votes", 0)
+                        summaries.append(f"{timeframe}:{direction}({votes}/3)")
+                    rows.append("  Smart Money | " + " | ".join(summaries))
+                    rows.append(
+                        f"  هم‌جهتی Smart Money: "
+                        f"{item.get('smart_money_aligned_timeframes', 0)}/3"
+                    )
                 candidate = item.get("research_candidate")
                 if candidate:
                     arrow = "🟢 ▲ LONG" if candidate["side"] == "LONG" else "🔴 ▼ SHORT"
@@ -299,7 +314,10 @@ class TelegramControlPlane:
                         f"  {arrow} | نامزد تحقیقاتی 15m",
                         f"  Enter: {candidate['entry']}",
                         f"  Stop: {candidate['stop_loss']}",
-                        f"  Take: {candidate['take_profit']}",
+                        f"  TP1 (1R): {candidate.get('take_profit_1', '-')}",
+                        f"  TP2 (2R): {candidate.get('take_profit_2', '-')}",
+                        f"  TP3 (3R): {candidate.get('take_profit_3', '-')}",
+                        f"  هدف اصلی 1.8R: {candidate['take_profit']}",
                         "  وضعیت: آزمایشی، تأییدنشده و بدون اجرای سفارش",
                     ])
             if result["unavailable"]:
@@ -624,6 +642,14 @@ class TelegramControlPlane:
                 f"سقف اهرم بک‌تست: {settings.max_backtest_leverage:g}x\n"
                 f"حداکثر نماد در هر اسکن: {scan_limit}\n"
                 f"فاصله اسکن خودکار: {scan_interval} ثانیه\n"
+                f"Supertrend: ATR({DEFAULTS['supertrend_atr_period']}) × {DEFAULTS['supertrend_multiplier']:g}\n"
+                f"MA Cloud: {DEFAULTS['cloud_fast_period']}/{DEFAULTS['cloud_slow_period']} | "
+                f"RSI: {DEFAULTS['rsi_period']}\n"
+                f"WaveTrend: {DEFAULTS['wavetrend_channel']}/{DEFAULTS['wavetrend_average']} "
+                f"| سیگنال SMA({DEFAULTS['wavetrend_signal_smoothing']})\n"
+                f"تأیید حجم: {DEFAULTS['volume_multiplier']:g}× میانه ۱۰ کندل قبلی\n"
+                f"هم‌جهتی: {DEFAULTS['required_votes']}/3 مؤلفه (تشخیصی)\n"
+                "تایم‌فریم‌ها: 4H / 1H / 15M\n"
                 "تغییر اسکن: /setscaninterval 300 یا /setscanlimit 15\n"
                 "اجرای سفارش و تغییر لوریج وجود ندارد.",
                 markup,
