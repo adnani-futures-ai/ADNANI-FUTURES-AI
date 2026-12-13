@@ -135,3 +135,20 @@ async def test_scanner_does_not_create_candidate_when_higher_timeframes_disagree
     assert result["watchlist"][0]["research_candidate"] is None
     assert "smart_money" in result["watchlist"][0]
     assert result["research_candidate_count"] == 0
+
+
+
+@pytest.mark.asyncio
+async def test_smart_money_failure_does_not_break_structure_scan(monkeypatch):
+    def unavailable(_candles):
+        raise ValueError("indicator input unavailable")
+
+    monkeypatch.setattr("adnani.services.scanner.analyze_smart_money", unavailable)
+    result = await MarketScanner(provider=FakeProvider()).scan(limit=1)
+    item = result["watchlist"][0]
+    assert item["status"] == "WATCH_LONG"
+    assert item["smart_money_aligned_timeframes"] == 0
+    assert all(
+        item["smart_money"][timeframe]["calibration"] == "UNAVAILABLE"
+        for timeframe in ("4h", "1h", "15m")
+    )
