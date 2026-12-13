@@ -2,6 +2,7 @@ import asyncio
 import math
 
 from adnani.engine.structure import analyze_structure
+from adnani.engine.smart_money import analyze_smart_money
 from adnani.services.kucoin import KuCoinPublicMarketData
 
 TIMEFRAMES = ("4h", "1h", "15m")
@@ -72,11 +73,24 @@ class MarketScanner:
             return {"symbol": symbol, "status": "DATA_UNAVAILABLE", "errors": errors}
 
         analyses = {
-            timeframe: self._trend(candles)
+            timeframe: {
+                "structure": self._trend(candles),
+                "smart_money": analyze_smart_money(candles),
+            }
             for timeframe, candles in zip(TIMEFRAMES, results)
         }
-        trends = {timeframe: item["trend"] for timeframe, item in analyses.items()}
-        last_prices = {timeframe: item["close"] for timeframe, item in analyses.items()}
+        trends = {
+            timeframe: item["structure"]["trend"]
+            for timeframe, item in analyses.items()
+        }
+        last_prices = {
+            timeframe: item["structure"]["close"]
+            for timeframe, item in analyses.items()
+        }
+        smart_money = {
+            timeframe: item["smart_money"]
+            for timeframe, item in analyses.items()
+        }
         aligned = set(trends.values())
         candidate = next(iter(aligned)) if len(aligned) == 1 else "MIXED"
         if candidate not in ("BULLISH", "BEARISH"):
@@ -86,12 +100,12 @@ class MarketScanner:
 
         structure = {
             timeframe: {
-                "swing_high": item["swing_high"],
-                "swing_low": item["swing_low"],
-                "bullish_bos": item["bullish_bos"],
-                "bearish_bos": item["bearish_bos"],
-                "bullish_liquidity_sweep": item["bullish_liquidity_sweep"],
-                "bearish_liquidity_sweep": item["bearish_liquidity_sweep"],
+                "swing_high": item["structure"]["swing_high"],
+                "swing_low": item["structure"]["swing_low"],
+                "bullish_bos": item["structure"]["bullish_bos"],
+                "bearish_bos": item["structure"]["bearish_bos"],
+                "bullish_liquidity_sweep": item["structure"]["bullish_liquidity_sweep"],
+                "bearish_liquidity_sweep": item["structure"]["bearish_liquidity_sweep"],
             }
             for timeframe, item in analyses.items()
         }
@@ -100,6 +114,13 @@ class MarketScanner:
             "status": status,
             "trend": trends,
             "structure": structure,
+            "smart_money": smart_money,
+            "smart_money_aligned_timeframes": sum(
+                1 for timeframe, item in smart_money.items()
+                if item["confluence"]["direction"] == (
+                    "BULLISH" if candidate == "BULLISH" else "BEARISH"
+                )
+            ) if candidate in ("BULLISH", "BEARISH") else 0,
             "last_price_15m": last_prices["15m"],
             "turnover_24h": self._turnover(contract),
             "aligned_timeframes": 3 if status.startswith("WATCH_") else 0,
