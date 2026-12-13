@@ -22,6 +22,7 @@ jobs:
         run: echo "GitHub-hosted runner successfully started."
 
   tests:
+    needs: runner_probe
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
@@ -198,6 +199,7 @@ jobs:
         run: node --test cloudflare/worker.test.mjs cloudflare/quant-engine.test.mjs cloudflare/trade-management.test.mjs
 
   live_kucoin_public:
+    needs: docker_build
     name: Live KuCoin public API verification
     if: (github.event_name == 'pull_request' && github.event.pull_request.draft == false) || github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
@@ -226,6 +228,7 @@ jobs:
           exit "$result"
 
   staging_health:
+    needs: tests
     name: External Cloudflare staging health
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -283,6 +286,7 @@ jobs:
           PY
 
   docker_build:
+    needs: staging_health
     name: Docker image and Compose configuration
     runs-on: ubuntu-22.04
     timeout-minutes: 12
