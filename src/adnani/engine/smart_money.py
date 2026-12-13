@@ -352,6 +352,7 @@ def analyze_smart_money(
     highs: list[float] = []
     lows: list[float] = []
     closes: list[float] = []
+    opens: list[float] = []
     volumes: list[float] = []
     for row in candles:
         if not isinstance(row, dict):
@@ -372,6 +373,7 @@ def analyze_smart_money(
         highs.append(high)
         lows.append(low)
         closes.append(close)
+        opens.append(op)
         volumes.append(volume)
 
     trend, supertrend_line, atr = _supertrend(
