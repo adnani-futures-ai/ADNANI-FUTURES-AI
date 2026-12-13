@@ -52,4 +52,4 @@ def test_smart_money_engine_accepts_missing_volume_as_unconfirmed():
         candle.pop("volume")
     result = analyze_smart_money(candles)
     assert result["volume"]["confirmed"] is False
-    assert result["volume"]["ratio_vs_10_bar_mean"] is None
+    assert result["volume"]["ratio_vs_10_bar_median"] is None
