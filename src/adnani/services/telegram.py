@@ -277,6 +277,15 @@ class TelegramControlPlane:
                     f"4H:{trends.get('4h', '-')} 1H:{trends.get('1h', '-')} "
                     f"15m:{trends.get('15m', '-')}"
                 )
+                sm = item.get("smart_money", {})
+                sm_summary = " ".join(
+                    f"{tf}:{data.get('confluence', {}).get('direction', '-')}"
+                    for tf, data in sm.items()
+                )
+                rows.append(
+                    f"تأیید Smart Money: "
+                    f"{item.get('smart_money_aligned_timeframes', 0)}/3 | {sm_summary}"
+                )
             if result["unavailable"]:
                 rows.append(f"داده ناقص/ناموجود: {len(result['unavailable'])} نماد")
             if not result["watchlist"]:
