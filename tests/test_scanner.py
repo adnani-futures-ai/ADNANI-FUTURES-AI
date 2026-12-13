@@ -21,7 +21,7 @@ class FakeProvider:
         self.calls.append((symbol, timeframe, limit))
         interval_ms = {"4h": 14_400_000, "1h": 3_600_000, "15m": 900_000}[timeframe]
         rows = []
-        for index in range(80):
+        for index in range(limit):
             close = 100 + 0.25 * index + 2 * math.sin(index * math.pi / 6)
             rows.append({
                 "timestamp": 1_700_000_000_000 + index * interval_ms,
@@ -44,6 +44,7 @@ async def test_scanner_ranks_liquid_contracts_and_uses_structure():
     assert all("structure" in item for item in result["watchlist"])
     assert all("smart_money" in item for item in result["watchlist"])
     assert all(0 <= item["smart_money_aligned_timeframes"] <= 3 for item in result["watchlist"])
+    assert all(item["smart_money"][timeframe]["wavetrend"]["wt1"] is not None for item in result["watchlist"] for timeframe in ("4h", "1h", "15m"))
     assert len(provider.calls) == 6
 
 
@@ -122,7 +123,7 @@ async def test_scanner_does_not_create_candidate_when_higher_timeframes_disagree
             rows = await super().candles(symbol, timeframe, limit)
             if timeframe == "4h":
                 rows = []
-                for index in range(80):
+                for index in range(limit):
                     close = 130 - 0.25 * index + 2 * math.sin(index * math.pi / 6)
                     rows.append({
                         "timestamp": 1_700_000_000_000 + index * 14_400_000,
