@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
+
+import httpx
 import time
 
 import pytest
@@ -28,6 +30,28 @@ async def test_candles_normalize_and_use_kucoin_params():
     assert get.await_count == 2
     assert args.args[1]["to"] > 0
     assert args.args[1]["from"] < args.args[1]["to"]
+
+
+@pytest.mark.asyncio
+async def test_candles_retries_rate_limited_page_without_losing_history():
+    provider = KuCoinPublicMarketData()
+    rows = _rows(count=65)
+    rate_limited = httpx.HTTPStatusError(
+        "rate limited",
+        request=httpx.Request("GET", "https://api-futures.kucoin.com/api/v1/kline/query"),
+        response=httpx.Response(429),
+    )
+    with (
+        patch.object(
+            provider, "_get", new=AsyncMock(side_effect=[rate_limited, rows, rows])
+        ) as get,
+        patch("adnani.services.kucoin.asyncio.sleep", new=AsyncMock()) as sleep,
+    ):
+        result = await provider.candles("XBTUSDTM", "1h", 60)
+
+    assert len(result) == 60
+    assert get.await_count == 3
+    sleep.assert_awaited_once_with(1)
 
 
 @pytest.mark.asyncio
