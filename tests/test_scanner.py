@@ -42,6 +42,8 @@ async def test_scanner_ranks_liquid_contracts_and_uses_structure():
     assert {item["symbol"] for item in result["watchlist"]} == {"XBTUSDTM", "ETHUSDTM"}
     assert all(item["status"] == "WATCH_LONG" for item in result["watchlist"])
     assert all("structure" in item for item in result["watchlist"])
+    assert all("smart_money" in item for item in result["watchlist"])
+    assert all(0 <= item["smart_money_aligned_timeframes"] <= 3 for item in result["watchlist"])
     assert len(provider.calls) == 6
 
 
