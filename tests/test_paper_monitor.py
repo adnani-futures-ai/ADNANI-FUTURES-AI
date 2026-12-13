@@ -37,8 +37,20 @@ def _scan():
                 "entry": 100.0,
                 "stop_loss": 95.0,
                 "take_profit": 109.0,
+                "take_profit_1": 105.0,
+                "take_profit_2": 110.0,
+                "take_profit_3": 115.0,
                 "risk_reward": 1.8,
                 "trigger": "BULLISH_BOS",
+            },
+            "smart_money": {
+                "15m": {
+                    "calibration": "UNVALIDATED_INDICATOR_CONFLUENCE",
+                    "trailing_stop_reference": {
+                        "price": 104.0,
+                        "status": "DIAGNOSTIC_ONLY_NOT_AN_ACTIVE_EXIT",
+                    },
+                }
             },
         }],
         "unavailable": [],
@@ -99,4 +111,36 @@ async def test_monitor_rotates_candidate_after_temporary_candle_fetch_failure(tm
     assert result["unavailable"][0]["reason"] == "RuntimeError"
     assert candidate["status"] == "PAPER_ENTRY_TOUCHED"
     assert candidate["last_checked_at"] is not None
+    assert result["orders_submitted"] == 0
+
+
+@pytest.mark.asyncio
+async def test_smart_money_diagnostics_persist_without_changing_paper_exit_levels(tmp_path):
+    db = Database(tmp_path / "paper-smart-money-compatibility.sqlite3")
+    db.initialize()
+    db.save_scan_run(_scan())
+
+    saved_scan = db.get_latest_scan()
+    saved_item = saved_scan["payload"]["watchlist"][0]
+    candidate = db.get_recent_signal_candidates()[0]
+
+    assert saved_item["smart_money"]["15m"]["trailing_stop_reference"]["status"] == (
+        "DIAGNOSTIC_ONLY_NOT_AN_ACTIVE_EXIT"
+    )
+    assert candidate["take_profit"] == 109.0
+    assert candidate["risk_reward"] == 1.8
+
+    entered_at = (_utc_now() - timedelta(minutes=30)).isoformat()
+    db.record_candidate_entry_touch("XBTUSDTM", 100.0, observed_at=entered_at)
+    provider = FakePaperProvider(candles=[{
+        "timestamp": int(_utc_now().timestamp() * 1000),
+        "high": 106.0,
+        "low": 101.0,
+    }])
+
+    result = await PaperTradeMonitor(db, provider).run_once()
+
+    # TP1 and the diagnostic trailing-stop reference are not active exits.
+    assert result["paper_take_or_stop_outcomes"] == 0
+    assert db.get_recent_signal_candidates()[0]["status"] == "PAPER_ENTRY_TOUCHED"
     assert result["orders_submitted"] == 0
