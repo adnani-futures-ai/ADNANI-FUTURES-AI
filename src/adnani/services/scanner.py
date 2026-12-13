@@ -3,6 +3,7 @@ import math
 
 from adnani.engine.structure import analyze_structure
 from adnani.engine.smart_money import analyze_smart_money
+from adnani.engine.signal import build_signal
 from adnani.services.kucoin import KuCoinPublicMarketData
 
 TIMEFRAMES = ("4h", "1h", "15m")
@@ -98,6 +99,16 @@ class MarketScanner:
         else:
             status = "WATCH_LONG" if candidate == "BULLISH" else "WATCH_SHORT"
 
+        signal_candidate = None
+        if candidate in ("BULLISH", "BEARISH"):
+            proposed = build_signal(symbol, "15m", results[2])
+            expected_side = "LONG" if candidate == "BULLISH" else "SHORT"
+            if (
+                proposed.get("status") == "CANDIDATE_NOT_LIVE"
+                and proposed.get("side") == expected_side
+            ):
+                signal_candidate = proposed
+
         structure = {
             timeframe: {
                 "swing_high": item["structure"]["swing_high"],
@@ -115,6 +126,7 @@ class MarketScanner:
             "trend": trends,
             "structure": structure,
             "smart_money": smart_money,
+            "signal_candidate": signal_candidate,
             "smart_money_aligned_timeframes": sum(
                 1 for timeframe, item in smart_money.items()
                 if item["confluence"]["direction"] == (
