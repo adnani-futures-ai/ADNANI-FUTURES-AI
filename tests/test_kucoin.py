@@ -31,6 +31,25 @@ async def test_candles_normalize_and_use_kucoin_params():
 
 
 @pytest.mark.asyncio
+async def test_candles_fetch_three_bounded_pages_for_smart_money_warmup():
+    provider = KuCoinPublicMarketData()
+    rows = _rows(count=155)
+    with patch.object(provider, "_get", new=AsyncMock(return_value=rows)) as get:
+        result = await provider.candles("XBTUSDTM", "1h", 150)
+
+    assert len(result) == 150
+    assert all(
+        current["timestamp"] - previous["timestamp"] == 60 * 60_000
+        for previous, current in zip(result, result[1:])
+    )
+    assert get.await_count == 3
+    assert all(
+        call.args[1]["to"] > call.args[1]["from"]
+        for call in get.await_args_list
+    )
+
+
+@pytest.mark.asyncio
 async def test_active_contracts_only_usdtm_open_contracts():
     provider = KuCoinPublicMarketData()
     payload = [
