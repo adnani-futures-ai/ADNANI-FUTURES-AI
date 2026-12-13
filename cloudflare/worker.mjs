@@ -275,16 +275,29 @@ export function validateCandleFreshness(rows, intervalMinutes, now = Date.now())
   return rows;
 }
 
+function isEligibleContract(contract) {
+  const turnover = Number(contract?.turnoverOf24h);
+  return Boolean(
+    contract && typeof contract.symbol === "string" &&
+    /^[A-Z0-9]+USDTM$/.test(contract.symbol) &&
+    contract.quoteCurrency === "USDT" &&
+    contract.settleCurrency === "USDT" &&
+    (contract.status ?? "Open") === "Open" &&
+    Number.isFinite(turnover) && turnover > 0
+  );
+}
+
 export function selectContracts(contracts, limit = 100) {
   if (!Array.isArray(contracts)) throw new Error("Malformed active-contract response");
-  const eligible = contracts.filter((c) =>
-    c && typeof c.symbol === "string" && /^[A-Z0-9]+USDTM$/.test(c.symbol) &&
-    c.quoteCurrency === "USDT" && c.settleCurrency === "USDT" && (c.status ?? "Open") === "Open"
-  ).sort((a, b) =>
-    Number(b.turnoverOf24h || 0) - Number(a.turnoverOf24h || 0) ||
+  const eligible = contracts.filter(isEligibleContract).sort((a, b) =>
+    Number(b.turnoverOf24h) - Number(a.turnoverOf24h) ||
     a.symbol.localeCompare(b.symbol)
   );
-  const safeLimit = Math.min(300, Math.max(61, Number.isInteger(Number(limit)) ? Number(limit) : 100));
+  if (eligible.length < 100) {
+    throw new Error(`KuCoin returned ${eligible.length} eligible liquid USDT-M contracts; minimum is 100`);
+  }
+  const requested = Number(limit);
+  const safeLimit = Math.min(300, Math.max(100, Number.isInteger(requested) ? requested : 100));
   return eligible.slice(0, safeLimit);
 }
 
@@ -367,13 +380,10 @@ async function getNewsRiskState(env) {
 
 async function scanMarket(env = {}, offset = 0) {
   const contracts = await kucoin("/api/v1/contracts/active");
-  const eligibleCount = contracts.filter((c) =>
-    c && typeof c.symbol === "string" && /^[A-Z0-9]+USDTM$/.test(c.symbol) &&
-    c.quoteCurrency === "USDT" && c.settleCurrency === "USDT" && (c.status ?? "Open") === "Open"
-  ).length;
+  const eligibleCount = contracts.filter(isEligibleContract).length;
   const configuredLimit = Number(env.SCAN_UNIVERSE_LIMIT || 100);
   const universe = selectContracts(contracts, Number.isFinite(configuredLimit) ? configuredLimit : 100);
-  if (universe.length < 61) throw new Error("KuCoin returned fewer than 61 eligible USDT-M contracts");
+  if (universe.length < 100) throw new Error("KuCoin returned fewer than 100 eligible liquid USDT-M contracts");
   const newsRisk = await getNewsRiskState(env);
   const recentStrategyTrades = await env.DB.prepare(
     "SELECT realized_r FROM signal_events WHERE status='FINISHED' AND realized_r IS NOT NULL AND strategy_version='quant-structure-breakout-2R-v3' ORDER BY finished_at DESC,id DESC LIMIT 30"
