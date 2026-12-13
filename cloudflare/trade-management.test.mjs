@@ -58,6 +58,24 @@ test("TP4 closes the final quarter and reports weighted realized R", () => {
   assert.equal(result.state.realizedR, 1.875);
 });
 
+test("after TP3, a tighter valid structural stop is adopted for a long trade", () => {
+  let state = createTradeManagementState({ direction: "LONG", entry_price: 100, stop_loss: 98 });
+  state = evaluateTradeManagement(state, { timestamp: 1, high: 102.1, low: 100.2, close: 102 }).state;
+  state = evaluateTradeManagement(state, { timestamp: 2, high: 103.1, low: 102.2, close: 103 }).state;
+  const third = evaluateTradeManagement(state, { timestamp: 3, high: 104.1, low: 103.2, close: 104 }, { structuralStop: 102.5 });
+  assert.equal(third.action, "TP3");
+  assert.equal(third.currentStop, 102.5);
+});
+
+test("after TP3, a tighter valid structural stop is adopted for a short trade", () => {
+  let state = createTradeManagementState({ direction: "SHORT", entry_price: 100, stop_loss: 102 });
+  state = evaluateTradeManagement(state, { timestamp: 1, high: 99.8, low: 97.8, close: 98 }).state;
+  state = evaluateTradeManagement(state, { timestamp: 2, high: 97.8, low: 96.8, close: 97 }).state;
+  const third = evaluateTradeManagement(state, { timestamp: 3, high: 96.8, low: 95.8, close: 96 }, { structuralStop: 97.5 });
+  assert.equal(third.action, "TP3");
+  assert.equal(third.currentStop, 97.5);
+});
+
 test("after TP1, a candle wick approaching the protective stop emits an exit warning", () => {
   const state = createTradeManagementState({ direction: "LONG", entry_price: 100, stop_loss: 98 });
   const first = evaluateTradeManagement(state, { timestamp: 1, high: 102.1, low: 100.2, close: 101.8 });
