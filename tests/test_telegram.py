@@ -119,7 +119,24 @@ async def test_admin_scan_command_persists_result(tmp_path):
             return {
                 "status": "COMPLETED",
                 "scanned": 1,
-                "watchlist": [{"symbol": "XBTUSDTM", "status": "WATCH_LONG"}],
+                "watchlist": [{
+                    "symbol": "XBTUSDTM",
+                    "status": "WATCH_LONG",
+                    "trend": {"4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH"},
+                    "smart_money": {},
+                    "smart_money_aligned_timeframes": 2,
+                    "signal_candidate": {
+                        "status": "CANDIDATE_NOT_LIVE",
+                        "side": "LONG",
+                        "entry": 100.0,
+                        "stop_loss": 98.0,
+                        "take_profit": 103.6,
+                        "take_profit_1": 102.0,
+                        "take_profit_2": 104.0,
+                        "take_profit_3": 106.0,
+                        "risk_reward": 1.8,
+                    },
+                }],
                 "unavailable": [],
             }
 
@@ -138,6 +155,10 @@ async def test_admin_scan_command_persists_result(tmp_path):
     latest = db.get_latest_scan()
     assert latest["payload"]["watchlist"][0]["symbol"] == "XBTUSDTM"
     assert "شناسه اجرا" in bot.send_message.await_args.args[1]
+    assert "🟢 ⬆️ لانگ" in bot.send_message.await_args.args[1]
+    assert "Entry: 100" in bot.send_message.await_args.args[1]
+    assert "Stop: 98" in bot.send_message.await_args.args[1]
+    assert "TP1: 102" in bot.send_message.await_args.args[1]
 
 
 @pytest.mark.asyncio
