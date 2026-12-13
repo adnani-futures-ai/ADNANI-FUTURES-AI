@@ -231,6 +231,67 @@ def _wave_trend(
     return wt1, wt2, bullish_cross, bearish_cross
 
 
+
+def _wave_trend_line(
+    highs: list[float], lows: list[float], closes: list[float],
+    channel: int, average: int,
+) -> list[float | None]:
+    """Return causal WT1 values for confirmed-pivot divergence checks."""
+    source = [(high + low + close) / 3.0 for high, low, close in zip(highs, lows, closes)]
+    esa = _ema(source, channel)
+    deviation = [
+        abs(value - base) if base is not None else 0.0
+        for value, base in zip(source, esa)
+    ]
+    smooth_deviation = _ema(deviation, channel)
+    index_values = []
+    for value, base, spread in zip(source, esa, smooth_deviation):
+        if base is None or spread is None or spread == 0:
+            index_values.append(0.0)
+        else:
+            index_values.append((value - base) / (0.015 * spread))
+    return _ema(index_values, average)
+
+
+def _confirmed_divergence(
+    highs: list[float], lows: list[float], oscillator: list[float | None],
+    left_bars: int = 2, right_bars: int = 2,
+) -> dict:
+    """Compare the last two confirmed price pivots with WT1; no unconfirmed pivot use."""
+    swing_highs = []
+    swing_lows = []
+    end = len(highs) - right_bars
+    for index in range(left_bars, end):
+        if (
+            highs[index] > max(highs[index - left_bars:index])
+            and highs[index] >= max(highs[index + 1:index + right_bars + 1])
+        ):
+            if oscillator[index] is not None:
+                swing_highs.append((index, highs[index], float(oscillator[index])))
+        if (
+            lows[index] < min(lows[index - left_bars:index])
+            and lows[index] <= min(lows[index + 1:index + right_bars + 1])
+        ):
+            if oscillator[index] is not None:
+                swing_lows.append((index, lows[index], float(oscillator[index])))
+
+    bullish = bearish = False
+    if len(swing_lows) >= 2:
+        previous, current = swing_lows[-2:]
+        bullish = current[1] < previous[1] and current[2] > previous[2]
+    if len(swing_highs) >= 2:
+        previous, current = swing_highs[-2:]
+        bearish = current[1] > previous[1] and current[2] < previous[2]
+
+    return {
+        "bullish": bullish,
+        "bearish": bearish,
+        "method": "confirmed_2_2_pivots_vs_wavetrend_wt1",
+        "confirmed_price_highs": len(swing_highs),
+        "confirmed_price_lows": len(swing_lows),
+    }
+
+
 def analyze_smart_money(
     candles: list[dict],
     *,
@@ -289,6 +350,11 @@ def analyze_smart_money(
         highs, lows, closes,
         DEFAULTS["wavetrend_channel"], DEFAULTS["wavetrend_average"],
     )
+    wt1_line = _wave_trend_line(
+        highs, lows, closes,
+        DEFAULTS["wavetrend_channel"], DEFAULTS["wavetrend_average"],
+    )
+    divergence = _confirmed_divergence(highs, lows, wt1_line)
 
     cloud = (
         "BULLISH" if cloud_fast is not None and cloud_slow is not None and cloud_fast > cloud_slow
@@ -358,6 +424,13 @@ def analyze_smart_money(
             "direction": momentum,
             "rsi_14": round(rsi, 4) if rsi is not None else None,
             "strength": round(abs(rsi - 50) * 2, 2) if rsi is not None else None,
+        },
+        "divergence": divergence,
+        "trailing_stop_reference": {
+            "method": "supertrend",
+            "price": round(supertrend_line, 10),
+            "direction": "LONG" if trend == 1 else "SHORT",
+            "status": "DIAGNOSTIC_ONLY_NOT_AN_ACTIVE_EXIT",
         },
         "wavetrend": {
             "wt1": round(wt1, 4) if wt1 is not None else None,
