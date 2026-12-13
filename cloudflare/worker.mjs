@@ -737,6 +737,9 @@ async function updateSignalLedger(env, report, runId) {
             ).bind(report.completedAt,runId,candle.high,candle.low,active.entry_price,active.stop_loss,active.take_profit_1,transition.exitPrice,transition.realizedR,transition.outcome,transition.reason,JSON.stringify({symbol:item.symbol}),active.id));
             activeCount=Math.max(0,activeCount-1);
             changes.push({kind:transition.outcome==="NEUTRAL"?"INVALIDATED":transition.outcome,signal:active,result:transition});
+          }else{
+            statements.push(env.DB.prepare("UPDATE signal_events SET source_scan_id=?,updated_at=? WHERE id=? AND status='PENDING'")
+              .bind(runId,report.completedAt,active.id));
           }
         }else{
           let stored=await env.DB.prepare("SELECT * FROM signal_trade_management WHERE signal_id=?").bind(active.id).first();
@@ -746,6 +749,8 @@ async function updateSignalLedger(env, report, runId) {
             await env.DB.prepare(
               "INSERT OR IGNORE INTO signal_trade_management (signal_id,policy_version,targets_json,hit_flags_json,current_stop,remaining_fraction,realized_r,last_candle_at,exit_warning_active,updated_at) VALUES (?,?,?,?,?,1,0,?,0,?)"
             ).bind(active.id,initial.version,JSON.stringify(initial.targets),JSON.stringify(initial.hit),initial.currentStop,initial.lastCandleAt,report.completedAt).run();
+            await env.DB.prepare("UPDATE signal_events SET source_scan_id=?,updated_at=? WHERE id=? AND status='STARTED'")
+              .bind(runId,report.completedAt,active.id).run();
             continue;
           }
           const state={
