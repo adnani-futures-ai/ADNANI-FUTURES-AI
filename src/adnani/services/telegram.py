@@ -294,6 +294,16 @@ class TelegramControlPlane:
                     f"4H:{trends.get('4h', '-')} 1H:{trends.get('1h', '-')} "
                     f"15m:{trends.get('15m', '-')}"
                 )
+                structure = item.get("structure", {})
+                choch_labels = []
+                for timeframe in ("4h", "1h", "15m"):
+                    detail = structure.get(timeframe, {})
+                    if detail.get("bullish_choch"):
+                        choch_labels.append(f"{timeframe}: bullish CHoCH")
+                    if detail.get("bearish_choch"):
+                        choch_labels.append(f"{timeframe}: bearish CHoCH")
+                if choch_labels:
+                    rows.append("  CHoCH تأییدشده: " + " | ".join(choch_labels))
                 smart = item.get("smart_money", {})
                 if smart:
                     summaries = []
@@ -312,6 +322,18 @@ class TelegramControlPlane:
                         f"  هم‌جهتی Smart Money: "
                         f"{item.get('smart_money_aligned_timeframes', 0)}/3"
                     )
+                    detail_15m = smart.get("15m", {})
+                    divergence = detail_15m.get("divergence", {})
+                    if divergence.get("bullish"):
+                        rows.append("  واگرایی WaveTrend: صعودی (پیوت تأییدشده)")
+                    if divergence.get("bearish"):
+                        rows.append("  واگرایی WaveTrend: نزولی (پیوت تأییدشده)")
+                    exit_reference = detail_15m.get("trailing_stop_reference", {})
+                    if exit_reference.get("price") is not None:
+                        rows.append(
+                            "  مرجع حدضرر متحرک آزمایشی: "
+                            f"{exit_reference['price']} (صرفاً تشخیصی)"
+                        )
                 candidate = item.get("research_candidate")
                 if candidate:
                     arrow = "🟢 ▲ LONG" if candidate["side"] == "LONG" else "🔴 ▼ SHORT"
