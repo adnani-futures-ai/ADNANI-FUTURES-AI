@@ -43,6 +43,12 @@ async def test_scanner_ranks_liquid_contracts_and_uses_structure():
     assert all(item["status"] == "WATCH_LONG" for item in result["watchlist"])
     assert all("structure" in item for item in result["watchlist"])
     assert all("smart_money" in item for item in result["watchlist"])
+    assert all("signal_candidate" in item for item in result["watchlist"])
+    assert all(
+        item["signal_candidate"] is None
+        or item["signal_candidate"]["status"] == "CANDIDATE_NOT_LIVE"
+        for item in result["watchlist"]
+    )
     assert all(0 <= item["smart_money_aligned_timeframes"] <= 3 for item in result["watchlist"])
     assert len(provider.calls) == 6
 
