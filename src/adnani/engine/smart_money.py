@@ -16,6 +16,7 @@ DEFAULTS = {
     "rsi_period": 14,
     "wavetrend_channel": 25,
     "wavetrend_average": 50,
+    "wavetrend_signal_smoothing": 4,
     "volume_lookback": 10,
     "volume_multiplier": 1.5,
     "required_votes": 2,
@@ -210,7 +211,8 @@ def _wave_trend(
 
     wt1_series = _ema(index_values, average)
     wt2_series = _sma(
-        [value if value is not None else 0.0 for value in wt1_series], 4
+        [value if value is not None else 0.0 for value in wt1_series],
+        DEFAULTS["wavetrend_signal_smoothing"]
     )
     wt1 = wt1_series[-1]
     wt2 = wt2_series[-1]
@@ -330,7 +332,7 @@ def analyze_smart_money(
             "volume_multiplier": volume_multiplier,
             "volume_baseline": "previous_completed_bars_median",
             "wavetrend_source": "HLC3",
-            "wavetrend_signal_smoothing": 4,
+            "wavetrend_signal_smoothing": DEFAULTS["wavetrend_signal_smoothing"],
         },
         "supertrend": {
             "direction": "BULLISH" if trend == 1 else "BEARISH",
