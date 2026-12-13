@@ -55,7 +55,7 @@ class MarketScanner:
 
     async def _candles(self, symbol: str, timeframe: str) -> list[dict]:
         async with self.semaphore:
-            candles = await self.provider.candles(symbol, timeframe, 80)
+            candles = await self.provider.candles(symbol, timeframe, 150)
         self._validate_candle_spacing(candles, timeframe)
         return candles
 
