@@ -42,6 +42,8 @@ async def test_scanner_ranks_liquid_contracts_and_uses_structure():
     assert {item["symbol"] for item in result["watchlist"]} == {"XBTUSDTM", "ETHUSDTM"}
     assert all(item["status"] == "WATCH_LONG" for item in result["watchlist"])
     assert all("structure" in item for item in result["watchlist"])
+    assert all("smart_money" in item for item in result["watchlist"])
+    assert all(0 <= item["smart_money_aligned_timeframes"] <= 3 for item in result["watchlist"])
     assert len(provider.calls) == 6
 
 
@@ -109,6 +111,8 @@ async def test_scanner_exposes_candidate_only_after_three_timeframe_alignment_an
     assert item["research_candidate"]["stop_loss"] < item["research_candidate"]["entry"]
     assert item["research_candidate"]["entry"] < item["research_candidate"]["take_profit"]
     assert result["research_candidate_count"] == 1
+    assert "smart_money_confirmation" in item["research_candidate"]
+    assert item["research_candidate"]["take_profit_1"] < item["research_candidate"]["take_profit_2"]
 
 
 @pytest.mark.asyncio
@@ -129,4 +133,5 @@ async def test_scanner_does_not_create_candidate_when_higher_timeframes_disagree
 
     result = await MarketScanner(provider=MixedProvider()).scan(limit=1)
     assert result["watchlist"][0]["research_candidate"] is None
+    assert "smart_money" in result["watchlist"][0]
     assert result["research_candidate_count"] == 0
