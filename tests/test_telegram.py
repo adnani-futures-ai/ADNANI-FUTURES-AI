@@ -421,3 +421,25 @@ async def test_subscriber_can_view_paper_performance_without_admin_access(tmp_pa
     assert "عملکرد معاملات فرضی" in reply
     assert "هنوز داده کافی نیست" in reply
     assert "سود دلاری نیست" in reply
+
+
+
+@pytest.mark.asyncio
+async def test_admin_settings_show_smart_money_baseline(tmp_path):
+    db = Database(tmp_path / "smart-money-settings.sqlite3")
+    db.initialize()
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
+    bot.send_message = AsyncMock()
+    await bot.handle_update({
+        "message": {
+            "from": {"id": 123},
+            "chat": {"id": 123},
+            "text": "/settings",
+        }
+    })
+    report = bot.send_message.await_args.args[1]
+    assert "Supertrend: ATR(10) × 3" in report
+    assert "MA Cloud: 10/40" in report
+    assert "RSI: 14" in report
+    assert "WaveTrend: 25/50" in report
+    assert "میانه ۱۰ کندل قبلی" in report
