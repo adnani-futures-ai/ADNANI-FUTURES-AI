@@ -1,5 +1,6 @@
 from adnani.engine.risk import validate_levels
 from adnani.engine.structure import analyze_structure
+from adnani.engine.smart_money import analyze_smart_money
 
 
 def build_signal(symbol: str, timeframe: str, candles: list[dict]) -> dict:
@@ -8,8 +9,9 @@ def build_signal(symbol: str, timeframe: str, candles: list[dict]) -> dict:
 
     try:
         structure = analyze_structure(candles)
+        smart_money = analyze_smart_money(candles)
     except (KeyError, TypeError, ValueError):
-        return {"status": "REJECTED", "reason": "invalid_ohlc", "symbol": symbol}
+        return {"status": "REJECTED", "reason": "invalid_ohlc_or_smart_money_data", "symbol": symbol}
 
     side = None
     if structure["trend"] == "BULLISH" and (
@@ -51,6 +53,14 @@ def build_signal(symbol: str, timeframe: str, candles: list[dict]) -> dict:
     if not valid:
         return {"status": "REJECTED", "reason": reason, "symbol": symbol}
 
+    risk_distance = abs(entry - stop)
+    take_profit_1 = entry + risk_distance if side == "LONG" else entry - risk_distance
+    take_profit_2 = entry + risk_distance * 2 if side == "LONG" else entry - risk_distance * 2
+    take_profit_3 = entry + risk_distance * 3 if side == "LONG" else entry - risk_distance * 3
+    smart_money_aligned = smart_money["confluence"]["direction"] == (
+        "BULLISH" if side == "LONG" else "BEARISH"
+    )
+
     return {
         "status": "CANDIDATE_NOT_LIVE",
         "symbol": symbol,
@@ -59,7 +69,12 @@ def build_signal(symbol: str, timeframe: str, candles: list[dict]) -> dict:
         "entry": round(entry, 10),
         "stop_loss": round(stop, 10),
         "take_profit": round(target, 10),
+        "take_profit_1": round(take_profit_1, 10),
+        "take_profit_2": round(take_profit_2, 10),
+        "take_profit_3": round(take_profit_3, 10),
         "risk_reward": 1.8,
+        "smart_money": smart_money,
+        "smart_money_aligned": smart_money_aligned,
         "confidence": None,
         "structure": structure["trend"],
         "trigger": (
@@ -69,7 +84,8 @@ def build_signal(symbol: str, timeframe: str, candles: list[dict]) -> dict:
             "BEARISH_LIQUIDITY_SWEEP"
         ),
         "note": (
-            "Raw price-structure candidate only. Higher-timeframe confluence, "
-            "funding/order-flow filters and out-of-sample validation are still required."
+            "Research candidate only. Smart Money indicator confluence is reported "
+            "but is not yet a hard execution gate; higher-timeframe, funding/order-flow "
+            "filters and out-of-sample validation remain required."
         ),
     }
