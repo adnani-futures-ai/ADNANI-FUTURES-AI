@@ -490,6 +490,7 @@ async function scanMarket(env = {}, offset = 0) {
           lastPrice: structures[2].close,
           swingHigh: structures[2].swingHigh,
           swingLow: structures[2].swingLow,
+          structuralStop: direction === "LONG" ? structures[2].swingLow : direction === "SHORT" ? structures[2].swingHigh : null,
           lastHigh: structures[2].lastHigh,
           lastLow: structures[2].lastLow,
           lastCandleAt: structures[2].lastTimestamp,
