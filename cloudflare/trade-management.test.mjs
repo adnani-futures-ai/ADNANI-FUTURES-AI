@@ -43,3 +43,25 @@ test("confirmed reversal after a partial take profit emits a deduplicable exit w
   assert.equal(warning.action, "EXIT_WARNING");
   assert.equal(warning.recommendation, "CONSIDER_EXIT_OR_PROTECT_REMAINDER");
 });
+
+test("TP4 closes the final quarter and reports weighted realized R", () => {
+  let state = createTradeManagementState({ direction: "LONG", entry_price: 100, stop_loss: 98 });
+  let result = evaluateTradeManagement(state, { timestamp: 1, high: 102.1, low: 100.2, close: 102 });
+  state = result.state;
+  result = evaluateTradeManagement(state, { timestamp: 2, high: 103.1, low: 102.2, close: 103 });
+  state = result.state;
+  result = evaluateTradeManagement(state, { timestamp: 3, high: 104.1, low: 103.2, close: 104 });
+  state = result.state;
+  result = evaluateTradeManagement(state, { timestamp: 4, high: 106.1, low: 104.2, close: 106 });
+  assert.equal(result.action, "TP4_EXIT");
+  assert.equal(result.state.remainingFraction, 0);
+  assert.equal(result.state.realizedR, 1.875);
+});
+
+test("after TP1, a candle wick approaching the protective stop emits an exit warning", () => {
+  const state = createTradeManagementState({ direction: "LONG", entry_price: 100, stop_loss: 98 });
+  const first = evaluateTradeManagement(state, { timestamp: 1, high: 102.1, low: 100.2, close: 101.8 });
+  const warning = evaluateTradeManagement(first.state, { timestamp: 2, high: 101.5, low: 100.2, close: 101.4 });
+  assert.equal(warning.action, "EXIT_WARNING");
+  assert.equal(warning.reason, "price_near_protective_stop");
+});
