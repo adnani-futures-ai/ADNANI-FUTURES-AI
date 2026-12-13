@@ -147,7 +147,7 @@ async def test_scanner_does_not_create_candidate_when_higher_timeframes_disagree
 @pytest.mark.asyncio
 async def test_smart_money_failure_does_not_break_structure_scan(monkeypatch):
     def unavailable(_candles):
-        raise ValueError("indicator input unavailable")
+        raise RuntimeError("unexpected indicator runtime failure")
 
     monkeypatch.setattr("adnani.services.scanner.analyze_smart_money", unavailable)
     result = await MarketScanner(provider=FakeProvider()).scan(limit=1)
