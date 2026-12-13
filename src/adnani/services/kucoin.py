@@ -86,15 +86,20 @@ class KuCoinPublicMarketData:
         while remaining > 0:
             page_size = min(60, remaining)
             page_start = page_end - interval_ms * page_size
-            data = await self._get(
-                "/api/v1/kline/query",
-                {
-                    "symbol": symbol,
-                    "granularity": INTERVAL_MINUTES[interval],
-                    "from": page_start,
-                    "to": page_end - 1,
-                },
-            )
+            params = {
+                "symbol": symbol,
+                "granularity": INTERVAL_MINUTES[interval],
+                "from": page_start,
+                "to": page_end - 1,
+            }
+            for attempt in range(4):
+                try:
+                    data = await self._get("/api/v1/kline/query", params)
+                    break
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code != 429 or attempt == 3:
+                        raise
+                    await asyncio.sleep(min(8, 2 ** attempt))
             if not isinstance(data, list):
                 raise ValueError("Unexpected KuCoin candle response")
             for row in data:
