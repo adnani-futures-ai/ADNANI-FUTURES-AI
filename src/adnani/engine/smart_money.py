@@ -1,15 +1,28 @@
-"""Deterministic Python port of selected Smart Money Signal Pine v5 logic.
+"""Deterministic, dependency-free port of selected Smart Money Signal calculations.
 
-This module is deliberately dependency-free and uses completed OHLCV candles only.
-It reports indicator state, not a calibrated win probability or an execution instruction.
+Uses completed OHLCV candles only. Indicator votes are diagnostics, never a
+calibrated probability or a standalone instruction to enter a leveraged trade.
 """
 from __future__ import annotations
 
 import math
 from statistics import median
 
+DEFAULTS = {
+    "supertrend_atr_period": 10,
+    "supertrend_multiplier": 3.0,
+    "cloud_fast_period": 10,
+    "cloud_slow_period": 40,
+    "rsi_period": 14,
+    "wavetrend_channel": 25,
+    "wavetrend_average": 50,
+    "volume_lookback": 10,
+    "volume_multiplier": 1.5,
+    "required_votes": 2,
+}
 
-def _finite_positive(value: object, name: str) -> float:
+
+def _positive(value: object, name: str) -> float:
     try:
         result = float(value)
     except (TypeError, ValueError) as exc:
@@ -27,28 +40,31 @@ def _ema(values: list[float], period: int) -> list[float | None]:
         return out
     out[period - 1] = sum(values[:period]) / period
     alpha = 2.0 / (period + 1.0)
-    for i in range(period, len(values)):
-        previous = out[i - 1]
+    for index in range(period, len(values)):
+        previous = out[index - 1]
         assert previous is not None
-        out[i] = alpha * values[i] + (1.0 - alpha) * previous
+        out[index] = alpha * values[index] + (1.0 - alpha) * previous
     return out
 
 
 def _rma(values: list[float], period: int) -> list[float | None]:
     out: list[float | None] = [None] * len(values)
+    if period < 1:
+        raise ValueError("period_must_be_positive")
     if len(values) < period:
         return out
     out[period - 1] = sum(values[:period]) / period
-    for i in range(period, len(values)):
-        previous = out[i - 1]
+    for index in range(period, len(values)):
+        previous = out[index - 1]
         assert previous is not None
-        out[i] = (previous * (period - 1) + values[i]) / period
+        out[index] = (previous * (period - 1) + values[index]) / period
     return out
 
 
 def _sma(values: list[float], period: int) -> list[float | None]:
     return [
-        None if index + 1 < period else sum(values[index - period + 1:index + 1]) / period
+        None if index + 1 < period
+        else sum(values[index - period + 1:index + 1]) / period
         for index in range(len(values))
     ]
 
@@ -71,7 +87,8 @@ def _vwma(values: list[float], volumes: list[float], period: int) -> list[float 
         total_volume = sum(window_volume)
         if total_volume > 0:
             out[index] = sum(
-                value * volume for value, volume in zip(values[start:index + 1], window_volume)
+                value * volume
+                for value, volume in zip(values[start:index + 1], window_volume)
             ) / total_volume
     return out
 
@@ -92,14 +109,14 @@ def _hma(values: list[float], period: int) -> list[float | None]:
 def _composite_ma(
     closes: list[float], volumes: list[float], period: int
 ) -> list[float | None]:
-    components = [
+    components = (
         _sma(closes, period),
         _ema(closes, period),
         _wma(closes, period),
         _vwma(closes, volumes, period),
         _hma(closes, period),
         _rma(closes, period),
-    ]
+    )
     out: list[float | None] = [None] * len(closes)
     for index in range(len(closes)):
         values = [component[index] for component in components]
@@ -108,14 +125,12 @@ def _composite_ma(
     return out
 
 
-def _rsi(closes: list[float], period: int = 14) -> float | None:
+def _rsi(closes: list[float], period: int) -> float | None:
     if len(closes) <= period:
         return None
-    gains, losses = [], []
-    for previous, current in zip(closes, closes[1:]):
-        change = current - previous
-        gains.append(max(change, 0.0))
-        losses.append(max(-change, 0.0))
+    changes = [current - previous for previous, current in zip(closes, closes[1:])]
+    gains = [max(change, 0.0) for change in changes]
+    losses = [max(-change, 0.0) for change in changes]
     avg_gain = _rma(gains, period)[-1]
     avg_loss = _rma(losses, period)[-1]
     if avg_gain is None or avg_loss is None:
@@ -125,95 +140,157 @@ def _rsi(closes: list[float], period: int = 14) -> float | None:
     return 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
 
 
-def _true_ranges(highs: list[float], lows: list[float], closes: list[float]) -> list[float]:
-    result = []
-    for i, (high, low) in enumerate(zip(highs, lows)):
-        previous_close = closes[i - 1] if i else closes[i]
-        result.append(max(high - low, abs(high - previous_close), abs(low - previous_close)))
-    return result
+def _true_ranges(
+    highs: list[float], lows: list[float], closes: list[float]
+) -> list[float]:
+    ranges = []
+    for index, (high, low) in enumerate(zip(highs, lows)):
+        previous_close = closes[index - 1] if index else closes[index]
+        ranges.append(max(
+            high - low,
+            abs(high - previous_close),
+            abs(low - previous_close),
+        ))
+    return ranges
 
 
-def _wave_trend(closes: list[float], channel: int = 25, average: int = 50) -> tuple[float | None, float | None]:
-    typical = closes
-    esa = _ema(typical, channel)
-    deviation = [abs(value - base) if base is not None else 0.0
-                 for value, base in zip(typical, esa)]
-    d = _ema(deviation, channel)
-    ci = []
-    for value, base, spread in zip(typical, esa, d):
-        if base is None or spread is None or spread == 0:
-            ci.append(0.0)
-        else:
-            ci.append((value - base) / (0.015 * spread))
-    wt1_series = _ema(ci, average)
-    wt1 = wt1_series[-1]
-    valid = [value for value in wt1_series[-3:] if value is not None]
-    wt2 = sum(valid) / len(valid) if len(valid) == 3 else None
-    return wt1, wt2
-
-
-def analyze_smart_money(candles: list[dict], *, atr_period: int = 10,
-                        atr_multiplier: float = 3.0) -> dict:
-    """Calculate Supertrend, MA cloud, RSI, WaveTrend and volume confirmation."""
-    if len(candles) < 60:
-        raise ValueError("insufficient_history_for_smart_money")
-    if atr_period < 2 or not math.isfinite(atr_multiplier) or atr_multiplier <= 0:
-        raise ValueError("invalid_supertrend_parameters")
-
-    opens, highs, lows, closes, volumes = [], [], [], [], []
-    for row in candles:
-        op = _finite_positive(row.get("open", row.get("close")), "open")
-        hi = _finite_positive(row.get("high"), "high")
-        lo = _finite_positive(row.get("low"), "low")
-        cl = _finite_positive(row.get("close"), "close")
-        vol = float(row.get("volume", 0) or 0)
-        if not math.isfinite(vol) or vol < 0 or hi < max(op, cl, lo) or lo > min(op, cl, hi):
-            raise ValueError("invalid_ohlcv")
-        opens.append(op)
-        highs.append(hi)
-        lows.append(lo)
-        closes.append(cl)
-        volumes.append(vol)
-
-    atr_series = _rma(_true_ranges(highs, lows, closes), atr_period)
+def _supertrend(
+    highs: list[float], lows: list[float], closes: list[float],
+    period: int, multiplier: float,
+) -> tuple[int, float, float]:
+    atr_series = _rma(_true_ranges(highs, lows, closes), period)
     atr = atr_series[-1]
     if atr is None or atr <= 0:
         raise ValueError("atr_unavailable")
 
-    # Standard Supertrend state machine. Only completed candles are supplied by KuCoin adapter.
-    final_upper = final_lower = None
+    upper = lower = None
     trend = 1
-    supertrend_value = None
-    for i, current_atr in enumerate(atr_series):
+    line = None
+    for index, current_atr in enumerate(atr_series):
         if current_atr is None:
             continue
-        midpoint = (highs[i] + lows[i]) / 2.0
-        basic_upper = midpoint + atr_multiplier * current_atr
-        basic_lower = midpoint - atr_multiplier * current_atr
-        if final_upper is None:
-            final_upper, final_lower = basic_upper, basic_lower
-            supertrend_value = final_lower
+        midpoint = (highs[index] + lows[index]) / 2.0
+        basic_upper = midpoint + multiplier * current_atr
+        basic_lower = midpoint - multiplier * current_atr
+        if upper is None:
+            upper, lower = basic_upper, basic_lower
+            line = lower
             continue
-        previous_close = closes[i - 1]
-        final_upper = (basic_upper if basic_upper < final_upper or previous_close > final_upper
-                       else final_upper)
-        final_lower = (basic_lower if basic_lower > final_lower or previous_close < final_lower
-                       else final_lower)
-        if trend == -1 and closes[i] > final_upper:
+        previous_close = closes[index - 1]
+        upper = basic_upper if basic_upper < upper or previous_close > upper else upper
+        lower = basic_lower if basic_lower > lower or previous_close < lower else lower
+        if trend == -1 and closes[index] > upper:
             trend = 1
-        elif trend == 1 and closes[i] < final_lower:
+        elif trend == 1 and closes[index] < lower:
             trend = -1
-        supertrend_value = final_lower if trend == 1 else final_upper
+        line = lower if trend == 1 else upper
 
-    cloud_fast = _composite_ma(closes, volumes, 10)[-1]
-    cloud_slow = _composite_ma(closes, volumes, 40)[-1]
+    assert line is not None
+    return trend, float(line), float(atr)
+
+
+def _wave_trend(
+    highs: list[float], lows: list[float], closes: list[float],
+    channel: int, average: int,
+) -> tuple[float | None, float | None, bool, bool]:
+    # Standard WaveTrend source is HLC3, not close-only.
+    source = [(high + low + close) / 3.0 for high, low, close in zip(highs, lows, closes)]
+    esa = _ema(source, channel)
+    deviation = [
+        abs(value - base) if base is not None else 0.0
+        for value, base in zip(source, esa)
+    ]
+    smooth_deviation = _ema(deviation, channel)
+    index_values = []
+    for value, base, spread in zip(source, esa, smooth_deviation):
+        if base is None or spread is None or spread == 0:
+            index_values.append(0.0)
+        else:
+            index_values.append((value - base) / (0.015 * spread))
+
+    wt1_series = _ema(index_values, average)
+    wt2_series = _sma(
+        [value if value is not None else 0.0 for value in wt1_series], 4
+    )
+    wt1 = wt1_series[-1]
+    wt2 = wt2_series[-1]
+    previous_wt1 = wt1_series[-2] if len(wt1_series) > 1 else None
+    previous_wt2 = wt2_series[-2] if len(wt2_series) > 1 else None
+    bullish_cross = bool(
+        wt1 is not None and wt2 is not None
+        and previous_wt1 is not None and previous_wt2 is not None
+        and previous_wt1 <= previous_wt2 and wt1 > wt2
+    )
+    bearish_cross = bool(
+        wt1 is not None and wt2 is not None
+        and previous_wt1 is not None and previous_wt2 is not None
+        and previous_wt1 >= previous_wt2 and wt1 < wt2
+    )
+    return wt1, wt2, bullish_cross, bearish_cross
+
+
+def analyze_smart_money(
+    candles: list[dict],
+    *,
+    atr_period: int = DEFAULTS["supertrend_atr_period"],
+    atr_multiplier: float = DEFAULTS["supertrend_multiplier"],
+    volume_multiplier: float = DEFAULTS["volume_multiplier"],
+) -> dict:
+    """Calculate stable baseline settings for Supertrend, MA cloud, RSI, WT and volume."""
+    if len(candles) < 60:
+        raise ValueError("insufficient_history_for_smart_money")
+    if (
+        isinstance(atr_period, bool) or atr_period < 2
+        or not math.isfinite(atr_multiplier) or atr_multiplier <= 0
+        or not math.isfinite(volume_multiplier) or volume_multiplier <= 0
+    ):
+        raise ValueError("invalid_indicator_parameters")
+
+    opens: list[float] = []
+    highs: list[float] = []
+    lows: list[float] = []
+    closes: list[float] = []
+    volumes: list[float] = []
+    for row in candles:
+        if not isinstance(row, dict):
+            raise ValueError("invalid_ohlcv_row")
+        op = _positive(row.get("open", row.get("close")), "open")
+        high = _positive(row.get("high"), "high")
+        low = _positive(row.get("low"), "low")
+        close = _positive(row.get("close"), "close")
+        try:
+            volume = float(row.get("volume", 0) or 0)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("invalid_volume") from exc
+        if (
+            not math.isfinite(volume) or volume < 0
+            or high < max(op, close, low) or low > min(op, close, high)
+        ):
+            raise ValueError("invalid_ohlcv")
+        opens.append(op)
+        highs.append(high)
+        lows.append(low)
+        closes.append(close)
+        volumes.append(volume)
+
+    trend, supertrend_line, atr = _supertrend(
+        highs, lows, closes, atr_period, atr_multiplier
+    )
+    cloud_fast = _composite_ma(closes, volumes, DEFAULTS["cloud_fast_period"])[-1]
+    cloud_slow = _composite_ma(closes, volumes, DEFAULTS["cloud_slow_period"])[-1]
     ribbon_fast = _ema(closes, 12)[-1]
     ribbon_slow = _ema(closes, 26)[-1]
-    rsi = _rsi(closes, 14)
-    wt1, wt2 = _wave_trend(closes)
-    cloud = ("BULLISH" if cloud_fast is not None and cloud_slow is not None and cloud_fast > cloud_slow
-             else "BEARISH" if cloud_fast is not None and cloud_slow is not None and cloud_fast < cloud_slow
-             else "NEUTRAL")
+    rsi = _rsi(closes, DEFAULTS["rsi_period"])
+    wt1, wt2, wt_bull_cross, wt_bear_cross = _wave_trend(
+        highs, lows, closes,
+        DEFAULTS["wavetrend_channel"], DEFAULTS["wavetrend_average"],
+    )
+
+    cloud = (
+        "BULLISH" if cloud_fast is not None and cloud_slow is not None and cloud_fast > cloud_slow
+        else "BEARISH" if cloud_fast is not None and cloud_slow is not None and cloud_fast < cloud_slow
+        else "NEUTRAL"
+    )
     ribbon = (
         "BULLISH" if ribbon_fast is not None and ribbon_slow is not None
         and ribbon_fast > ribbon_slow and closes[-1] > ribbon_fast
@@ -221,34 +298,54 @@ def analyze_smart_money(candles: list[dict], *, atr_period: int = 10,
         and ribbon_fast < ribbon_slow and closes[-1] < ribbon_fast
         else "NEUTRAL"
     )
-    momentum = ("BULLISH" if rsi is not None and rsi >= 50
-                else "BEARISH" if rsi is not None and rsi < 50 else "NEUTRAL")
+    momentum = (
+        "BULLISH" if rsi is not None and rsi >= 50
+        else "BEARISH" if rsi is not None and rsi < 50
+        else "NEUTRAL"
+    )
 
-    recent_volume = volumes[-10:]
-    volume_baseline = median(recent_volume) if recent_volume else 0.0
+    lookback = DEFAULTS["volume_lookback"]
+    baseline_values = volumes[-(lookback + 1):-1]
+    volume_baseline = median(baseline_values) if baseline_values else 0.0
     volume_ratio = volumes[-1] / volume_baseline if volume_baseline > 0 else None
-    volume_direction = ("BULLISH" if closes[-1] >= opens[-1] else "BEARISH")
-    volume_confirmed = volume_ratio is not None and volume_ratio >= 1.5
+    volume_direction = "BULLISH" if closes[-1] >= opens[-1] else "BEARISH"
+    volume_confirmed = volume_ratio is not None and volume_ratio >= volume_multiplier
 
     bullish_votes = sum((trend == 1, cloud == "BULLISH", momentum == "BULLISH"))
     bearish_votes = sum((trend == -1, cloud == "BEARISH", momentum == "BEARISH"))
-    direction = ("BULLISH" if bullish_votes >= 2 and bullish_votes > bearish_votes
-                 else "BEARISH" if bearish_votes >= 2 and bearish_votes > bullish_votes
-                 else "MIXED")
+    required_votes = DEFAULTS["required_votes"]
+    direction = (
+        "BULLISH" if bullish_votes >= required_votes and bullish_votes > bearish_votes
+        else "BEARISH" if bearish_votes >= required_votes and bearish_votes > bullish_votes
+        else "MIXED"
+    )
 
     return {
+        "settings": {
+            **DEFAULTS,
+            "supertrend_atr_period": atr_period,
+            "supertrend_multiplier": atr_multiplier,
+            "volume_multiplier": volume_multiplier,
+            "volume_baseline": "previous_completed_bars_median",
+            "wavetrend_source": "HLC3",
+            "wavetrend_signal_smoothing": 4,
+        },
         "supertrend": {
             "direction": "BULLISH" if trend == 1 else "BEARISH",
-            "value": round(float(supertrend_value), 10),
-            "atr": round(float(atr), 10),
+            "value": round(supertrend_line, 10),
+            "atr": round(atr, 10),
             "period": atr_period,
             "multiplier": atr_multiplier,
         },
-        "cloud": {"direction": cloud, "fast_ma": cloud_fast, "slow_ma": cloud_slow},
+        "cloud": {
+            "direction": cloud,
+            "fast_ma": round(cloud_fast, 10) if cloud_fast is not None else None,
+            "slow_ma": round(cloud_slow, 10) if cloud_slow is not None else None,
+        },
         "ribbon": {
             "direction": ribbon,
-            "fast_ema_12": ribbon_fast,
-            "slow_ema_26": ribbon_slow,
+            "fast_ema_12": round(ribbon_fast, 10) if ribbon_fast is not None else None,
+            "slow_ema_26": round(ribbon_slow, 10) if ribbon_slow is not None else None,
         },
         "momentum": {
             "direction": momentum,
@@ -258,19 +355,27 @@ def analyze_smart_money(candles: list[dict], *, atr_period: int = 10,
         "wavetrend": {
             "wt1": round(wt1, 4) if wt1 is not None else None,
             "wt2": round(wt2, 4) if wt2 is not None else None,
-            "bullish_cross": bool(wt1 is not None and wt2 is not None and wt1 > wt2),
-            "bearish_cross": bool(wt1 is not None and wt2 is not None and wt1 < wt2),
+            "bullish_cross": wt_bull_cross,
+            "bearish_cross": wt_bear_cross,
+            "state": (
+                "BULLISH" if wt1 is not None and wt2 is not None and wt1 > wt2
+                else "BEARISH" if wt1 is not None and wt2 is not None and wt1 < wt2
+                else "NEUTRAL"
+            ),
         },
         "volume": {
             "direction": volume_direction,
-            "ratio_vs_10_bar_median": round(volume_ratio, 4) if volume_ratio is not None else None,
+            "ratio_vs_previous_10_bar_median": (
+                round(volume_ratio, 4) if volume_ratio is not None else None
+            ),
             "confirmed": volume_confirmed,
         },
         "confluence": {
             "direction": direction,
             "bullish_votes": bullish_votes,
             "bearish_votes": bearish_votes,
-            "required_votes": 2,
+            "required_votes": required_votes,
+            "components": ["supertrend", "ma_cloud", "rsi_midline"],
         },
         "calibration": "UNVALIDATED_INDICATOR_CONFLUENCE",
     }
