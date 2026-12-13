@@ -46,6 +46,68 @@ def _rma(values: list[float], period: int) -> list[float | None]:
     return out
 
 
+def _sma(values: list[float], period: int) -> list[float | None]:
+    return [
+        None if index + 1 < period else sum(values[index - period + 1:index + 1]) / period
+        for index in range(len(values))
+    ]
+
+
+def _wma(values: list[float], period: int) -> list[float | None]:
+    out: list[float | None] = [None] * len(values)
+    weights = list(range(1, period + 1))
+    denominator = sum(weights)
+    for index in range(period - 1, len(values)):
+        window = values[index - period + 1:index + 1]
+        out[index] = sum(value * weight for value, weight in zip(window, weights)) / denominator
+    return out
+
+
+def _vwma(values: list[float], volumes: list[float], period: int) -> list[float | None]:
+    out: list[float | None] = [None] * len(values)
+    for index in range(period - 1, len(values)):
+        start = index - period + 1
+        window_volume = volumes[start:index + 1]
+        total_volume = sum(window_volume)
+        if total_volume > 0:
+            out[index] = sum(
+                value * volume for value, volume in zip(values[start:index + 1], window_volume)
+            ) / total_volume
+    return out
+
+
+def _hma(values: list[float], period: int) -> list[float | None]:
+    half = max(1, period // 2)
+    root = max(1, int(math.sqrt(period)))
+    half_wma = _wma(values, half)
+    full_wma = _wma(values, period)
+    diff = [
+        2 * half_wma[index] - full_wma[index]
+        if half_wma[index] is not None and full_wma[index] is not None else 0.0
+        for index in range(len(values))
+    ]
+    return _wma(diff, root)
+
+
+def _composite_ma(
+    closes: list[float], volumes: list[float], period: int
+) -> list[float | None]:
+    components = [
+        _sma(closes, period),
+        _ema(closes, period),
+        _wma(closes, period),
+        _vwma(closes, volumes, period),
+        _hma(closes, period),
+        _rma(closes, period),
+    ]
+    out: list[float | None] = [None] * len(closes)
+    for index in range(len(closes)):
+        values = [component[index] for component in components]
+        if all(value is not None for value in values):
+            out[index] = sum(float(value) for value in values) / len(values)
+    return out
+
+
 def _rsi(closes: list[float], period: int = 14) -> float | None:
     if len(closes) <= period:
         return None
@@ -71,7 +133,7 @@ def _true_ranges(highs: list[float], lows: list[float], closes: list[float]) -> 
     return result
 
 
-def _wave_trend(closes: list[float], channel: int = 10, average: int = 21) -> tuple[float | None, float | None]:
+def _wave_trend(closes: list[float], channel: int = 25, average: int = 50) -> tuple[float | None, float | None]:
     typical = closes
     esa = _ema(typical, channel)
     deviation = [abs(value - base) if base is not None else 0.0
@@ -143,13 +205,22 @@ def analyze_smart_money(candles: list[dict], *, atr_period: int = 10,
             trend = -1
         supertrend_value = final_lower if trend == 1 else final_upper
 
-    ema_fast = _ema(closes, 10)[-1]
-    ema_slow = _ema(closes, 40)[-1]
+    cloud_fast = _composite_ma(closes, volumes, 10)[-1]
+    cloud_slow = _composite_ma(closes, volumes, 40)[-1]
+    ribbon_fast = _ema(closes, 12)[-1]
+    ribbon_slow = _ema(closes, 26)[-1]
     rsi = _rsi(closes, 14)
     wt1, wt2 = _wave_trend(closes)
-    cloud = ("BULLISH" if ema_fast is not None and ema_slow is not None and ema_fast > ema_slow
-             else "BEARISH" if ema_fast is not None and ema_slow is not None and ema_fast < ema_slow
+    cloud = ("BULLISH" if cloud_fast is not None and cloud_slow is not None and cloud_fast > cloud_slow
+             else "BEARISH" if cloud_fast is not None and cloud_slow is not None and cloud_fast < cloud_slow
              else "NEUTRAL")
+    ribbon = (
+        "BULLISH" if ribbon_fast is not None and ribbon_slow is not None
+        and ribbon_fast > ribbon_slow and closes[-1] > ribbon_fast
+        else "BEARISH" if ribbon_fast is not None and ribbon_slow is not None
+        and ribbon_fast < ribbon_slow and closes[-1] < ribbon_fast
+        else "NEUTRAL"
+    )
     momentum = ("BULLISH" if rsi is not None and rsi >= 50
                 else "BEARISH" if rsi is not None and rsi < 50 else "NEUTRAL")
 
@@ -173,8 +244,17 @@ def analyze_smart_money(candles: list[dict], *, atr_period: int = 10,
             "period": atr_period,
             "multiplier": atr_multiplier,
         },
-        "cloud": {"direction": cloud, "fast_ma": ema_fast, "slow_ma": ema_slow},
-        "momentum": {"direction": momentum, "rsi_14": round(rsi, 4) if rsi is not None else None},
+        "cloud": {"direction": cloud, "fast_ma": cloud_fast, "slow_ma": cloud_slow},
+        "ribbon": {
+            "direction": ribbon,
+            "fast_ema_12": ribbon_fast,
+            "slow_ema_26": ribbon_slow,
+        },
+        "momentum": {
+            "direction": momentum,
+            "rsi_14": round(rsi, 4) if rsi is not None else None,
+            "strength": round(abs(rsi - 50) * 2, 2) if rsi is not None else None,
+        },
         "wavetrend": {
             "wt1": round(wt1, 4) if wt1 is not None else None,
             "wt2": round(wt2, 4) if wt2 is not None else None,
