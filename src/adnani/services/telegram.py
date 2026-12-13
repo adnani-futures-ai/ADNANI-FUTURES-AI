@@ -286,6 +286,23 @@ class TelegramControlPlane:
                     f"تأیید Smart Money: "
                     f"{item.get('smart_money_aligned_timeframes', 0)}/3 | {sm_summary}"
                 )
+                candidate = item.get("signal_candidate")
+                if isinstance(candidate, dict):
+                    side = candidate.get("side")
+                    direction_label = "🟢 ⬆️ لانگ" if side == "LONG" else "🔴 ⬇️ شورت"
+                    rows.extend([
+                        f"{item['symbol']} | {direction_label} | نامزد پژوهشی",
+                        f"Entry: {candidate['entry']:.10g} | Stop: {candidate['stop_loss']:.10g}",
+                        (
+                            f"TP1: {candidate['take_profit_1']:.10g} | "
+                            f"TP2: {candidate['take_profit_2']:.10g} | "
+                            f"TP3: {candidate['take_profit_3']:.10g}"
+                        ),
+                        (
+                            f"هدف اصلی: {candidate['take_profit']:.10g} "
+                            f"({candidate['risk_reward']:.1f}R)"
+                        ),
+                    ])
             if result["unavailable"]:
                 rows.append(f"داده ناقص/ناموجود: {len(result['unavailable'])} نماد")
             if not result["watchlist"]:
