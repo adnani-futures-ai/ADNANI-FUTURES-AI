@@ -2,7 +2,11 @@ import math
 
 import pytest
 
-from adnani.engine.smart_money import DEFAULTS, analyze_smart_money
+from adnani.engine.smart_money import (
+    DEFAULTS,
+    _confirmed_divergence,
+    analyze_smart_money,
+)
 
 
 def _candles(direction: float = 1.0, count: int = 100):
@@ -98,3 +102,33 @@ def test_divergence_does_not_use_last_unconfirmed_pivot():
     assert result["divergence"]["method"] == "confirmed_2_2_pivots_vs_wavetrend_wt1"
     assert result["divergence"]["confirmed_price_highs"] >= 0
     assert result["divergence"]["confirmed_price_lows"] >= 0
+
+
+
+def test_confirmed_bearish_wavetrend_divergence_requires_two_confirmed_highs():
+    highs = [9, 10, 12, 10, 9, 10, 13, 11, 10]
+    lows = [8, 7, 9, 8, 7, 8, 9, 8, 7]
+    oscillator = [None, None, 70, 65, 60, 55, 50, 45, 40]
+    result = _confirmed_divergence(highs, lows, oscillator)
+    assert result["bearish"] is True
+    assert result["bullish"] is False
+    assert result["confirmed_price_highs"] == 2
+
+
+def test_confirmed_bullish_wavetrend_divergence_requires_two_confirmed_lows():
+    highs = [12, 13, 14, 13, 12, 13, 15, 14, 13]
+    lows = [12, 11, 10, 11, 12, 11, 8, 10, 11]
+    oscillator = [None, None, -60, -55, -50, -45, -40, -35, -30]
+    result = _confirmed_divergence(highs, lows, oscillator)
+    assert result["bullish"] is True
+    assert result["bearish"] is False
+    assert result["confirmed_price_lows"] == 2
+
+
+def test_divergence_ignores_a_pivot_without_two_right_confirmation_bars():
+    highs = [9, 10, 12, 10, 9, 10, 13, 14, 15]
+    lows = [8, 7, 9, 8, 7, 8, 9, 8, 7]
+    oscillator = [None, None, 70, 65, 60, 55, 50, 45, 40]
+    result = _confirmed_divergence(highs, lows, oscillator)
+    assert result["confirmed_price_highs"] == 1
+    assert result["bearish"] is False
