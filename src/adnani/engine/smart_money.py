@@ -368,6 +368,10 @@ def analyze_smart_money(
             "ratio_vs_previous_10_bar_median": (
                 round(volume_ratio, 4) if volume_ratio is not None else None
             ),
+            # Keep the original public key for backward compatibility.
+            "ratio_vs_10_bar_median": (
+                round(volume_ratio, 4) if volume_ratio is not None else None
+            ),
             "confirmed": volume_confirmed,
         },
         "confluence": {
