@@ -76,7 +76,6 @@ async def test_monitor_evaluates_completed_candles_after_entry(tmp_path):
     db = Database(tmp_path / "paper-monitor-exit.sqlite3")
     db.initialize()
     db.save_scan_run(_scan())
-    candidate = db.get_recent_signal_candidates()[0]
     entered_at = (_utc_now() - timedelta(minutes=30)).isoformat()
     db.record_candidate_entry_touch("XBTUSDTM", 100.0, observed_at=entered_at)
     candle_timestamp = int(_utc_now().timestamp() * 1000)
