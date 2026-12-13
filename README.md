@@ -16,13 +16,15 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 - Scans a bounded number of contracts (default 15, configurable up to 50).
 - Requires 4H, 1H and 15M candle histories for a complete watchlist result.
 - Uses confirmed 2-left/2-right price pivots, HH/HL and LH/LL structure, break-of-structure and liquidity-sweep flags. No EMA/RSI/MACD is used by the scanner.
-- Produces only WATCH_LONG / WATCH_SHORT / NO_CONFLUENCE watchlist classifications.
+- Produces WATCH_LONG / WATCH_SHORT / NO_CONFLUENCE watchlist classifications from 4H, 1H and 15M price structure.
+- When all three structure timeframes align and the 15M chart has a confirmed structure trigger, the scanner may attach a CANDIDATE_NOT_LIVE research setup with Entry, Stop, 1R/2R/3R levels and the original 1.8R target. This is not a live or executable trade signal.
+- Smart Money votes remain visible diagnostics and do not silently override the established watchlist rules before out-of-sample validation.
 - A scheduled worker runs every 5 minutes by default (60–3600 seconds configurable), persists each scan and alerts admins only when WATCH_LONG/WATCH_SHORT membership changes. Incomplete scans do not trigger watchlist-change alerts.
-- Does not produce entry, stop-loss, take-profit or win-probability values.
+- No order placement, win-probability claim or live trade execution is performed.
 
 ## Structure-based signal candidates
-- The single-timeframe candidate endpoint uses confirmed swing structure and a break-of-structure or liquidity-sweep trigger.
-- Candidate levels are derived from the latest confirmed swing and a fixed 1.8R target. Every result remains CANDIDATE_NOT_LIVE until higher-timeframe confluence and validation gates are complete.
+- The candidate engine uses confirmed swing structure and a break-of-structure or liquidity-sweep trigger.
+- The scanner only attaches a 15M candidate after 4H/1H/15M price-structure alignment. Candidate levels are derived from the latest confirmed swing and a fixed 1.8R primary target; additional 1R/2R/3R reference levels are included. Every result remains CANDIDATE_NOT_LIVE until independent validation gates are complete.
 - Administrators can run the full multi-timeframe backtest from Telegram with `/backtest XBTUSDTM` and review stored results with `/backtests`.
 - `/verify XBTUSDTM` probes KuCoin public contracts, completed 15M candles, mark price, funding, partial order book and recent trades. Unsupported or stale endpoints are reported explicitly.
 - The primary backtest simulates 15M structure triggers filtered by confirmed 1H and 4H trend alignment. Single-timeframe structure and EMA 8/34 are comparison baselines.
@@ -152,7 +154,8 @@ Restore validates the source, creates a verified pre-restore safety copy when a 
 
 ## Smart Money indicator research module
 - A dependency-free Python port of selected Smart Money Signal Pine v5 calculations is available in `src/adnani/engine/smart_money.py`.
-- Reports Supertrend direction/value, 10/40 MA cloud direction, RSI(14) momentum, WaveTrend state, relative volume and a transparent 2-of-3 directional confluence score.
+- Baseline settings: Supertrend ATR(10) × 3, composite MA cloud(10/40), RSI(14), WaveTrend HLC3 with channel 25 / average 50 / SMA(4) signal, previous-10-bar median volume × 1.5, and 2-of-3 votes from Supertrend, MA cloud and RSI midline.
+- Reports Supertrend direction/value, MA cloud direction, RSI(14) momentum, actual WaveTrend crosses, relative volume and a transparent 2-of-3 directional confluence score.
 - The multi-timeframe scanner attaches these diagnostics independently to 4H, 1H and 15M results; Telegram scan output summarizes directional agreement.
 - Structure-based signal candidates include Smart Money diagnostics and three risk-multiple targets (1R/2R/3R), while preserving the existing 1.8R target.
 - Indicator confluence is informational and is not yet a hard signal gate. It is explicitly marked unvalidated until a separate chronological out-of-sample backtest demonstrates improvement. No win probability is inferred from indicator votes.
