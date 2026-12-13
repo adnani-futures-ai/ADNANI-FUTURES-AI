@@ -9,7 +9,7 @@ from adnani.engine.smart_money import (
 )
 
 
-def _candles(direction: float = 1.0, count: int = 100):
+def _candles(direction: float = 1.0, count: int = 150):
     rows = []
     for index in range(count):
         close = 100 + direction * 0.3 * index + 1.5 * math.sin(index * math.pi / 6)
@@ -132,3 +132,18 @@ def test_divergence_ignores_a_pivot_without_two_right_confirmation_bars():
     result = _confirmed_divergence(highs, lows, oscillator)
     assert result["confirmed_price_highs"] == 1
     assert result["bearish"] is False
+
+
+
+def test_wavetrend_does_not_publish_values_before_full_indicator_warmup():
+    result = analyze_smart_money(_candles(count=80))
+    assert result["wavetrend"]["wt1"] is None
+    assert result["wavetrend"]["wt2"] is None
+    assert result["divergence"]["bullish"] is False
+    assert result["divergence"]["bearish"] is False
+
+
+def test_wavetrend_is_available_after_full_indicator_warmup():
+    result = analyze_smart_money(_candles(count=150))
+    assert result["wavetrend"]["wt1"] is not None
+    assert result["wavetrend"]["wt2"] is not None
