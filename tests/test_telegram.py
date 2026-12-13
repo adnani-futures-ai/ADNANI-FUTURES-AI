@@ -443,3 +443,62 @@ async def test_admin_settings_show_smart_money_baseline(tmp_path):
     assert "RSI: 14" in report
     assert "WaveTrend: 25/50" in report
     assert "میانه ۱۰ کندل قبلی" in report
+
+
+
+@pytest.mark.asyncio
+async def test_telegram_scan_displays_confirmed_divergence_and_exit_reference(tmp_path):
+    class DiagnosticScanner:
+        async def scan(self, limit):
+            return {
+                "status": "COMPLETED",
+                "scanned": 1,
+                "watchlist": [{
+                    "symbol": "XBTUSDTM",
+                    "status": "WATCH_LONG",
+                    "trend": {"4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH"},
+                    "structure": {
+                        "4h": {"bullish_choch": False, "bearish_choch": False},
+                        "1h": {"bullish_choch": False, "bearish_choch": False},
+                        "15m": {"bullish_choch": True, "bearish_choch": False},
+                    },
+                    "smart_money": {
+                        timeframe: {
+                            "confluence": {
+                                "direction": "BULLISH",
+                                "bullish_votes": 2,
+                                "bearish_votes": 0,
+                            },
+                            "divergence": {
+                                "bullish": timeframe == "15m",
+                                "bearish": False,
+                            },
+                            "trailing_stop_reference": {
+                                "price": 99.25,
+                                "status": "DIAGNOSTIC_ONLY_NOT_AN_ACTIVE_EXIT",
+                            },
+                        }
+                        for timeframe in ("4h", "1h", "15m")
+                    },
+                    "smart_money_aligned_timeframes": 3,
+                    "research_candidate": None,
+                }],
+                "unavailable": [],
+            }
+
+    db = Database(tmp_path / "diagnostics.sqlite3")
+    db.initialize()
+    bot = TelegramControlPlane(
+        token="test-token",
+        admin_ids={123},
+        database=db,
+        scanner=DiagnosticScanner(),
+    )
+    bot.send_message = AsyncMock()
+    await bot.handle_update({
+        "message": {"from": {"id": 123}, "chat": {"id": 123}, "text": "/scan"}
+    })
+    report = bot.send_message.await_args.args[1]
+    assert "bullish CHoCH" in report
+    assert "واگرایی WaveTrend: صعودی" in report
+    assert "مرجع حدضرر متحرک آزمایشی: 99.25" in report
