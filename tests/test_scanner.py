@@ -44,7 +44,12 @@ async def test_scanner_ranks_liquid_contracts_and_uses_structure():
     assert all("structure" in item for item in result["watchlist"])
     assert all("smart_money" in item for item in result["watchlist"])
     assert all(0 <= item["smart_money_aligned_timeframes"] <= 3 for item in result["watchlist"])
-    assert all(item["smart_money"][timeframe]["wavetrend"]["wt1"] is not None for item in result["watchlist"] for timeframe in ("4h", "1h", "15m"))
+    assert {call[2] for call in provider.calls} == {150}
+    assert all(
+        item["smart_money"][timeframe]["wavetrend"]["wt1"] is not None
+        for item in result["watchlist"]
+        for timeframe in ("4h", "1h", "15m")
+    )
     assert len(provider.calls) == 6
 
 
