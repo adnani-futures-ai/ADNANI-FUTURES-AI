@@ -349,7 +349,6 @@ def analyze_smart_money(
     ):
         raise ValueError("invalid_indicator_parameters")
 
-    opens: list[float] = []
     highs: list[float] = []
     lows: list[float] = []
     closes: list[float] = []
@@ -370,7 +369,6 @@ def analyze_smart_money(
             or high < max(op, close, low) or low > min(op, close, high)
         ):
             raise ValueError("invalid_ohlcv")
-        opens.append(op)
         highs.append(high)
         lows.append(low)
         closes.append(close)
