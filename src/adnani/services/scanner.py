@@ -93,6 +93,8 @@ class MarketScanner:
                 "swing_low": item["swing_low"],
                 "bullish_bos": item["bullish_bos"],
                 "bearish_bos": item["bearish_bos"],
+                "bullish_choch": item["bullish_choch"],
+                "bearish_choch": item["bearish_choch"],
                 "bullish_liquidity_sweep": item["bullish_liquidity_sweep"],
                 "bearish_liquidity_sweep": item["bearish_liquidity_sweep"],
             }
