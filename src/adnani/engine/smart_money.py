@@ -6,6 +6,7 @@ It reports indicator state, not a calibrated win probability or an execution ins
 from __future__ import annotations
 
 import math
+from statistics import median
 
 
 def _finite_positive(value: object, name: str) -> float:
@@ -153,7 +154,7 @@ def analyze_smart_money(candles: list[dict], *, atr_period: int = 10,
                 else "BEARISH" if rsi is not None and rsi < 50 else "NEUTRAL")
 
     recent_volume = volumes[-10:]
-    volume_baseline = sum(recent_volume) / len(recent_volume) if recent_volume else 0.0
+    volume_baseline = median(recent_volume) if recent_volume else 0.0
     volume_ratio = volumes[-1] / volume_baseline if volume_baseline > 0 else None
     volume_direction = ("BULLISH" if closes[-1] >= opens[-1] else "BEARISH")
     volume_confirmed = volume_ratio is not None and volume_ratio >= 1.5
@@ -182,7 +183,7 @@ def analyze_smart_money(candles: list[dict], *, atr_period: int = 10,
         },
         "volume": {
             "direction": volume_direction,
-            "ratio_vs_10_bar_mean": round(volume_ratio, 4) if volume_ratio is not None else None,
+            "ratio_vs_10_bar_median": round(volume_ratio, 4) if volume_ratio is not None else None,
             "confirmed": volume_confirmed,
         },
         "confluence": {
