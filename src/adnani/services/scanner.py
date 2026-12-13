@@ -137,7 +137,7 @@ class MarketScanner:
             "turnover_24h": self._turnover(contract),
             "aligned_timeframes": 3 if status.startswith("WATCH_") else 0,
             "note": (
-                "Price-structure watchlist only; no entry, stop or target is generated."
+                "Watchlist plus optional CANDIDATE_NOT_LIVE research levels; no order is executed."
             ),
         }
 
