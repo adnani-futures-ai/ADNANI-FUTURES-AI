@@ -152,3 +152,16 @@ async def test_smart_money_failure_does_not_break_structure_scan(monkeypatch):
         item["smart_money"][timeframe]["calibration"] == "UNAVAILABLE"
         for timeframe in ("4h", "1h", "15m")
     )
+
+
+
+@pytest.mark.asyncio
+async def test_scanner_exposes_choch_diagnostics_without_changing_candidate_gate():
+    result = await MarketScanner(provider=FakeProvider()).scan(limit=1)
+    item = result["watchlist"][0]
+    assert set(item["structure"]["15m"]) >= {
+        "bullish_choch", "bearish_choch",
+    }
+    assert item["research_candidate"] is None or (
+        item["research_candidate"]["status"] == "CANDIDATE_NOT_LIVE"
+    )
