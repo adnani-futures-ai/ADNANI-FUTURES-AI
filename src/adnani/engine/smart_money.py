@@ -240,8 +240,10 @@ def analyze_smart_money(
     if len(candles) < 60:
         raise ValueError("insufficient_history_for_smart_money")
     if (
-        isinstance(atr_period, bool) or atr_period < 2
+        not isinstance(atr_period, int) or isinstance(atr_period, bool) or atr_period < 2
+        or not isinstance(atr_multiplier, (int, float))
         or not math.isfinite(atr_multiplier) or atr_multiplier <= 0
+        or not isinstance(volume_multiplier, (int, float))
         or not math.isfinite(volume_multiplier) or volume_multiplier <= 0
     ):
         raise ValueError("invalid_indicator_parameters")
