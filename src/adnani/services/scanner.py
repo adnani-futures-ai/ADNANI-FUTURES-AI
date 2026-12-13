@@ -107,7 +107,9 @@ class MarketScanner:
         for timeframe in TIMEFRAMES:
             try:
                 smart_money[timeframe] = analyze_smart_money(candles_by_tf[timeframe])
-            except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            except Exception:
+                # Keep the price-structure scanner available if an optional
+                # indicator calculation encounters an unexpected runtime error.
                 smart_money[timeframe] = {
                     "calibration": "UNAVAILABLE",
                     "confluence": {"direction": "UNAVAILABLE"},
