@@ -27,6 +27,10 @@ export function formatSignalNotification(change) {
   const regimes = { TRENDING: "رونددار", RANGING: "رنج", TRANSITIONAL: "در حال گذار", HIGH_VOLATILITY: "نوسان بالا", UNKNOWN: "نامشخص" };
   const correlations = { NONE: "ناچیز", LOW: "کم", HIGH: "زیاد", UNKNOWN: "نامشخص" };
   const score = signal.quality_score == null ? null : Number(signal.quality_score);
+  const technical = quality.technicalEvidence || {};
+  const timeframeLine = (values, suffix = "") => ["4h", "1h", "15m"]
+    .map(tf => tf + ":" + (values?.[tf] == null ? "—" : values[tf] + suffix)).join(" / ");
+  const structure15m = technical.structureBreak?.["15m"] || {};
   const setup = [
     direction,
     String(signal.symbol || "نماد نامشخص"),
@@ -38,6 +42,10 @@ export function formatSignalNotification(change) {
     "رژیم بازار: " + (regimes[signal.market_regime] || signal.market_regime || "نامشخص"),
     "رأی موتور مستقل: " + (signal.independent_vote || "نامشخص"),
     "ریسک همبستگی: " + (correlations[signal.correlation_risk] || signal.correlation_risk || "نامشخص"),
+    "Supertrend 4H/1H/15M: " + timeframeLine(technical.supertrend),
+    "RSI 4H/1H/15M: " + timeframeLine(technical.rsi),
+    "MA Cloud 10/40 (تشخیصی): " + timeframeLine(technical.maCloud),
+    "ساختار 15M: " + (structure15m.event || "UNKNOWN") + (structure15m.direction ? " " + structure15m.direction : ""),
   ].join("\n");
   const evidence = reasons.length
     ? "\nملاحظات کیفیت: " + reasons.join("؛ ")
