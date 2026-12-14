@@ -1,6 +1,6 @@
 import { handleTelegramUpdate, notifyWatchSubscribers, notifySignalSubscribers } from "./telegram-ui.mjs";
 import { createTradeManagementState, evaluateTradeManagement } from "./trade-management.mjs";
-import { calculateCorrelation, calculateOrderBookSpread, classifyMarketRegime, detectFalseBreakout, evaluateNewsRisk, evaluateStrategyHealth, independentTrendVote, parseEconomicCalendar, relativeVolume, scoreSignalQuality } from "./quant-engine.mjs";
+import { analyzeTechnicalEvidence, calculateCorrelation, calculateOrderBookSpread, classifyMarketRegime, detectFalseBreakout, evaluateNewsRisk, evaluateStrategyHealth, independentTrendVote, parseEconomicCalendar, relativeVolume, scoreSignalQuality } from "./quant-engine.mjs";
 
 const KUCOIN = "https://api-futures.kucoin.com";
 const TIMEFRAMES = [
@@ -254,7 +254,9 @@ export function evaluateSignalTransition(signal, candle, market = {}) {
   if (!Number.isFinite(high) || !Number.isFinite(low) || high < low) return { status: signal.status };
   const long = signal.direction === "LONG";
   if (signal.status === "PENDING") {
-    const entered = long ? high >= signal.entry_price : low <= signal.entry_price;
+    const close = Number(candle?.close);
+    if (!Number.isFinite(close)) return { status: "PENDING" };
+    const entered = long ? close >= signal.entry_price : close <= signal.entry_price;
     if (!entered) {
       const expected = long ? "WATCH_LONG" : "WATCH_SHORT";
       if (market.status && market.status !== expected) {
@@ -455,6 +457,8 @@ async function scanMarket(env = {}, offset = 0) {
         const independentVote = independentTrendVote(candleSeries["1h"]);
         const falseBreakout = detectFalseBreakout(candleSeries["15m"]);
         const volume = relativeVolume(candleSeries["15m"]);
+        const structureByTimeframe = Object.fromEntries(TIMEFRAMES.map((tf, i) => [tf.key, structures[i]]));
+        const technicalEvidence = analyzeTechnicalEvidence(candleSeries, structureByTimeframe);
         let orderBook = { valid: false, spreadPct: null, reason: "not_requested_by_candidate_budget" };
         if (aligned !== "NO_CONFLUENCE" && !activeSet.has(contract.symbol) &&
             independentVote.direction === (aligned === "WATCH_LONG" ? "LONG" : "SHORT") &&
@@ -482,6 +486,7 @@ async function scanMarket(env = {}, offset = 0) {
           dataAgeSeconds: orderBook.valid ? orderBook.ageSeconds : null,
           newsRisk,
           strategyHealth: strategyHealth.state,
+          technicalEvidence,
         });
         results[index] = {
           symbol: contract.symbol,
@@ -495,7 +500,7 @@ async function scanMarket(env = {}, offset = 0) {
           lastLow: structures[2].lastLow,
           lastCandleAt: structures[2].lastTimestamp,
           turnover24h: Number(contract.turnoverOf24h),
-          marketContext: { regime, independentVote, falseBreakout, relativeVolume: volume, orderBook, newsRisk },
+          marketContext: { regime, independentVote, falseBreakout, relativeVolume: volume, orderBook, newsRisk, technicalEvidence },
           quality,
         };
       } catch (error) {
@@ -555,6 +560,7 @@ async function scanMarket(env = {}, offset = 0) {
       newsRisk: item.marketContext.newsRisk,
       correlationRisk,
       strategyHealth: strategyHealth.state,
+      technicalEvidence: item.marketContext.technicalEvidence,
     });
     if (item.quality.eligible) acceptedCandidates.push({ symbol: item.symbol, direction });
   }
@@ -685,13 +691,13 @@ async function updateSignalLedger(env, report, runId) {
   for(const item of report.items){
     if(item.status==="DATA_UNAVAILABLE")continue;
     const active=activeBySymbol.get(item.symbol);
-    const candle={high:item.lastHigh,low:item.lastLow};
+    const candle={high:item.lastHigh,low:item.lastLow,close:item.lastPrice};
     if(active){
       if(active.status==="MONITORING"){
         if(item.status===(active.direction==="LONG"?"WATCH_LONG":"WATCH_SHORT")){
           const crossedBeforeIssue=active.direction==="LONG"
-            ? Number(item.lastHigh)>=Number(active.entry_price)
-            : Number(item.lastLow)<=Number(active.entry_price);
+            ? Number(item.lastPrice)>=Number(active.entry_price)
+            : Number(item.lastPrice)<=Number(active.entry_price);
           if(crossedBeforeIssue){
             statements.push(env.DB.prepare("UPDATE signal_events SET status='FINISHED',outcome='NEUTRAL',reason='entry_trigger_crossed_before_signal_issue',finished_at=?,updated_at=? WHERE id=? AND status='MONITORING'")
               .bind(report.completedAt,report.completedAt,active.id));
@@ -725,7 +731,7 @@ async function updateSignalLedger(env, report, runId) {
               .bind(report.completedAt,runId,report.completedAt,active.id));
             statements.push(env.DB.prepare(
               "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,observed_high,observed_low,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,reason,evidence_json) SELECT id,'ENTRY_TRIGGERED','PENDING',status,?,?,?,?,?,?,?,?,? FROM signal_events WHERE id=? AND status='STARTED'"
-            ).bind(report.completedAt,runId,candle.high,candle.low,active.entry_price,active.stop_loss,active.take_profit_1,"entry_trigger_touched",JSON.stringify({symbol:item.symbol,managementPolicy:state.version}),active.id));
+            ).bind(report.completedAt,runId,candle.high,candle.low,active.entry_price,active.stop_loss,active.take_profit_1,"entry_15m_close_confirmed",JSON.stringify({symbol:item.symbol,close:item.lastPrice,confirmationTimeframe:"15m",managementPolicy:state.version}),active.id));
             statements.push(env.DB.prepare(
               "INSERT OR IGNORE INTO signal_trade_management (signal_id,policy_version,targets_json,hit_flags_json,current_stop,remaining_fraction,realized_r,last_candle_at,exit_warning_active,updated_at) VALUES (?,?,?,?,?,1,0,?,0,?)"
             ).bind(active.id,state.version,JSON.stringify(state.targets),JSON.stringify(state.hit),state.currentStop,state.lastCandleAt,report.completedAt));
@@ -810,7 +816,7 @@ async function updateSignalLedger(env, report, runId) {
       item.quality.score,JSON.stringify(item.quality),item.marketContext.regime.regime,
       item.marketContext.independentVote.direction,item.marketContext.correlation.risk,
       item.marketContext.correlation.maxCorrelation,item.marketContext.correlation.correlatedSymbol,
-      "ساختار سه‌تایم‌فریمی + موتور مستقل + کنترل کیفیت و همبستگی؛ در انتظار لمس نقطه ورود",
+      "ساختار ۴H/۱H/۱۵M + تأیید بسته‌شدن کندل ۱۵دقیقه + کنترل کیفیت و نقدشوندگی؛ در انتظار تأیید ورود با کلوز",
       runId,report.completedAt,report.completedAt));
     statements.push(env.DB.prepare(
       "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,reason,evidence_json) SELECT id,'SIGNAL_PUBLISHED',NULL,status,?,?,?,?,?,?,? FROM signal_events WHERE symbol=? AND direction=? AND status='PENDING' AND created_at=? ORDER BY id DESC LIMIT 1"
