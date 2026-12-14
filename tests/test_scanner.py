@@ -86,3 +86,70 @@ async def test_scanner_rejects_missing_candle_intervals():
 def test_scanner_rejects_non_positive_concurrency():
     with pytest.raises(ValueError):
         MarketScanner(provider=FakeProvider(), concurrency=0)
+
+
+
+@pytest.mark.asyncio
+async def test_disabled_higher_timeframe_filter_does_not_block_aligned_lower_timeframes():
+    class DivergentProvider(FakeProvider):
+        async def candles(self, symbol, timeframe, limit):
+            if timeframe != "4h":
+                return await super().candles(symbol, timeframe, limit)
+            interval_ms = 14_400_000
+            rows = []
+            for index in range(80):
+                close = 100 - 0.25 * index + 2 * math.sin(index * math.pi / 6)
+                rows.append({
+                    "timestamp": 1_700_000_000_000 + index * interval_ms,
+                    "open": close,
+                    "high": close + 0.3,
+                    "low": close - 0.3,
+                    "close": close,
+                })
+            return rows
+
+    scanner = MarketScanner(
+        provider=DivergentProvider(),
+        filters={"trend_4h": False, "trend_1h": True, "trend_15m": True},
+    )
+    result = await scanner.scan(limit=1)
+    assert result["watchlist"][0]["status"] == "WATCH_LONG"
+    assert result["watchlist"][0]["aligned_timeframes"] == 2
+    assert result["active_filters"]["trend_4h"] is False
+
+
+def test_scanner_requires_at_least_one_trend_filter():
+    with pytest.raises(ValueError, match="At least one timeframe"):
+        MarketScanner(filters={
+            "trend_4h": False, "trend_1h": False, "trend_15m": False,
+        })
+
+
+def test_bos_filter_requires_directional_break_of_structure():
+    scanner = MarketScanner(filters={"bos": True})
+    base = {
+        "4h": {"trend": "BULLISH"},
+        "1h": {"trend": "BULLISH"},
+        "15m": {
+            "trend": "BULLISH", "bullish_bos": False, "bearish_bos": False,
+            "bullish_liquidity_sweep": False, "bearish_liquidity_sweep": False,
+        },
+    }
+    assert scanner._classify(base)[0] == "NO_CONFLUENCE"
+    base["15m"]["bullish_bos"] = True
+    assert scanner._classify(base)[0] == "WATCH_LONG"
+
+
+def test_sweep_filter_requires_directional_liquidity_sweep():
+    scanner = MarketScanner(filters={"liquidity_sweep": True})
+    base = {
+        "4h": {"trend": "BEARISH"},
+        "1h": {"trend": "BEARISH"},
+        "15m": {
+            "trend": "BEARISH", "bullish_bos": False, "bearish_bos": False,
+            "bullish_liquidity_sweep": False, "bearish_liquidity_sweep": False,
+        },
+    }
+    assert scanner._classify(base)[0] == "NO_CONFLUENCE"
+    base["15m"]["bearish_liquidity_sweep"] = True
+    assert scanner._classify(base)[0] == "WATCH_SHORT"
