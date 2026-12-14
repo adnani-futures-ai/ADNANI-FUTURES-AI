@@ -6,6 +6,18 @@ from adnani.services.kucoin import KuCoinPublicMarketData
 
 TIMEFRAMES = ("4h", "1h", "15m")
 TIMEFRAME_MS = {"4h": 14_400_000, "1h": 3_600_000, "15m": 900_000}
+DEFAULT_FILTERS = {
+    "trend_4h": True,
+    "trend_1h": True,
+    "trend_15m": True,
+    "bos": False,
+    "liquidity_sweep": False,
+}
+TREND_FILTER_TIMEFRAMES = {
+    "trend_4h": "4h",
+    "trend_1h": "1h",
+    "trend_15m": "15m",
+}
 
 
 class MarketScanner:
@@ -15,11 +27,54 @@ class MarketScanner:
         self,
         provider: KuCoinPublicMarketData | None = None,
         concurrency: int = 4,
+        filters: dict[str, bool] | None = None,
     ):
         if concurrency < 1:
             raise ValueError("Scanner concurrency must be positive")
         self.provider = provider or KuCoinPublicMarketData()
         self.semaphore = asyncio.Semaphore(concurrency)
+        self.filters = dict(DEFAULT_FILTERS)
+        if filters is not None:
+            self.set_filters(filters)
+
+    def set_filters(self, filters: dict[str, bool]) -> None:
+        if not isinstance(filters, dict) or set(filters) - set(DEFAULT_FILTERS):
+            raise ValueError("Unknown scanner filter")
+        updated = dict(DEFAULT_FILTERS)
+        for key, value in filters.items():
+            if not isinstance(value, bool):
+                raise ValueError(f"{key} must be a boolean")
+            updated[key] = value
+        if not any(updated[key] for key in TREND_FILTER_TIMEFRAMES):
+            raise ValueError("At least one timeframe trend filter must remain enabled")
+        self.filters = updated
+
+    def _classify(self, analyses: dict[str, dict]) -> tuple[str, int]:
+        enabled = [
+            timeframe
+            for key, timeframe in TREND_FILTER_TIMEFRAMES.items()
+            if self.filters[key]
+        ]
+        directions = {analyses[timeframe]["trend"] for timeframe in enabled}
+        if len(directions) != 1 or next(iter(directions)) not in ("BULLISH", "BEARISH"):
+            return "NO_CONFLUENCE", 0
+
+        direction = next(iter(directions))
+        structure = analyses["15m"]
+        required_triggers = []
+        if self.filters["bos"]:
+            required_triggers.append(
+                structure["bullish_bos"] if direction == "BULLISH"
+                else structure["bearish_bos"]
+            )
+        if self.filters["liquidity_sweep"]:
+            required_triggers.append(
+                structure["bullish_liquidity_sweep"] if direction == "BULLISH"
+                else structure["bearish_liquidity_sweep"]
+            )
+        if required_triggers and not all(required_triggers):
+            return "NO_CONFLUENCE", 0
+        return ("WATCH_LONG" if direction == "BULLISH" else "WATCH_SHORT", len(enabled))
 
     @staticmethod
     def _turnover(contract: dict) -> float:
@@ -77,12 +132,7 @@ class MarketScanner:
         }
         trends = {timeframe: item["trend"] for timeframe, item in analyses.items()}
         last_prices = {timeframe: item["close"] for timeframe, item in analyses.items()}
-        aligned = set(trends.values())
-        candidate = next(iter(aligned)) if len(aligned) == 1 else "MIXED"
-        if candidate not in ("BULLISH", "BEARISH"):
-            status = "NO_CONFLUENCE"
-        else:
-            status = "WATCH_LONG" if candidate == "BULLISH" else "WATCH_SHORT"
+        status, aligned_timeframes = self._classify(analyses)
 
         structure = {
             timeframe: {
@@ -102,7 +152,8 @@ class MarketScanner:
             "structure": structure,
             "last_price_15m": last_prices["15m"],
             "turnover_24h": self._turnover(contract),
-            "aligned_timeframes": 3 if status.startswith("WATCH_") else 0,
+            "aligned_timeframes": aligned_timeframes,
+            "active_filters": dict(self.filters),
             "note": (
                 "Price-structure watchlist only; no entry, stop or target is generated."
             ),
@@ -159,6 +210,7 @@ class MarketScanner:
             "scanned": len(ranked),
             "watchlist": watchlist,
             "unavailable": unavailable,
+            "active_filters": dict(self.filters),
             "warning": (
                 "Price-structure watchlist only. No entry, stop-loss, take-profit "
                 "or win probability is produced."
