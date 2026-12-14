@@ -60,17 +60,17 @@ class MarketScanner:
             return "NO_CONFLUENCE", 0
 
         direction = next(iter(directions))
-        structure = analyses["15m"]
+        structure = analyses.get("15m", {})
         required_triggers = []
         if self.filters["bos"]:
             required_triggers.append(
-                structure["bullish_bos"] if direction == "BULLISH"
-                else structure["bearish_bos"]
+                structure.get("bullish_bos", False) if direction == "BULLISH"
+                else structure.get("bearish_bos", False)
             )
         if self.filters["liquidity_sweep"]:
             required_triggers.append(
-                structure["bullish_liquidity_sweep"] if direction == "BULLISH"
-                else structure["bearish_liquidity_sweep"]
+                structure.get("bullish_liquidity_sweep", False) if direction == "BULLISH"
+                else structure.get("bearish_liquidity_sweep", False)
             )
         if required_triggers and not all(required_triggers):
             return "NO_CONFLUENCE", 0
@@ -114,24 +114,31 @@ class MarketScanner:
 
     async def _scan_symbol(self, contract: dict) -> dict:
         symbol = contract["symbol"]
+        required_timeframes = [
+            timeframe
+            for key, timeframe in TREND_FILTER_TIMEFRAMES.items()
+            if self.filters[key]
+        ]
+        if self.filters["bos"] or self.filters["liquidity_sweep"]:
+            if "15m" not in required_timeframes:
+                required_timeframes.append("15m")
         results = await asyncio.gather(
-            *(self._candles(symbol, timeframe) for timeframe in TIMEFRAMES),
+            *(self._candles(symbol, timeframe) for timeframe in required_timeframes),
             return_exceptions=True,
         )
-        if any(isinstance(result, Exception) for result in results):
-            errors = [
-                f"{timeframe}: {type(result).__name__}"
-                for timeframe, result in zip(TIMEFRAMES, results)
-                if isinstance(result, Exception)
-            ]
+        errors = [
+            f"{timeframe}: {type(result).__name__}"
+            for timeframe, result in zip(required_timeframes, results)
+            if isinstance(result, Exception)
+        ]
+        if errors:
             return {"symbol": symbol, "status": "DATA_UNAVAILABLE", "errors": errors}
 
         analyses = {
             timeframe: self._trend(candles)
-            for timeframe, candles in zip(TIMEFRAMES, results)
+            for timeframe, candles in zip(required_timeframes, results)
         }
         trends = {timeframe: item["trend"] for timeframe, item in analyses.items()}
-        last_prices = {timeframe: item["close"] for timeframe, item in analyses.items()}
         status, aligned_timeframes = self._classify(analyses)
 
         structure = {
@@ -150,7 +157,7 @@ class MarketScanner:
             "status": status,
             "trend": trends,
             "structure": structure,
-            "last_price_15m": last_prices["15m"],
+            "last_price_15m": analyses.get("15m", {}).get("close"),
             "turnover_24h": self._turnover(contract),
             "aligned_timeframes": aligned_timeframes,
             "active_filters": dict(self.filters),
