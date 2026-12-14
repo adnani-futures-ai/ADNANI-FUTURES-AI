@@ -10,6 +10,17 @@ export const DEFAULT_FILTER_SETTINGS = Object.freeze({
   relative_volume_confirm_ratio: 1.5,
   min_turnover_usd: 100000,
   max_spread_pct: 0.15,
+  enable_independent_vote: true,
+  enable_relative_volume: true,
+  enable_supertrend: true,
+  enable_rsi: true,
+});
+
+export const FILTER_TOGGLE_META = Object.freeze({
+  enable_independent_vote: { label: "رأی روند مستقل" },
+  enable_relative_volume: { label: "حجم نسبی" },
+  enable_supertrend: { label: "سوپرترند" },
+  enable_rsi: { label: "RSI" },
 });
 
 export const FILTER_SETTING_META = Object.freeze({
@@ -33,6 +44,9 @@ export function normalizeFilterSettings(raw) {
   }
   source = source && typeof source === "object" && !Array.isArray(source) ? source : {};
   const result = { ...DEFAULT_FILTER_SETTINGS };
+  for (const [key, enabled] of Object.entries(FILTER_TOGGLE_META)) {
+    result[key] = typeof source[key] === "boolean" ? source[key] : DEFAULT_FILTER_SETTINGS[key];
+  }
   for (const [key, meta] of Object.entries(FILTER_SETTING_META)) {
     const value = Number(source[key]);
     if (Number.isFinite(value) && value >= meta.min && value <= meta.max) {
