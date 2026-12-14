@@ -175,7 +175,7 @@ test("pending short signal requires a completed 15m close below entry", () => {
 
 test("pending signals are invalidated when their setup loses confluence before entry", () => {
   const signal={direction:"LONG",status:"PENDING",entry_price:101,stop_loss:99,take_profit_1:105};
-  const result=evaluateSignalTransition(signal,{high:100.8,low:100.1},{status:"NO_CONFLUENCE"});
+  const result=evaluateSignalTransition(signal,{high:100.8,low:100.1,close:100.5},{status:"NO_CONFLUENCE"});
   assert.equal(result.status,"FINISHED");
   assert.equal(result.outcome,"NEUTRAL");
   assert.equal(result.reason,"invalidated_before_entry");
