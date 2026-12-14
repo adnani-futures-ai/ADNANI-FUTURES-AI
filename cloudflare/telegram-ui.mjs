@@ -579,6 +579,11 @@ async function textState(env,id,chat,text) {
     await clearState(env,id); await send(env,chat,"تعرفه ذخیره شد. اشتراک‌های قبلی با قیمت ثبت‌شده خود باقی می‌مانند.",ADMIN);return true;
   }
   if(s.name==="EDIT_FILTER_SETTING"){
+    if(!(await isAdmin(env,id))){
+      await clearState(env,id);
+      await send(env,chat,"⛔ دسترسی مدیر برای تغییر فیلترها لازم است.");
+      return true;
+    }
     const key=s.data?.key,meta=FILTER_SETTING_META[key];
     if(!meta){await clearState(env,id);await send(env,chat,"پارامتر تنظیمات معتبر نیست.");return true;}
     let value;
