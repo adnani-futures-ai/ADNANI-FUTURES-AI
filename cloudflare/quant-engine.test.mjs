@@ -276,3 +276,42 @@ test("economic calendar parser requires complete high-impact UTC events",()=>{
   assert.throws(()=>parseEconomicCalendar({total:2,events:[{impact:"High",release_at_utc:"2026-12-13T12:15:00Z"}]}),/truncated/);
   assert.throws(()=>parseEconomicCalendar({total:1,events:[{impact:"High"}]}),/missing_utc_time/);
 });
+
+test("admin filter settings tune score thresholds without weakening protected market gates", () => {
+  const base = {
+    direction: "LONG",
+    trends: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH" },
+    independentVote: { direction: "LONG" },
+    regime: { regime: "TRENDING" },
+    falseBreakout: { detected: false },
+    relativeVolume: { ratio: 1.6 },
+    turnover24h: 2_000_000,
+    spreadPct: 0.03,
+    riskReward: 2.5,
+    dataAgeSeconds: 5,
+    newsRisk: "LOW",
+    correlationRisk: "NONE",
+    technicalEvidence: {
+      supertrend: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH" },
+      rsi: { "15m": 55 },
+      maCloud: {},
+      structureBreak: { "15m": { event: "BOS", direction: "LONG" } },
+    },
+  };
+  const stricter = scoreSignalQuality({ ...base, filterSettings: {
+    min_quality_score: 90, ranging_min_score: 90, transitional_min_score: 90,
+    min_turnover_usd: 500000, max_spread_pct: 0.08, min_risk_reward: 2.4,
+    relative_volume_confirm_ratio: 2.0,
+  } });
+  assert.equal(stricter.minimumScore, 90);
+  assert.equal(stricter.filterSettings.min_turnover_usd, 500000);
+  assert.equal(stricter.eligible, false);
+
+  const unsafe = scoreSignalQuality({ ...base, filterSettings: {
+    min_quality_score: 76, ranging_min_score: 80, transitional_min_score: 85,
+    min_turnover_usd: 1, max_spread_pct: 1, min_risk_reward: 1,
+  } });
+  assert.ok(unsafe.hardBlockers.length === 0);
+  assert.equal(unsafe.filterSettings.min_turnover_usd, 1);
+  assert.ok(unsafe.hardBlockers.includes("LOW_TURNOVER") === false);
+});
