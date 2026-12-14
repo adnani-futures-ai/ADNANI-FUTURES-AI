@@ -1,0 +1,222 @@
+import sqlite3
+from datetime import datetime, timedelta
+
+import pytest
+
+from adnani.database import Database, _utc_now
+
+
+def test_user_access_and_subscription_are_persistent(tmp_path):
+    db = Database(tmp_path / "test.sqlite3")
+    db.initialize()
+    db.register_seen_user(111, "trader", "Test")
+    assert not db.is_active_subscriber(111)
+
+    db.set_user_access(900, 111, active=True)
+    assert not db.is_active_subscriber(111)
+    db.set_user_access(900, 111, subscribed=True)
+    assert db.is_active_subscriber(111)
+
+    reopened = Database(tmp_path / "test.sqlite3")
+    assert reopened.is_active_subscriber(111)
+    reopened.set_user_access(900, 111, active=False)
+    assert not reopened.is_active_subscriber(111)
+
+
+def test_subscription_expiry_is_enforced(tmp_path):
+    db = Database(tmp_path / "expiry.sqlite3")
+    db.initialize()
+    db.set_user_access(900, 222, active=True)
+    db.set_user_access(900, 222, subscribed=True, subscription_days=1)
+    assert db.is_active_subscriber(222)
+
+    expired = (_utc_now() - timedelta(days=1)).isoformat()
+    with db.session() as connection:
+        connection.execute(
+            "UPDATE users SET subscription_expires_at = ? WHERE telegram_id = ?",
+            (expired, 222),
+        )
+    assert not db.is_active_subscriber(222)
+
+
+def test_audit_log_records_admin_changes(tmp_path):
+    db = Database(tmp_path / "audit.sqlite3")
+    db.initialize()
+    db.set_user_access(900, 222, active=True)
+    with db.session() as connection:
+        row = connection.execute("SELECT * FROM audit_events").fetchone()
+    assert row["actor_telegram_id"] == 900
+    assert row["target_telegram_id"] == 222
+    assert row["action"] == "user_access_updated"
+
+
+def test_existing_user_table_gets_subscription_expiry_migration(tmp_path):
+    path = tmp_path / "legacy.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.execute("""
+        CREATE TABLE users (
+            telegram_id INTEGER PRIMARY KEY,
+            username TEXT NOT NULL DEFAULT '',
+            first_name TEXT NOT NULL DEFAULT '',
+            active INTEGER NOT NULL DEFAULT 0,
+            subscribed INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
+    connection.commit()
+    connection.close()
+
+    db = Database(path)
+    db.initialize()
+    with db.session() as connection:
+        columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(users)")
+        }
+    assert "subscription_expires_at" in columns
+
+
+def test_cannot_subscribe_inactive_user(tmp_path):
+    db = Database(tmp_path / "inactive.sqlite3")
+    db.initialize()
+    with pytest.raises(ValueError, match="inactive"):
+        db.set_user_access(900, 333, subscribed=True, subscription_days=30)
+
+
+def test_subscription_defaults_to_thirty_days(tmp_path):
+    db = Database(tmp_path / "default-duration.sqlite3")
+    db.initialize()
+    db.set_user_access(900, 444, active=True)
+    before = _utc_now()
+    db.set_user_access(900, 444, subscribed=True)
+    expiry = datetime.fromisoformat(db.get_user(444)["subscription_expires_at"])
+    remaining = expiry - before
+    assert timedelta(days=29, hours=23) < remaining <= timedelta(days=30, seconds=1)
+
+
+def test_scan_runs_are_persisted_with_summary_and_payload(tmp_path):
+    db = Database(tmp_path / "scans.sqlite3")
+    db.initialize()
+    first_id = db.save_scan_run({
+        "status": "COMPLETED",
+        "scanned": 3,
+        "watchlist": [
+            {"symbol": "XBTUSDTM", "status": "WATCH_LONG"},
+            {"symbol": "ETHUSDTM", "status": "NO_CONFLUENCE"},
+        ],
+        "unavailable": [{"symbol": "SOLUSDTM"}],
+    })
+    second_id = db.save_scan_run({
+        "status": "COMPLETED",
+        "scanned": 1,
+        "watchlist": [],
+        "unavailable": [],
+    })
+    assert second_id > first_id
+    latest = db.get_latest_scan()
+    assert latest["id"] == second_id
+    assert latest["payload"]["scanned"] == 1
+    history = db.get_recent_scans(2)
+    assert [item["id"] for item in history] == [second_id, first_id]
+    assert history[1]["watch_count"] == 1
+    assert history[1]["unavailable_count"] == 1
+
+
+def test_scan_history_rejects_invalid_limit(tmp_path):
+    db = Database(tmp_path / "scan-limit.sqlite3")
+    db.initialize()
+    with pytest.raises(ValueError):
+        db.get_recent_scans(0)
+
+
+def test_backtest_runs_are_persisted_and_listed(tmp_path):
+    db = Database(tmp_path / "backtests.sqlite3")
+    db.initialize()
+    first = db.save_backtest_run({
+        "symbol": "XBTUSDTM",
+        "status": "INSUFFICIENT_SAMPLE",
+        "trades": 12,
+        "net_return_pct": 1.25,
+    })
+    second = db.save_backtest_run({
+        "symbol": "ETHUSDTM",
+        "status": "INSUFFICIENT_SAMPLE",
+        "trades": 8,
+        "net_return_pct": -0.5,
+    })
+    assert second > first
+    history = db.get_recent_backtests(2)
+    assert [item["symbol"] for item in history] == ["ETHUSDTM", "XBTUSDTM"]
+    assert history[0]["net_return_pct"] == -0.5
+
+def test_scanner_notification_state_persists_until_delivery(tmp_path):
+    db = Database(tmp_path / "notification-state.sqlite3")
+    db.initialize()
+    assert db.get_scanner_notification_state() == {}
+    watch = {"XBTUSDTM": "WATCH_LONG", "ETHUSDTM": "WATCH_SHORT"}
+    db.set_scanner_notification_state(watch)
+    assert db.get_scanner_notification_state() == watch
+    db.set_scanner_notification_state({})
+    assert db.get_scanner_notification_state() == {}
+
+
+def test_scanner_notification_state_rejects_invalid_status(tmp_path):
+    db = Database(tmp_path / "notification-invalid.sqlite3")
+    db.initialize()
+    with pytest.raises(ValueError):
+        db.set_scanner_notification_state({"XBTUSDTM": "NO_CONFLUENCE"})
+
+def test_runtime_scan_settings_use_defaults_and_persist_updates(tmp_path):
+    db = Database(tmp_path / "runtime-settings.sqlite3")
+    db.initialize()
+    assert db.get_runtime_setting("scan_interval_seconds", 300) == 300
+    assert db.get_runtime_setting("scan_max_symbols", 15) == 15
+    db.set_runtime_setting("scan_interval_seconds", 600)
+    db.set_runtime_setting("scan_max_symbols", 25)
+    assert db.get_runtime_setting("scan_interval_seconds", 300) == 600
+    assert db.get_runtime_setting("scan_max_symbols", 15) == 25
+
+
+def test_runtime_scan_settings_enforce_safe_bounds(tmp_path):
+    db = Database(tmp_path / "runtime-bounds.sqlite3")
+    db.initialize()
+    with pytest.raises(ValueError):
+        db.set_runtime_setting("scan_interval_seconds", 10)
+    with pytest.raises(ValueError):
+        db.set_runtime_setting("scan_max_symbols", 100)
+    with pytest.raises(ValueError):
+        db.set_runtime_setting("risk_per_trade_percent", 10)
+
+
+
+def test_filter_settings_default_and_persist(tmp_path):
+    db = Database(tmp_path / "filters.sqlite3")
+    db.initialize()
+    defaults = db.get_filter_settings()
+    assert defaults == {
+        "trend_4h": True, "trend_1h": True, "trend_15m": True,
+        "bos": False, "liquidity_sweep": False,
+    }
+    db.set_filter_setting("trend_4h", False)
+    db.set_filter_setting("bos", True)
+    reopened = Database(tmp_path / "filters.sqlite3")
+    assert reopened.get_filter_settings()["trend_4h"] is False
+    assert reopened.get_filter_settings()["bos"] is True
+
+
+def test_filter_settings_cannot_disable_every_trend_filter(tmp_path):
+    db = Database(tmp_path / "filters-guard.sqlite3")
+    db.initialize()
+    db.set_filter_setting("trend_4h", False)
+    db.set_filter_setting("trend_1h", False)
+    with pytest.raises(ValueError, match="At least one timeframe"):
+        db.set_filter_setting("trend_15m", False)
+
+
+def test_filter_settings_reject_unknown_keys_and_non_boolean_values(tmp_path):
+    db = Database(tmp_path / "filters-invalid.sqlite3")
+    db.initialize()
+    with pytest.raises(ValueError, match="Unsupported"):
+        db.set_filter_setting("ema", True)
+    with pytest.raises(ValueError, match="boolean"):
+        db.set_filter_setting("bos", "yes")

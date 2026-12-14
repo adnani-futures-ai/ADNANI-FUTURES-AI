@@ -1,0 +1,145 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "rebuild/**"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runner_probe:
+    name: Hosted runner allocation probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Confirm runner allocation
+        run: echo "GitHub-hosted runner successfully started."
+
+  tests:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Lint
+        run: ruff check --select E,F src tests scripts
+      - name: Compile application and operational scripts
+        run: |
+          python -m compileall -q src scripts tests
+          bash -n scripts/start_termux.sh scripts/validate_local.sh
+      - name: Test
+        run: pytest -q
+      - name: Test isolated Cloudflare Worker runtime
+        run: node --test cloudflare/worker.test.mjs
+
+  live_kucoin_public:
+    name: Live KuCoin public API verification
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install runtime dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+      - name: Verify live public futures endpoints
+        run: python scripts/verify_kucoin_public.py
+      - name: Run rolling walk-forward and parameter sensitivity
+        run: |
+          set +e
+          python scripts/walk_forward_validation.py XBTUSDTM
+          result=$?
+          if [ "$result" -eq 2 ]; then
+            echo "Research report says NOT_VALIDATED; this is an expected non-release result."
+            exit 0
+          fi
+          exit "$result"
+
+  staging_health:
+    name: External Cloudflare staging health
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify deployed Worker, D1 and recent scheduled scan
+        env:
+          HEALTH_URL: https://adnani-kucoin-staging.tir140412.workers.dev/health
+        run: |
+          curl --fail --silent --show-error --retry 3 --retry-delay 2 --max-time 15 "$HEALTH_URL" -o health.json
+          webhook_status="$(curl --silent --output /tmp/webhook-response.txt --write-out '%{http_code}' --max-time 15 -X POST "${HEALTH_URL%/health}/telegram" -H 'Content-Type: application/json' --data '{}')"
+          test "$webhook_status" = "401" || { echo "Unauthenticated Telegram webhook returned HTTP $webhook_status, expected 401"; cat /tmp/webhook-response.txt; exit 1; }
+          python - <<'PY'
+          import json
+          from datetime import datetime, timezone
+
+          with open("health.json", encoding="utf-8") as handle:
+              data = json.load(handle)
+
+          required = {
+              "ok": True,
+              "service": "adnani-kucoin-staging",
+              "exchange": "kucoin-classic-futures-usdtm",
+              "mode": "signal-only",
+              "database": "connected",
+          }
+          for key, expected in required.items():
+              actual = data.get(key)
+              if actual != expected:
+                  raise SystemExit(f"Health check failed: {key}={actual!r}, expected {expected!r}")
+
+          scan = data.get("lastScan")
+          if not isinstance(scan, dict) or scan.get("status") != "COMPLETED":
+              raise SystemExit("Health check failed: no completed scheduled scan is recorded")
+
+          completed = datetime.fromisoformat(scan["completed_at"].replace("Z", "+00:00"))
+          age_seconds = (datetime.now(timezone.utc) - completed).total_seconds()
+          if age_seconds < -120 or age_seconds > 1200:
+              raise SystemExit(f"Health check failed: last scan age is {age_seconds:.0f}s")
+
+          print(f"Cloudflare staging healthy; latest scan age={age_seconds:.0f}s; scanned={scan.get('scanned_count')}")
+          PY
+
+  docker_build:
+    name: Docker image and Compose configuration
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose configuration
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+      - name: Build production image
+        run: docker build --pull -t adnani-futures-ai:ci .
+      - name: Run container health smoke test
+        run: |
+          docker volume create adnani-smoke-data
+          docker run -d --name adnani-smoke \
+            -p 127.0.0.1:8000:8000 \
+            -e DATABASE_URL=sqlite:////data/adnani.db \
+            -v adnani-smoke-data:/data \
+            adnani-futures-ai:ci
+          trap 'docker rm -f adnani-smoke >/dev/null 2>&1 || true; docker volume rm adnani-smoke-data >/dev/null 2>&1 || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8000/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs adnani-smoke
+          exit 1
