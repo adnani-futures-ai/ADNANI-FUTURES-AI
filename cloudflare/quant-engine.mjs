@@ -216,10 +216,12 @@ export function scoreSignalQuality(input = {}) {
   }
 
   const vote = input.independentVote?.direction;
-  if (vote === direction) score += 7;
-  else if (vote === "LONG" || vote === "SHORT") {
-    reasons.push("رأی شیب مستقل با ساختار قیمت هم‌جهت نیست؛ به‌عنوان هشدار کمکی ثبت شد");
-  } else reasons.push("رأی شیب مستقل خنثی یا ناموجود است؛ فیلتر اصلی همچنان ساختار قیمت است");
+  if (filterSettings.enable_independent_vote) {
+    if (vote === direction) score += 7;
+    else if (vote === "LONG" || vote === "SHORT") {
+      reasons.push("رأی شیب مستقل با ساختار قیمت هم‌جهت نیست؛ به‌عنوان هشدار کمکی ثبت شد");
+    } else reasons.push("رأی شیب مستقل خنثی یا ناموجود است؛ فیلتر اصلی همچنان ساختار قیمت است");
+  } else reasons.push("فیلتر رأی روند مستقل توسط مدیر خاموش است");
 
   const regime = input.regime?.regime;
   let minimumScore = clamp(Number(filterSettings.min_quality_score) || 76, 76, 95);
@@ -245,12 +247,14 @@ export function scoreSignalQuality(input = {}) {
 
   // Volume is deliberately auxiliary: low or unavailable volume never blocks a setup by itself.
   const volumeRatio = numberOrMissing(input.relativeVolume?.ratio);
-  if (Number.isFinite(volumeRatio)) {
-    if (volumeRatio >= volumeConfirmRatio) score += 3;
-    else if (volumeRatio >= 1) score += 2;
-    else if (volumeRatio >= 0.7) score += 1;
-    else reasons.push("حجم نسبی ضعیف است؛ به‌عنوان هشدار کمکی ثبت شد");
-  } else reasons.push("حجم نسبی در دسترس نیست؛ بدون وتوی سیگنال");
+  if (filterSettings.enable_relative_volume) {
+    if (Number.isFinite(volumeRatio)) {
+      if (volumeRatio >= volumeConfirmRatio) score += 3;
+      else if (volumeRatio >= 1) score += 2;
+      else if (volumeRatio >= 0.7) score += 1;
+      else reasons.push("حجم نسبی ضعیف است؛ به‌عنوان هشدار کمکی ثبت شد");
+    } else reasons.push("حجم نسبی در دسترس نیست؛ بدون وتوی سیگنال");
+  } else reasons.push("فیلتر حجم نسبی توسط مدیر خاموش است");
 
   const turnover = numberOrMissing(input.turnover24h);
   if (Number.isFinite(turnover)) {
@@ -333,21 +337,25 @@ export function scoreSignalQuality(input = {}) {
   } else missingEvidence.push("ریسک همبستگی قابل ارزیابی نیست");
 
   // Supertrend is corroborating evidence, never a standalone direction gate.
-  const supertrend = input.technicalEvidence?.supertrend || {};
-  const matchingSupertrend = ["4h", "1h", "15m"].filter(tf => supertrend[tf] === expectedTrend).length;
-  score += matchingSupertrend * 2;
-  if (matchingSupertrend < 3) reasons.push("Supertrend همه تایم‌فریم‌ها هم‌جهت نیست؛ نقش آن صرفاً تأییدی است");
+  if (filterSettings.enable_supertrend) {
+    const supertrend = input.technicalEvidence?.supertrend || {};
+    const matchingSupertrend = ["4h", "1h", "15m"].filter(tf => supertrend[tf] === expectedTrend).length;
+    score += matchingSupertrend * 2;
+    if (matchingSupertrend < 3) reasons.push("Supertrend همه تایم‌فریم‌ها هم‌جهت نیست؛ نقش آن صرفاً تأییدی است");
+  } else reasons.push("فیلتر سوپرترند توسط مدیر خاموش است");
 
   // RSI is a momentum-exhaustion warning, not an absolute overbought/oversold veto.
-  const rsi15m = numberOrMissing(input.technicalEvidence?.rsi?.["15m"]);
-  const rsiOverbought = clamp(Number(filterSettings.rsi_overbought) || 70, 65, 80);
-  const rsiOversold = clamp(Number(filterSettings.rsi_oversold) || 30, 20, 35);
-  if (Number.isFinite(rsi15m)) {
-    const exhausted = direction === "LONG" ? rsi15m >= rsiOverbought : direction === "SHORT" ? rsi15m <= rsiOversold : false;
-    if (exhausted) reasons.push("هشدار اشباع مومنتوم در RSI پانزده‌دقیقه؛ امتیاز تأییدی کاهش یافت");
-    else if (rsi15m >= 35 && rsi15m <= 65) score += 4;
-    else score += 2;
-  } else reasons.push("RSI پانزده‌دقیقه در دسترس نیست؛ فقط هشدار تشخیصی");
+  if (filterSettings.enable_rsi) {
+    const rsi15m = numberOrMissing(input.technicalEvidence?.rsi?.["15m"]);
+    const rsiOverbought = clamp(Number(filterSettings.rsi_overbought) || 70, 65, 80);
+    const rsiOversold = clamp(Number(filterSettings.rsi_oversold) || 30, 20, 35);
+    if (Number.isFinite(rsi15m)) {
+      const exhausted = direction === "LONG" ? rsi15m >= rsiOverbought : direction === "SHORT" ? rsi15m <= rsiOversold : false;
+      if (exhausted) reasons.push("هشدار اشباع مومنتوم در RSI پانزده‌دقیقه؛ امتیاز تأییدی کاهش یافت");
+      else if (rsi15m >= 35 && rsi15m <= 65) score += 4;
+      else score += 2;
+    } else reasons.push("RSI پانزده‌دقیقه در دسترس نیست؛ فقط هشدار تشخیصی");
+  } else reasons.push("فیلتر RSI توسط مدیر خاموش است");
 
   const structureBreak = input.technicalEvidence?.structureBreak?.["15m"];
   if (structureBreak?.event === "CHoCH" && structureBreak.direction && structureBreak.direction !== direction) {
