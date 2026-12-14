@@ -186,3 +186,37 @@ def test_runtime_scan_settings_enforce_safe_bounds(tmp_path):
         db.set_runtime_setting("scan_max_symbols", 100)
     with pytest.raises(ValueError):
         db.set_runtime_setting("risk_per_trade_percent", 10)
+
+
+
+def test_filter_settings_default_and_persist(tmp_path):
+    db = Database(tmp_path / "filters.sqlite3")
+    db.initialize()
+    defaults = db.get_filter_settings()
+    assert defaults == {
+        "trend_4h": True, "trend_1h": True, "trend_15m": True,
+        "bos": False, "liquidity_sweep": False,
+    }
+    db.set_filter_setting("trend_4h", False)
+    db.set_filter_setting("bos", True)
+    reopened = Database(tmp_path / "filters.sqlite3")
+    assert reopened.get_filter_settings()["trend_4h"] is False
+    assert reopened.get_filter_settings()["bos"] is True
+
+
+def test_filter_settings_cannot_disable_every_trend_filter(tmp_path):
+    db = Database(tmp_path / "filters-guard.sqlite3")
+    db.initialize()
+    db.set_filter_setting("trend_4h", False)
+    db.set_filter_setting("trend_1h", False)
+    with pytest.raises(ValueError, match="At least one timeframe"):
+        db.set_filter_setting("trend_15m", False)
+
+
+def test_filter_settings_reject_unknown_keys_and_non_boolean_values(tmp_path):
+    db = Database(tmp_path / "filters-invalid.sqlite3")
+    db.initialize()
+    with pytest.raises(ValueError, match="Unsupported"):
+        db.set_filter_setting("ema", True)
+    with pytest.raises(ValueError, match="boolean"):
+        db.set_filter_setting("bos", "yes")
