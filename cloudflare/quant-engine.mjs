@@ -363,6 +363,7 @@ export function scoreSignalQuality(input = {}) {
     reasons: [...reasons, ...missingEvidence],
     missingEvidence,
     hardBlockers,
+    technicalEvidence: input.technicalEvidence || null,
   };
 }
 
