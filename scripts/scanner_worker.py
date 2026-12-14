@@ -50,6 +50,7 @@ async def run_scanner_worker() -> None:
             "scan_interval_seconds", settings.scan_interval_seconds
         )
         try:
+            scanner.set_filters(database.get_filter_settings())
             result = await scanner.scan(scan_limit)
         except Exception as exc:
             result = {
