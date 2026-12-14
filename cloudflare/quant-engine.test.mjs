@@ -173,6 +173,16 @@ test("RSI and Supertrend provide supporting multi-timeframe evidence", () => {
   assert.equal(evidence.structureBreak["15m"].event, "BOS");
 });
 
+test("missing swing levels never create a phantom BOS event", () => {
+  const up = candles("up", 60);
+  const evidence = analyzeTechnicalEvidence({ "4h": up, "1h": up, "15m": up }, {
+    "4h": { trend: "BULLISH", swingHigh: null, swingLow: null },
+    "1h": { trend: "BULLISH", swingHigh: null, swingLow: null },
+    "15m": { trend: "BULLISH", swingHigh: null, swingLow: null },
+  });
+  assert.equal(evidence.structureBreak["15m"].event, "NONE");
+});
+
 test("low or unavailable relative volume is auxiliary and cannot veto an otherwise valid setup", () => {
   const base = {
     direction: "LONG",
