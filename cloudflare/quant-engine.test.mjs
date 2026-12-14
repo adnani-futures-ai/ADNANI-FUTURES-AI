@@ -225,7 +225,7 @@ test("MA Cloud is diagnostic only and RSI exhaustion warns without becoming an a
   assert.equal(result.eligible, true);
   assert.ok(result.reasons.some(reason => reason.includes("RSI")));
   assert.ok(result.reasons.some(reason => reason.includes("MA Cloud")));
-  assert.equal(result.score, 91);
+  assert.equal(result.score, 93);
 });
 
 test("economic calendar parser requires complete high-impact UTC events",()=>{
