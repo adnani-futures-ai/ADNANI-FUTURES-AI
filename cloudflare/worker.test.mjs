@@ -262,7 +262,7 @@ test("signal notification shows fixed levels and decision evidence without calli
     signal: {
       symbol: "BTCUSDTM", direction: "LONG", entry_price: 100, stop_loss: 98,
       take_profit_1: 104, leverage: 3, quality_score: 82,
-      quality_json: JSON.stringify({ reasons: ["حجم نسبی پایین‌تر از حد مطلوب است"] }),
+      quality_json: JSON.stringify({ reasons: ["حجم نسبی ضعیف است"], technicalEvidence: { supertrend: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BEARISH" }, rsi: { "4h": 61, "1h": 68, "15m": 76 }, maCloud: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BEARISH" }, structureBreak: { "15m": { event: "BOS", direction: "LONG" } } } }),
       market_regime: "TRENDING", independent_vote: "LONG", correlation_risk: "LOW",
     },
   });
@@ -273,6 +273,10 @@ test("signal notification shows fixed levels and decision evidence without calli
   assert.ok(message.includes("Take: 104"));
   assert.ok(message.includes("امتیاز کیفیت: 82/100 (احتمال برد نیست)"));
   assert.ok(message.includes("رأی موتور مستقل: LONG"));
+  assert.ok(message.includes("Supertrend 4H/1H/15M: 4h:BULLISH / 1h:BULLISH / 15m:BEARISH"));
+  assert.ok(message.includes("RSI 4H/1H/15M: 4h:61 / 1h:68 / 15m:76"));
+  assert.ok(message.includes("MA Cloud 10/40 (تشخیصی): 4h:BULLISH / 1h:BULLISH / 15m:BEARISH"));
+  assert.ok(message.includes("ساختار 15M: BOS LONG"));
   assert.ok(message.includes("ملاحظات کیفیت: حجم نسبی پایین‌تر از حد مطلوب است"));
   assert.ok(!message.includes("احتمال موفقیت: 82%"));
   const short = formatSignalNotification({ kind: "ISSUED", signal: { symbol: "ETHUSDTM", direction: "SHORT", entry_price: 50, stop_loss: 52, take_profit_1: 46 } });
