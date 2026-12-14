@@ -38,7 +38,7 @@ jobs:
           node --check cloudflare/worker.mjs
           node --check cloudflare/telegram-ui.mjs
           node --check cloudflare/trade-management.mjs
-          node --check cloudflare/filter-settings.mjs
+          node --check cloudflare/filter-settings.mjs\n          node --check cloudflare/quant-engine.mjs
       - name: Apply Cloudflare D1 migrations to a clean SQLite database
         run: |
           python - <<'PY'
@@ -187,7 +187,7 @@ jobs:
           print("All D1 migrations applied successfully to clean SQLite database")
           PY
       - name: Test isolated Cloudflare Worker runtime
-        run: node --test cloudflare/worker.test.mjs cloudflare/quant-engine.test.mjs cloudflare/trade-management.test.mjs
+        run: node --test cloudflare/worker.test.mjs cloudflare/quant-engine.test.mjs cloudflare/trade-management.test.mjs cloudflare/filter-settings.test.mjs
 
   live_kucoin_public:
     needs: docker_build
