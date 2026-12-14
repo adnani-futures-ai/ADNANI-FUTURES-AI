@@ -1,3 +1,4 @@
+import { normalizeFilterSettings } from "./filter-settings.mjs";
 const finite = value => Number.isFinite(Number(value));
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
@@ -152,13 +153,16 @@ function simpleMovingAverage(values, period) {
   return slice.reduce((sum, value) => sum + value, 0) / period;
 }
 
-export function analyzeTechnicalEvidence(candleSeries = {}, structures = {}) {
+export function analyzeTechnicalEvidence(candleSeries = {}, structures = {}, filterSettings = {}) {
+  const rsiPeriod = Number(filterSettings.rsi_period) || 14;
+  const supertrendPeriod = Number(filterSettings.supertrend_atr_period) || 10;
+  const supertrendMultiplier = Number(filterSettings.supertrend_multiplier) || 3;
   const evidence = { supertrend: {}, rsi: {}, maCloud: {}, structureBreak: {} };
   for (const timeframe of ["4h", "1h", "15m"]) {
     const rows = candleSeries[timeframe];
     const structure = structures[timeframe] || {};
-    const rsi = calculateRsi(rows);
-    const supertrend = calculateSupertrend(rows);
+    const rsi = calculateRsi(rows, rsiPeriod);
+    const supertrend = calculateSupertrend(rows, supertrendPeriod, supertrendMultiplier);
     const closes = Array.isArray(rows) ? rows.map(row => Number(row.close)) : [];
     const fast = simpleMovingAverage(closes, 10);
     const slow = simpleMovingAverage(closes, 40);
@@ -193,6 +197,11 @@ export function scoreSignalQuality(input = {}) {
   const direction = input.direction;
   const trends = input.trends || {};
   const expectedTrend = direction === "LONG" ? "BULLISH" : direction === "SHORT" ? "BEARISH" : null;
+  const filterSettings = normalizeFilterSettings(input.filterSettings || {});
+  const minTurnover = Math.max(100000, Number(filterSettings.min_turnover_usd) || 100000);
+  const maxSpread = clamp(Number(filterSettings.max_spread_pct ?? 0.15), 0.05, 0.15);
+  const minRiskReward = 2;
+  const volumeConfirmRatio = clamp(Number(filterSettings.relative_volume_confirm_ratio) || 1.5, 1, 3);
 
   // Primary structure gate: 4H and 1H lead; 15M must also agree before a setup can be published.
   if (!expectedTrend) {
@@ -207,21 +216,23 @@ export function scoreSignalQuality(input = {}) {
   }
 
   const vote = input.independentVote?.direction;
-  if (vote === direction) score += 7;
-  else if (vote === "LONG" || vote === "SHORT") {
-    reasons.push("رأی شیب مستقل با ساختار قیمت هم‌جهت نیست؛ به‌عنوان هشدار کمکی ثبت شد");
-  } else reasons.push("رأی شیب مستقل خنثی یا ناموجود است؛ فیلتر اصلی همچنان ساختار قیمت است");
+  if (filterSettings.enable_independent_vote) {
+    if (vote === direction) score += 7;
+    else if (vote === "LONG" || vote === "SHORT") {
+      reasons.push("رأی شیب مستقل با ساختار قیمت هم‌جهت نیست؛ به‌عنوان هشدار کمکی ثبت شد");
+    } else reasons.push("رأی شیب مستقل خنثی یا ناموجود است؛ فیلتر اصلی همچنان ساختار قیمت است");
+  } else reasons.push("فیلتر رأی روند مستقل توسط مدیر خاموش است");
 
   const regime = input.regime?.regime;
-  let minimumScore = 76;
+  let minimumScore = clamp(Number(filterSettings.min_quality_score) || 76, 76, 95);
   if (regime === "TRENDING") score += 7;
   else if (regime === "RANGING") {
     score += 4;
-    minimumScore = 80;
+    minimumScore = Math.max(minimumScore, clamp(Number(filterSettings.ranging_min_score) || 80, 80, 95));
     reasons.push("بازار رنج است؛ آستانه کیفیت سخت‌گیرانه‌تر شد");
   } else if (regime === "TRANSITIONAL") {
     score += 2;
-    minimumScore = 85;
+    minimumScore = Math.max(minimumScore, clamp(Number(filterSettings.transitional_min_score) || 85, 85, 98));
     reasons.push("بازار در حال گذار است؛ آستانه کیفیت سخت‌گیرانه‌تر شد");
   } else if (regime === "HIGH_VOLATILITY") {
     hardBlockers.push("HIGH_VOLATILITY");
@@ -236,20 +247,22 @@ export function scoreSignalQuality(input = {}) {
 
   // Volume is deliberately auxiliary: low or unavailable volume never blocks a setup by itself.
   const volumeRatio = numberOrMissing(input.relativeVolume?.ratio);
-  if (Number.isFinite(volumeRatio)) {
-    if (volumeRatio >= 1.5) score += 3;
-    else if (volumeRatio >= 1) score += 2;
-    else if (volumeRatio >= 0.7) score += 1;
-    else reasons.push("حجم نسبی ضعیف است؛ به‌عنوان هشدار کمکی ثبت شد");
-  } else reasons.push("حجم نسبی در دسترس نیست؛ بدون وتوی سیگنال");
+  if (filterSettings.enable_relative_volume) {
+    if (Number.isFinite(volumeRatio)) {
+      if (volumeRatio >= volumeConfirmRatio) score += 3;
+      else if (volumeRatio >= 1) score += 2;
+      else if (volumeRatio >= 0.7) score += 1;
+      else reasons.push("حجم نسبی ضعیف است؛ به‌عنوان هشدار کمکی ثبت شد");
+    } else reasons.push("حجم نسبی در دسترس نیست؛ بدون وتوی سیگنال");
+  } else reasons.push("فیلتر حجم نسبی توسط مدیر خاموش است");
 
   const turnover = numberOrMissing(input.turnover24h);
   if (Number.isFinite(turnover)) {
-    if (turnover >= 1_000_000) score += 7;
-    else if (turnover >= 500_000) {
+    if (turnover >= minTurnover * 10) score += 7;
+    else if (turnover >= minTurnover * 5) {
       score += 5;
       reasons.push("نقدشوندگی متوسط است");
-    } else if (turnover >= 100_000) {
+    } else if (turnover >= minTurnover) {
       score += 2;
       reasons.push("نقدشوندگی پایین‌تر از حد مطلوب است");
     } else {
@@ -260,11 +273,11 @@ export function scoreSignalQuality(input = {}) {
 
   const spread = numberOrMissing(input.spreadPct);
   if (Number.isFinite(spread)) {
-    if (spread <= 0.05) score += 9;
-    else if (spread <= 0.10) {
+    if (spread <= maxSpread / 3) score += 9;
+    else if (spread <= maxSpread * 2 / 3) {
       score += 7;
       reasons.push("اسپرد قابل قبول است اما ایده‌آل نیست");
-    } else if (spread <= 0.15) {
+    } else if (spread <= maxSpread) {
       score += 4;
       reasons.push("اسپرد نسبتاً زیاد است");
     } else {
@@ -275,11 +288,11 @@ export function scoreSignalQuality(input = {}) {
 
   const rr = numberOrMissing(input.riskReward);
   if (Number.isFinite(rr)) {
-    if (rr >= 2.5) score += 7;
-    else if (rr >= 2) score += 6;
+    if (rr >= minRiskReward + 0.5) score += 7;
+    else if (rr >= minRiskReward) score += 6;
     else {
       hardBlockers.push("LOW_RISK_REWARD");
-      reasons.push("نسبت ریسک به بازده کمتر از ۲ است");
+      reasons.push("نسبت ریسک به بازده کمتر از حداقل ۲R است");
     }
   } else missingEvidence.push("نسبت ریسک به بازده مشخص نیست");
 
@@ -324,19 +337,25 @@ export function scoreSignalQuality(input = {}) {
   } else missingEvidence.push("ریسک همبستگی قابل ارزیابی نیست");
 
   // Supertrend is corroborating evidence, never a standalone direction gate.
-  const supertrend = input.technicalEvidence?.supertrend || {};
-  const matchingSupertrend = ["4h", "1h", "15m"].filter(tf => supertrend[tf] === expectedTrend).length;
-  score += matchingSupertrend * 2;
-  if (matchingSupertrend < 3) reasons.push("Supertrend همه تایم‌فریم‌ها هم‌جهت نیست؛ نقش آن صرفاً تأییدی است");
+  if (filterSettings.enable_supertrend) {
+    const supertrend = input.technicalEvidence?.supertrend || {};
+    const matchingSupertrend = ["4h", "1h", "15m"].filter(tf => supertrend[tf] === expectedTrend).length;
+    score += matchingSupertrend * 2;
+    if (matchingSupertrend < 3) reasons.push("Supertrend همه تایم‌فریم‌ها هم‌جهت نیست؛ نقش آن صرفاً تأییدی است");
+  } else reasons.push("فیلتر سوپرترند توسط مدیر خاموش است");
 
   // RSI is a momentum-exhaustion warning, not an absolute overbought/oversold veto.
-  const rsi15m = numberOrMissing(input.technicalEvidence?.rsi?.["15m"]);
-  if (Number.isFinite(rsi15m)) {
-    const exhausted = direction === "LONG" ? rsi15m >= 70 : direction === "SHORT" ? rsi15m <= 30 : false;
-    if (exhausted) reasons.push("هشدار اشباع مومنتوم در RSI پانزده‌دقیقه؛ امتیاز تأییدی کاهش یافت");
-    else if (rsi15m >= 35 && rsi15m <= 65) score += 4;
-    else score += 2;
-  } else reasons.push("RSI پانزده‌دقیقه در دسترس نیست؛ فقط هشدار تشخیصی");
+  if (filterSettings.enable_rsi) {
+    const rsi15m = numberOrMissing(input.technicalEvidence?.rsi?.["15m"]);
+    const rsiOverbought = clamp(Number(filterSettings.rsi_overbought) || 70, 65, 80);
+    const rsiOversold = clamp(Number(filterSettings.rsi_oversold) || 30, 20, 35);
+    if (Number.isFinite(rsi15m)) {
+      const exhausted = direction === "LONG" ? rsi15m >= rsiOverbought : direction === "SHORT" ? rsi15m <= rsiOversold : false;
+      if (exhausted) reasons.push("هشدار اشباع مومنتوم در RSI پانزده‌دقیقه؛ امتیاز تأییدی کاهش یافت");
+      else if (rsi15m >= 35 && rsi15m <= 65) score += 4;
+      else score += 2;
+    } else reasons.push("RSI پانزده‌دقیقه در دسترس نیست؛ فقط هشدار تشخیصی");
+  } else reasons.push("فیلتر RSI توسط مدیر خاموش است");
 
   const structureBreak = input.technicalEvidence?.structureBreak?.["15m"];
   if (structureBreak?.event === "CHoCH" && structureBreak.direction && structureBreak.direction !== direction) {
@@ -363,6 +382,7 @@ export function scoreSignalQuality(input = {}) {
     missingEvidence,
     hardBlockers,
     technicalEvidence: input.technicalEvidence || null,
+    filterSettings: { ...filterSettings },
   };
 }
 

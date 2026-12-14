@@ -1,3 +1,5 @@
+import { DEFAULT_FILTER_SETTINGS, FILTER_SETTING_META, FILTER_TOGGLE_META, normalizeFilterSettings, parseFilterSetting } from "./filter-settings.mjs";
+
 const MAIN = {
   keyboard: [
     [{ text: "👤 اشتراک من" }, { text: "💎 طرح‌ها" }],
@@ -14,6 +16,7 @@ const ADMIN = {
     [{ text: "👥 کاربران" }, { text: "🛂 درخواست‌ها" }],
     [{ text: "💎 تعرفه‌ها" }, { text: "📣 ارسال پیام" }],
     [{ text: "📰 ریسک اخبار" }, { text: "🔔 تست اعلان" }],
+    [{ text: "⚙️ فیلترهای سیگنال" }],
     [{ text: "🆘 راهنما" }]
   ],
   resize_keyboard: true,
@@ -188,6 +191,38 @@ async function newsRiskPanel(env,chat) {
     "\n\nمنبع تقویم اقتصادی خودکار در صورت تنظیم Secret مربوطه فعال می‌شود. در نبود منبع معتبر، وضعیت نامشخص می‌ماند و سیگنال جدید صادر نمی‌شود. انتخاب دستی مدیر فقط موقت است: کم‌ریسک ۳۰ دقیقه و وضعیت نامشخص/ریسک بالا/بحرانی ۶۰ دقیقه.",{
       inline_keyboard:riskButtons
     });
+}
+async function filterSettingsPanel(env,chat) {
+  const row=await env.DB.prepare("SELECT config_json,updated_at,updated_by FROM strategy_filter_settings WHERE id=1").first();
+  const config=normalizeFilterSettings(row?.config_json||null);
+  const toggleLines=Object.entries(FILTER_TOGGLE_META).map(([key,meta]) =>
+    "• "+meta.label+": "+(config[key]?"🟢 روشن":"🔴 خاموش")
+  );
+  const lines=Object.entries(FILTER_SETTING_META).map(([key,meta]) =>
+    "• "+meta.label+": "+config[key]+(meta.unit?" "+meta.unit:"")
+  );
+  const keys=Object.keys(FILTER_SETTING_META);
+  const buttons=[];
+  for(let i=0;i<keys.length;i+=2){
+    buttons.push(keys.slice(i,i+2).map(key=>({
+      text:FILTER_SETTING_META[key].label,
+      callback_data:"filteredit:"+key
+    })));
+  }
+  for(const [key,meta] of Object.entries(FILTER_TOGGLE_META)){
+    buttons.push([{text:(config[key]?"🟢 خاموش‌کردن ":"⚪ روشن‌کردن ")+meta.label,callback_data:"filtertoggle:"+key}]);
+  }
+  buttons.push([{text:"♻️ بازگردانی تنظیمات پیش‌فرض",callback_data:"filterreset:ask"}]);
+  buttons.push([{text:"↩️ بازگشت به منوی مدیریت",callback_data:"filtercancel"}]);
+  return send(env,chat,
+    "⚙️ تنظیمات پیشرفته فیلترهای سیگنال\n\n"+
+    "وضعیت فیلترهای قابل‌خاموش/روشن:\n"+toggleLines.join("\n")+
+    "\n\nپارامترهای عددی:\n"+lines.join("\n")+
+    "\n\nآخرین تغییر: "+(row?.updated_at||"مقدار پیش‌فرض")+
+    "\n\nبرای روشن/خاموش‌کردن، دکمه همان فیلتر را بزن. برای تغییر عدد، دکمه پارامتر را بزن و مقدار جدید را بفرست. تغییرات فقط روی اسکن‌های بعدی اثر دارند؛ سطوح سیگنال‌های قبلی دست‌نخورده می‌مانند.\n"+
+    "حدود ایمنی نقدشوندگی، اسپرد و حداقل R:R عمداً اجازه ضعیف‌کردن کنترل‌های پایه را نمی‌دهند.",
+    {inline_keyboard:buttons}
+  );
 }
 async function planAdmin(env,chat) {
   const r=await env.DB.prepare("SELECT id,title,price_minor,currency,duration_days,is_active FROM subscription_plans ORDER BY id").all();
@@ -400,6 +435,47 @@ async function callback(env,q) {
     if(["MONITORING","PENDING","STARTED","FINISHED","SUCCESS","FAILED","ALL"].includes(value)) return signalList(env,chat,value);
   }
   if(action==="notifytest"){await send(env,chat,"🔔 پیام آزمایشی ADNANI FUTURES\nارسال واقعی پیام به این گفت‌وگو موفق شد.\nزمان: "+now());await audit(env,id,"TELEGRAM_TEST_MESSAGE_SENT",null,{chat_id:chat});return;}
+  if(action==="filtercancel"){await clearState(env,id);return filterSettingsPanel(env,chat);}
+  if(action==="filtertoggle"){
+    const meta=FILTER_TOGGLE_META[value];
+    if(!meta)return send(env,chat,"فیلتر قابل‌تغییر نیست.",ADMIN);
+    const row=await env.DB.prepare("SELECT config_json FROM strategy_filter_settings WHERE id=1").first();
+    const current=normalizeFilterSettings(row?.config_json||null);
+    const next={...current,[value]:!current[value]};
+    const t=now();
+    await env.DB.prepare("INSERT INTO strategy_filter_settings (id,config_json,updated_by,updated_at) VALUES (1,?,?,?) ON CONFLICT(id) DO UPDATE SET config_json=excluded.config_json,updated_by=excluded.updated_by,updated_at=excluded.updated_at")
+      .bind(JSON.stringify(next),id,t).run();
+    await audit(env,id,"SIGNAL_FILTER_TOGGLED",value,{key:value,enabled:next[value],settings:next});
+    await clearState(env,id);
+    await send(env,chat,"✅ فیلتر «"+meta.label+"» "+(next[value]?"روشن شد":"خاموش شد")+". از اسکن بعدی اعمال می‌شود؛ سیگنال‌های قبلی تغییر نمی‌کنند.");
+    return filterSettingsPanel(env,chat);
+  }
+  if(action==="filteredit"){
+    const meta=FILTER_SETTING_META[value];
+    if(!meta)return send(env,chat,"پارامتر تنظیمات معتبر نیست.",ADMIN);
+    await state(env,id,"EDIT_FILTER_SETTING",{key:value});
+    return send(env,chat,
+      "✏️ تغییر "+meta.label+
+      "\nمقدار فعلی را در پنل تنظیمات می‌بینی. عدد جدید را ارسال کن.\n"+
+      "محدوده مجاز: "+meta.min+" تا "+meta.max+(meta.unit?" "+meta.unit:"")+
+      "\nبرای لغو، دکمه زیر را بزن.",
+      {inline_keyboard:[[{text:"لغو",callback_data:"filtercancel"}]]}
+    );
+  }
+  if(action==="filterreset"&&value==="ask"){
+    return send(env,chat,"آیا تنظیمات فیلترها به مقادیر پیش‌فرض برگردند؟",{
+      inline_keyboard:[[{text:"تأیید بازگردانی",callback_data:"filterreset:confirm"},{text:"انصراف",callback_data:"filtercancel"}]]
+    });
+  }
+  if(action==="filterreset"&&value==="confirm"){
+    const defaults={...DEFAULT_FILTER_SETTINGS};
+    const t=now();
+    await env.DB.prepare("INSERT INTO strategy_filter_settings (id,config_json,updated_by,updated_at) VALUES (1,?,?,?) ON CONFLICT(id) DO UPDATE SET config_json=excluded.config_json,updated_by=excluded.updated_by,updated_at=excluded.updated_at")
+      .bind(JSON.stringify(defaults),id,t).run();
+    await audit(env,id,"SIGNAL_FILTER_SETTINGS_RESET",null,{settings:defaults});
+    await clearState(env,id);
+    return filterSettingsPanel(env,chat);
+  }
   if(action==="newsrisk") return newsRiskPanel(env,chat);
   if(action==="newsrisk_set"){
     const stateName=String(value||"").toUpperCase();
@@ -523,6 +599,33 @@ async function textState(env,id,chat,text) {
     await audit(env,id,"PLAN_TARIFF_UPDATED",s.data.id,{price_minor:price,duration_days:days,currency});
     await clearState(env,id); await send(env,chat,"تعرفه ذخیره شد. اشتراک‌های قبلی با قیمت ثبت‌شده خود باقی می‌مانند.",ADMIN);return true;
   }
+  if(s.name==="EDIT_FILTER_SETTING"){
+    if(!(await isAdmin(env,id))){
+      await clearState(env,id);
+      await send(env,chat,"⛔ دسترسی مدیر برای تغییر فیلترها لازم است.");
+      return true;
+    }
+    const key=s.data?.key,meta=FILTER_SETTING_META[key];
+    if(!meta){await clearState(env,id);await send(env,chat,"پارامتر تنظیمات معتبر نیست.");return true;}
+    let value;
+    try{value=parseFilterSetting(key,text);}
+    catch(error){
+      await send(env,chat,"عدد نامعتبر است. محدوده مجاز برای "+meta.label+": "+meta.min+" تا "+meta.max+(meta.unit?" "+meta.unit:"")+".");
+      return true;
+    }
+    const row=await env.DB.prepare("SELECT config_json FROM strategy_filter_settings WHERE id=1").first();
+    const current=normalizeFilterSettings(row?.config_json||null);
+    const next=normalizeFilterSettings({...current,[key]:value});
+    const t=now();
+    await env.DB.prepare("INSERT INTO strategy_filter_settings (id,config_json,updated_by,updated_at) VALUES (1,?,?,?) ON CONFLICT(id) DO UPDATE SET config_json=excluded.config_json,updated_by=excluded.updated_by,updated_at=excluded.updated_at")
+      .bind(JSON.stringify(next),id,t).run();
+    await audit(env,id,"SIGNAL_FILTER_SETTING_UPDATED",key,{key,value:next[key],settings:next});
+    await clearState(env,id);
+    await send(env,chat,"✅ مقدار "+meta.label+" ذخیره شد: "+next[key]+(meta.unit?" "+meta.unit:"")+
+      "\nآستانه‌های وابسته در صورت نیاز به‌صورت ایمن هم‌تراز شدند. این تغییر از اسکن بعدی اعمال می‌شود.");
+    await filterSettingsPanel(env,chat);
+    return true;
+  }
   if(s.name==="BROADCAST_TEXT"){
     if(!String(text).trim()||String(text).length>3500){await send(env,chat,"متن باید بین ۱ تا ۳۵۰۰ نویسه باشد.");return true;}
     const p={...s.data,text:String(text)};
@@ -607,6 +710,7 @@ export async function handleTelegramUpdate(update,env,ctx,manualScan) {
   if(text==="💎 طرح‌ها"||cmd==="/plans")return plans(env,chat,id);
   if(!admin)return send(env,chat,"از دکمه‌های پنل استفاده کنید.",MAIN);
   if(text==="📰 ریسک اخبار"||cmd==="/newsrisk")return newsRiskPanel(env,chat);
+  if(text==="⚙️ فیلترهای سیگنال"||cmd==="/filters")return filterSettingsPanel(env,chat);
   if(text==="🔔 تست اعلان"||cmd==="/testnotification"){await send(env,chat,"🔔 پیام آزمایشی ADNANI FUTURES\nارسال واقعی پیام به این گفت‌وگو موفق شد.\nزمان: "+now());await audit(env,id,"TELEGRAM_TEST_MESSAGE_SENT",null,{chat_id:chat});return; }
   if(text==="🛂 درخواست‌ها"||cmd==="/requests")return requests(env,chat);
   if(text==="💎 تعرفه‌ها"||cmd==="/plans_admin")return planAdmin(env,chat);

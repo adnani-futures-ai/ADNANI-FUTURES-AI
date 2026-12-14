@@ -276,3 +276,81 @@ test("economic calendar parser requires complete high-impact UTC events",()=>{
   assert.throws(()=>parseEconomicCalendar({total:2,events:[{impact:"High",release_at_utc:"2026-12-13T12:15:00Z"}]}),/truncated/);
   assert.throws(()=>parseEconomicCalendar({total:1,events:[{impact:"High"}]}),/missing_utc_time/);
 });
+
+test("admin filter settings tune score thresholds without weakening protected market gates", () => {
+  const base = {
+    direction: "LONG",
+    trends: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH" },
+    independentVote: { direction: "LONG" },
+    regime: { regime: "TRENDING" },
+    falseBreakout: { detected: false },
+    relativeVolume: { ratio: 1.6 },
+    turnover24h: 2_000_000,
+    spreadPct: 0.03,
+    riskReward: 2.5,
+    dataAgeSeconds: 5,
+    newsRisk: "LOW",
+    correlationRisk: "NONE",
+    technicalEvidence: {
+      supertrend: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH" },
+      rsi: { "15m": 55 },
+      maCloud: {},
+      structureBreak: { "15m": { event: "BOS", direction: "LONG" } },
+    },
+  };
+  const stricter = scoreSignalQuality({ ...base, filterSettings: {
+    min_quality_score: 95, ranging_min_score: 95, transitional_min_score: 95,
+    min_turnover_usd: 3000000, max_spread_pct: 0.05,
+    relative_volume_confirm_ratio: 2.0,
+  } });
+  assert.equal(stricter.minimumScore, 95);
+  assert.equal(stricter.filterSettings.min_turnover_usd, 3000000);
+  assert.equal(stricter.eligible, false);
+
+  const unsafe = scoreSignalQuality({ ...base, filterSettings: {
+    min_quality_score: 76, ranging_min_score: 80, transitional_min_score: 85,
+    min_turnover_usd: 1, max_spread_pct: 1,
+  } });
+  assert.ok(unsafe.hardBlockers.length === 0);
+  assert.equal(unsafe.filterSettings.min_turnover_usd, 100000);
+  assert.equal(unsafe.filterSettings.max_spread_pct, 0.15);
+  assert.ok(unsafe.hardBlockers.includes("LOW_TURNOVER") === false);
+});
+
+
+test("optional signal filters can be disabled without removing hard safety gates", () => {
+  const base = {
+    direction: "LONG",
+    trends: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH" },
+    independentVote: { direction: "LONG" },
+    regime: { regime: "TRENDING" },
+    falseBreakout: { detected: false },
+    relativeVolume: { ratio: 2.2 },
+    turnover24h: 2_000_000,
+    spreadPct: 0.03,
+    riskReward: 2.5,
+    dataAgeSeconds: 5,
+    newsRisk: "LOW",
+    correlationRisk: "NONE",
+    technicalEvidence: {
+      supertrend: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH" },
+      rsi: { "15m": 55 },
+      maCloud: {},
+      structureBreak: { "15m": { event: "BOS", direction: "LONG" } },
+    },
+  };
+  const result = scoreSignalQuality({ ...base, filterSettings: {
+    enable_independent_vote: false,
+    enable_relative_volume: false,
+    enable_supertrend: false,
+    enable_rsi: false,
+  } });
+  assert.equal(result.filterSettings.enable_independent_vote, false);
+  assert.equal(result.filterSettings.enable_relative_volume, false);
+  assert.equal(result.filterSettings.enable_supertrend, false);
+  assert.equal(result.filterSettings.enable_rsi, false);
+  assert.ok(result.reasons.some(reason => reason.includes("RSI توسط مدیر خاموش")));
+  assert.ok(result.reasons.some(reason => reason.includes("سوپرترند توسط مدیر خاموش")));
+  assert.ok(!result.hardBlockers.includes("LOW_TURNOVER"));
+  assert.ok(!result.hardBlockers.includes("LOW_RISK_REWARD"));
+});
