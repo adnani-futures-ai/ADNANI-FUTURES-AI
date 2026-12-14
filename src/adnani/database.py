@@ -7,6 +7,15 @@ from pathlib import Path
 from adnani.config import settings
 
 
+FILTER_SETTING_DEFAULTS = {
+    "trend_4h": True,
+    "trend_1h": True,
+    "trend_15m": True,
+    "bos": False,
+    "liquidity_sweep": False,
+}
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -474,4 +483,45 @@ class Database:
                     updated_at = excluded.updated_at
                 """,
                 (key, str(parsed), _utc_now().isoformat()),
+            )
+
+
+    def get_filter_settings(self) -> dict[str, bool]:
+        with self.session() as connection:
+            rows = connection.execute(
+                "SELECT setting_key, setting_value FROM runtime_settings"
+            ).fetchall()
+        stored = {row["setting_key"]: row["setting_value"] for row in rows}
+        result = {}
+        for key, default in FILTER_SETTING_DEFAULTS.items():
+            raw = stored.get(key)
+            if raw is None:
+                result[key] = default
+            elif raw in ("0", "1"):
+                result[key] = raw == "1"
+            else:
+                raise ValueError(f"Stored filter setting {key} is invalid")
+        if not any(result[key] for key in ("trend_4h", "trend_1h", "trend_15m")):
+            raise ValueError("At least one timeframe trend filter must remain enabled")
+        return result
+
+    def set_filter_setting(self, key: str, enabled: bool) -> None:
+        if key not in FILTER_SETTING_DEFAULTS:
+            raise ValueError("Unsupported filter setting")
+        if not isinstance(enabled, bool):
+            raise ValueError("Filter state must be boolean")
+        current = self.get_filter_settings()
+        candidate = {**current, key: enabled}
+        if not any(candidate[name] for name in ("trend_4h", "trend_1h", "trend_15m")):
+            raise ValueError("At least one timeframe trend filter must remain enabled")
+        with self.session() as connection:
+            connection.execute(
+                """
+                INSERT INTO runtime_settings(setting_key, setting_value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(setting_key) DO UPDATE SET
+                    setting_value = excluded.setting_value,
+                    updated_at = excluded.updated_at
+                """,
+                (key, "1" if enabled else "0", _utc_now().isoformat()),
             )
