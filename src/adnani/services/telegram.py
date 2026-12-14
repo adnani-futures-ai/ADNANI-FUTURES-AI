@@ -17,7 +17,15 @@ class TelegramControlPlane:
     ADMIN_ACTIONS = {
         "users", "adduser", "removeuser", "subscribe",
         "unsubscribe", "scan", "history", "backtest", "backtests", "verify",
-        "setscaninterval", "setscanlimit", "settings",
+        "setscaninterval", "setscanlimit", "settings", "filter",
+    }
+
+    FILTER_LABELS = {
+        "trend_4h": "روند ۴ ساعته",
+        "trend_1h": "روند ۱ ساعته",
+        "trend_15m": "روند ۱۵ دقیقه",
+        "bos": "شکست ساختار (BOS)",
+        "liquidity_sweep": "جمع‌آوری نقدینگی (Sweep)",
     }
 
     def __init__(
@@ -82,6 +90,46 @@ class TelegramControlPlane:
             ]
         }
 
+    def settings_keyboard(self) -> dict:
+        states = self.database.get_filter_settings()
+        rows = []
+        for key, label in self.FILTER_LABELS.items():
+            state = "روشن" if states[key] else "خاموش"
+            rows.append([{
+                "text": f"{'🟢' if states[key] else '⚪'} {label}: {state}",
+                "callback_data": f"filter:{key}",
+            }])
+        rows.append([{"text": "↩️ بازگشت", "callback_data": "menu"}])
+        return {"inline_keyboard": rows}
+
+    def settings_text(self) -> str:
+        scan_limit = self.database.get_runtime_setting(
+            "scan_max_symbols", settings.scan_max_symbols
+        )
+        scan_interval = self.database.get_runtime_setting(
+            "scan_interval_seconds", settings.scan_interval_seconds
+        )
+        states = self.database.get_filter_settings()
+        filter_lines = [
+            f"{'🟢' if states[key] else '⚪'} {label}: "
+            f"{'روشن' if states[key] else 'خاموش'}"
+            for key, label in self.FILTER_LABELS.items()
+        ]
+        return (
+            "⚙️ تنظیمات ADNANI FUTURES AI\n"
+            f"حداکثر ریسک برنامه‌ریزی‌شده بک‌تست: {settings.risk_per_trade_percent:g}%\n"
+            f"سقف اهرم بک‌تست: {settings.max_backtest_leverage:g}x\n"
+            f"حداکثر نماد در هر اسکن: {scan_limit}\n"
+            f"فاصله اسکن خودکار: {scan_interval} ثانیه\n\n"
+            "فیلترهای فعال موتور اسکن:\n"
+            + "\n".join(filter_lines)
+            + "\n\nبرای تغییر زمان: /setscaninterval 300"
+            + "\nبرای تغییر تعداد نماد: /setscanlimit 15"
+            + "\nبرای تغییر با فرمان: /filter trend_4h off"
+            + "\nحداقل یک فیلتر روند باید روشن بماند."
+            + "\nاجرای سفارش و تغییر لوریج وجود ندارد."
+        )
+
     @staticmethod
     def user_keyboard() -> dict:
         return {
@@ -145,7 +193,8 @@ class TelegramControlPlane:
                 if isinstance(chat_id, int):
                     await self.send_message(chat_id, "⛔ اشتراک فعال ندارید.")
                 return
-            if action in self.ADMIN_ACTIONS and not is_admin:
+            is_filter_callback = action.startswith("filter:")
+            if (action in self.ADMIN_ACTIONS or is_filter_callback) and not is_admin:
                 if callback_id:
                     await self.answer_callback(str(callback_id), "این بخش مخصوص مدیر است")
                 if isinstance(chat_id, int):
@@ -186,6 +235,7 @@ class TelegramControlPlane:
             "/mysub": "mysub", "/history": "history",
             "/backtest": "backtest", "/backtests": "backtests", "/verify": "verify",
             "/setscaninterval": "setscaninterval", "/setscanlimit": "setscanlimit",
+            "/filter": "filter",
         }
         action = aliases.get(command, "menu")
         if action in self.ADMIN_ACTIONS and not is_admin:
@@ -256,6 +306,7 @@ class TelegramControlPlane:
                 scan_limit = self.database.get_runtime_setting(
                     "scan_max_symbols", settings.scan_max_symbols
                 )
+                self.scanner.set_filters(self.database.get_filter_settings())
                 result = await self.scanner.scan(scan_limit)
             except Exception as exc:
                 await self.send_message(
@@ -475,6 +526,51 @@ class TelegramControlPlane:
                 "📈 هنوز سیگنال زنده معتبر منتشر نمی‌شود. موتور فعلی آزمایشی است.",
                 markup,
             )
+        elif action.startswith("filter:"):
+            key = action.split(":", 1)[1]
+            if key not in self.FILTER_LABELS:
+                await self.send_message(chat_id, "⛔ فیلتر ناشناخته است.", self.admin_keyboard())
+                return
+            try:
+                current = self.database.get_filter_settings()
+                self.database.set_filter_setting(key, not current[key])
+                self.scanner.set_filters(self.database.get_filter_settings())
+            except ValueError as exc:
+                await self.send_message(chat_id, f"⛔ تغییر انجام نشد: {exc}", self.settings_keyboard())
+                return
+            await self.send_message(
+                chat_id, self.settings_text(), self.settings_keyboard()
+            )
+        elif action == "filter":
+            parts = raw_text.split()
+            aliases = {"4h": "trend_4h", "1h": "trend_1h", "15m": "trend_15m", "sweep": "liquidity_sweep"}
+            if len(parts) != 3:
+                await self.send_message(
+                    chat_id,
+                    "نمونه: /filter trend_4h off | /filter bos on",
+                    self.settings_keyboard(),
+                )
+                return
+            key = aliases.get(parts[1].lower(), parts[1].lower())
+            state = parts[2].lower()
+            if key not in self.FILTER_LABELS or state not in ("on", "off", "روشن", "خاموش"):
+                await self.send_message(
+                    chat_id,
+                    "فیلتر یا وضعیت نامعتبر است. وضعیت مجاز: on/off",
+                    self.settings_keyboard(),
+                )
+                return
+            try:
+                self.database.set_filter_setting(key, state in ("on", "روشن"))
+                self.scanner.set_filters(self.database.get_filter_settings())
+            except ValueError as exc:
+                await self.send_message(
+                    chat_id, f"⛔ تغییر انجام نشد: {exc}", self.settings_keyboard()
+                )
+                return
+            await self.send_message(
+                chat_id, self.settings_text(), self.settings_keyboard()
+            )
         elif action in ("setscaninterval", "setscanlimit"):
             parts = raw_text.split()
             if len(parts) != 2:
@@ -501,22 +597,8 @@ class TelegramControlPlane:
                 markup,
             )
         elif action == "settings":
-            scan_limit = self.database.get_runtime_setting(
-                "scan_max_symbols", settings.scan_max_symbols
-            )
-            scan_interval = self.database.get_runtime_setting(
-                "scan_interval_seconds", settings.scan_interval_seconds
-            )
             await self.send_message(
-                chat_id,
-                f"⚙️ حداکثر ریسک برنامه‌ریزی‌شده بک‌تست: "
-                f"{settings.risk_per_trade_percent:g}%\n"
-                f"سقف اهرم بک‌تست: {settings.max_backtest_leverage:g}x\n"
-                f"حداکثر نماد در هر اسکن: {scan_limit}\n"
-                f"فاصله اسکن خودکار: {scan_interval} ثانیه\n"
-                "تغییر اسکن: /setscaninterval 300 یا /setscanlimit 15\n"
-                "اجرای سفارش و تغییر لوریج وجود ندارد.",
-                markup,
+                chat_id, self.settings_text(), self.settings_keyboard()
             )
         elif action == "users":
             users = self.database.list_users()
@@ -588,6 +670,6 @@ class TelegramControlPlane:
                 "فرمان‌ها: /start /help /status /signals /scan /users /adduser ID "
                 "/removeuser ID /subscribe ID DAYS /unsubscribe ID /mysub /history "
                 "/backtest SYMBOL /backtests /verify SYMBOL "
-                "/setscaninterval SECONDS /setscanlimit COUNT /settings",
+                "/setscaninterval SECONDS /setscanlimit COUNT /settings /filter KEY on|off",
                 markup,
             )
