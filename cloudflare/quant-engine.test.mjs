@@ -309,7 +309,7 @@ test("admin filter settings tune score thresholds without weakening protected ma
 
   const unsafe = scoreSignalQuality({ ...base, filterSettings: {
     min_quality_score: 76, ranging_min_score: 80, transitional_min_score: 85,
-    min_turnover_usd: 1, max_spread_pct: 1, min_risk_reward: 1,
+    min_turnover_usd: 1, max_spread_pct: 1,
   } });
   assert.ok(unsafe.hardBlockers.length === 0);
   assert.equal(unsafe.filterSettings.min_turnover_usd, 100000);
