@@ -312,6 +312,8 @@ test("admin filter settings tune score thresholds without weakening protected ma
     min_turnover_usd: 1, max_spread_pct: 1, min_risk_reward: 1,
   } });
   assert.ok(unsafe.hardBlockers.length === 0);
-  assert.equal(unsafe.filterSettings.min_turnover_usd, 100000);\n  assert.equal(unsafe.filterSettings.max_spread_pct, 0.15);\n  assert.equal(unsafe.filterSettings.min_risk_reward, 2);
+  assert.equal(unsafe.filterSettings.min_turnover_usd, 100000);
+  assert.equal(unsafe.filterSettings.max_spread_pct, 0.15);
+  assert.equal(unsafe.filterSettings.min_risk_reward, 2);
   assert.ok(unsafe.hardBlockers.includes("LOW_TURNOVER") === false);
 });
