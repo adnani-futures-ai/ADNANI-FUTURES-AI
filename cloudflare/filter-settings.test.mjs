@@ -6,6 +6,9 @@ test("filter settings expose safe defaults", () => {
   assert.equal(normalizeFilterSettings(null).min_quality_score, 76);
   assert.equal(normalizeFilterSettings(null).min_turnover_usd, 100000);
   assert.equal(normalizeFilterSettings(null).max_spread_pct, 0.15);
+  assert.equal(normalizeFilterSettings(null).enable_rsi, true);
+  assert.equal(normalizeFilterSettings({ enable_rsi: false }).enable_rsi, false);
+  assert.equal(normalizeFilterSettings({ enable_supertrend: "false" }).enable_supertrend, true);
   assert.deepEqual(normalizeFilterSettings({}), { ...DEFAULT_FILTER_SETTINGS });
 });
 
