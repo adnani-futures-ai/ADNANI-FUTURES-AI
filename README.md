@@ -52,7 +52,7 @@ This read-only script checks active contracts, 15M/1H/4H candles, mark price, cu
 - Polling mode: long polling with `getUpdates`; no public HTTPS hostname is required.
 - Choose exactly one mode. Telegram does not permit webhook and polling to run simultaneously.
 - Numeric admin allowlist is configured in `ADMIN_TELEGRAM_IDS`.
-- Commands: `/start`, `/help`, `/status`, `/signals`, `/scan`, `/users`, `/adduser ID`, `/removeuser ID`, `/subscribe ID DAYS`, `/unsubscribe ID`, `/mysub`, `/history`, `/backtest SYMBOL`, `/backtests`, `/verify SYMBOL`, `/setscaninterval SECONDS`, `/setscanlimit COUNT`, `/settings`.
+- Commands: `/start`, `/help`, `/status`, `/signals`, `/scan`, `/users`, `/adduser ID`, `/removeuser ID`, `/subscribe ID DAYS`, `/unsubscribe ID`, `/mysub`, `/history`, `/backtest SYMBOL`, `/backtests`, `/verify SYMBOL`, `/setscaninterval SECONDS`, `/setscanlimit COUNT`, `/settings`, `/filter trend_4h off`, `/filter bos on`.
 - Unknown users are recorded inactive. Administrators explicitly activate accounts and subscriptions.
 - Subscriptions default to 30 days and can be set from 1 to 3650 days; expired subscriptions are denied automatically.
 - SQLite stores user records, admin audit events, complete scan-run payloads, notification state, runtime scan settings and backtest summaries. Telegram provides 10-run scan and backtest history views. Telegram update IDs are deduplicated; failed updates can be retried.
