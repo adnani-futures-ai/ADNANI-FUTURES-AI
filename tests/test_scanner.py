@@ -116,6 +116,7 @@ async def test_disabled_higher_timeframe_filter_does_not_block_aligned_lower_tim
     assert result["watchlist"][0]["status"] == "WATCH_LONG"
     assert result["watchlist"][0]["aligned_timeframes"] == 2
     assert result["active_filters"]["trend_4h"] is False
+    assert all(call[1] != "4h" for call in provider.calls)
 
 
 def test_scanner_requires_at_least_one_trend_filter():
