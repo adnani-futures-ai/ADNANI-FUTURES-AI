@@ -210,6 +210,32 @@ test("low or unavailable relative volume is auxiliary and cannot veto an otherwi
   assert.equal(missing.missingEvidence.length, 0);
 });
 
+test("independent slope disagreement is advisory when the three timeframe structure is aligned", () => {
+  const result = scoreSignalQuality({
+    direction: "LONG",
+    trends: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH" },
+    independentVote: { direction: "SHORT" },
+    regime: { regime: "TRENDING" },
+    falseBreakout: { detected: false },
+    relativeVolume: { ratio: 1.5 },
+    turnover24h: 2_000_000,
+    spreadPct: 0.03,
+    riskReward: 2.5,
+    dataAgeSeconds: 5,
+    newsRisk: "LOW",
+    correlationRisk: "NONE",
+    technicalEvidence: {
+      supertrend: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH" },
+      rsi: { "15m": 55 },
+      maCloud: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH" },
+      structureBreak: { "15m": { event: "BOS", direction: "LONG" } },
+    },
+  });
+  assert.equal(result.eligible, true);
+  assert.ok(!result.hardBlockers.includes("ENGINE_DISAGREEMENT"));
+  assert.ok(result.reasons.some(reason => reason.includes("رأی شیب مستقل")));
+});
+
 test("MA Cloud is diagnostic only and RSI exhaustion warns without becoming an absolute veto", () => {
   const base = {
     direction: "LONG",
