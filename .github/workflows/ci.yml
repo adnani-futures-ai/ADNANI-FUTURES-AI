@@ -38,7 +38,8 @@ jobs:
           node --check cloudflare/worker.mjs
           node --check cloudflare/telegram-ui.mjs
           node --check cloudflare/trade-management.mjs
-          node --check cloudflare/filter-settings.mjs\n          node --check cloudflare/quant-engine.mjs
+          node --check cloudflare/filter-settings.mjs
+          node --check cloudflare/quant-engine.mjs
       - name: Apply Cloudflare D1 migrations to a clean SQLite database
         run: |
           python - <<'PY'
