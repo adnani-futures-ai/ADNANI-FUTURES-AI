@@ -299,12 +299,12 @@ test("admin filter settings tune score thresholds without weakening protected ma
     },
   };
   const stricter = scoreSignalQuality({ ...base, filterSettings: {
-    min_quality_score: 90, ranging_min_score: 90, transitional_min_score: 90,
-    min_turnover_usd: 500000, max_spread_pct: 0.08, min_risk_reward: 2.4,
+    min_quality_score: 95, ranging_min_score: 95, transitional_min_score: 95,
+    min_turnover_usd: 3000000, max_spread_pct: 0.05, min_risk_reward: 3.5,
     relative_volume_confirm_ratio: 2.0,
   } });
-  assert.equal(stricter.minimumScore, 90);
-  assert.equal(stricter.filterSettings.min_turnover_usd, 500000);
+  assert.equal(stricter.minimumScore, 95);
+  assert.equal(stricter.filterSettings.min_turnover_usd, 3000000);
   assert.equal(stricter.eligible, false);
 
   const unsafe = scoreSignalQuality({ ...base, filterSettings: {
