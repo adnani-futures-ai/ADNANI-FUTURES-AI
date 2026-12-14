@@ -469,7 +469,6 @@ async function scanMarket(env = {}, offset = 0) {
         const technicalEvidence = analyzeTechnicalEvidence(candleSeries, structureByTimeframe);
         let orderBook = { valid: false, spreadPct: null, reason: "not_requested_by_candidate_budget" };
         if (aligned !== "NO_CONFLUENCE" && !activeSet.has(contract.symbol) &&
-            independentVote.direction === (aligned === "WATCH_LONG" ? "LONG" : "SHORT") &&
             regime.regime !== "HIGH_VOLATILITY" && !falseBreakout.detected &&
             orderBookBudget < 4) {
           orderBookBudget += 1;
