@@ -160,10 +160,17 @@ test("buildSignalSetup creates a short setup and rejects excessive structural ri
   assert.equal(buildSignalSetup({status:"NO_CONFLUENCE",swingHigh:103,swingLow:100}),null);
 });
 
-test("pending long signal waits for entry and then starts", () => {
+test("pending long signal requires a completed 15m close beyond entry, not a wick touch", () => {
   const signal={direction:"LONG",status:"PENDING",entry_price:101,stop_loss:99,take_profit_1:105};
+  assert.equal(evaluateSignalTransition(signal,{high:102,low:100.1,close:100.8}).status,"PENDING");
   assert.equal(evaluateSignalTransition(signal,{high:100.9,low:100.1}).status,"PENDING");
-  assert.equal(evaluateSignalTransition(signal,{high:102,low:100.5}).status,"STARTED");
+  assert.equal(evaluateSignalTransition(signal,{high:102,low:100.5,close:101.2}).status,"STARTED");
+});
+
+test("pending short signal requires a completed 15m close below entry", () => {
+  const signal={direction:"SHORT",status:"PENDING",entry_price:99,stop_loss:101,take_profit_1:95};
+  assert.equal(evaluateSignalTransition(signal,{high:99.5,low:97,close:99.2}).status,"PENDING");
+  assert.equal(evaluateSignalTransition(signal,{high:99.5,low:97,close:98.8}).status,"STARTED");
 });
 
 test("pending signals are invalidated when their setup loses confluence before entry", () => {
