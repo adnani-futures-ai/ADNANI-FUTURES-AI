@@ -1,3 +1,4 @@
+import { normalizeFilterSettings } from "./filter-settings.mjs";
 const finite = value => Number.isFinite(Number(value));
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
@@ -196,7 +197,7 @@ export function scoreSignalQuality(input = {}) {
   const direction = input.direction;
   const trends = input.trends || {};
   const expectedTrend = direction === "LONG" ? "BULLISH" : direction === "SHORT" ? "BEARISH" : null;
-  const filterSettings = input.filterSettings || {};
+  const filterSettings = normalizeFilterSettings(input.filterSettings || {});
   const minTurnover = Math.max(100000, Number(filterSettings.min_turnover_usd) || 100000);
   const maxSpread = clamp(Number(filterSettings.max_spread_pct ?? 0.15), 0.05, 0.15);
   const minRiskReward = Math.max(2, Number(filterSettings.min_risk_reward) || 2);
