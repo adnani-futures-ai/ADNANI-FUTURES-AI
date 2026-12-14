@@ -1,5 +1,6 @@
 import { handleTelegramUpdate, notifyWatchSubscribers, notifySignalSubscribers } from "./telegram-ui.mjs";
 import { createTradeManagementState, evaluateTradeManagement } from "./trade-management.mjs";
+import { readFilterSettings } from "./filter-settings.mjs";
 import { analyzeTechnicalEvidence, calculateCorrelation, calculateOrderBookSpread, classifyMarketRegime, detectFalseBreakout, evaluateNewsRisk, evaluateStrategyHealth, independentTrendVote, parseEconomicCalendar, relativeVolume, scoreSignalQuality } from "./quant-engine.mjs";
 
 const KUCOIN = "https://api-futures.kucoin.com";
@@ -411,6 +412,7 @@ async function getNewsRiskState(env) {
 }
 
 async function scanMarket(env = {}, offset = 0) {
+  const filterSettings = await readFilterSettings(env.DB);
   const contracts = await kucoin("/api/v1/contracts/active");
   const eligibleCount = contracts.filter(isEligibleContract).length;
   const configuredLimit = Number(env.SCAN_UNIVERSE_LIMIT || 100);
@@ -466,7 +468,7 @@ async function scanMarket(env = {}, offset = 0) {
         const falseBreakout = detectFalseBreakout(candleSeries["15m"]);
         const volume = relativeVolume(candleSeries["15m"]);
         const structureByTimeframe = Object.fromEntries(TIMEFRAMES.map((tf, i) => [tf.key, structures[i]]));
-        const technicalEvidence = analyzeTechnicalEvidence(candleSeries, structureByTimeframe);
+        const technicalEvidence = analyzeTechnicalEvidence(candleSeries, structureByTimeframe, filterSettings);
         let orderBook = { valid: false, spreadPct: null, reason: "not_requested_by_candidate_budget" };
         if (aligned !== "NO_CONFLUENCE" && !activeSet.has(contract.symbol) &&
             regime.regime !== "HIGH_VOLATILITY" && !falseBreakout.detected &&
@@ -494,6 +496,7 @@ async function scanMarket(env = {}, offset = 0) {
           newsRisk,
           strategyHealth: strategyHealth.state,
           technicalEvidence,
+          filterSettings,
         });
         results[index] = {
           symbol: contract.symbol,
@@ -568,6 +571,7 @@ async function scanMarket(env = {}, offset = 0) {
       correlationRisk,
       strategyHealth: strategyHealth.state,
       technicalEvidence: item.marketContext.technicalEvidence,
+      filterSettings,
     });
     if (item.quality.eligible) acceptedCandidates.push({ symbol: item.symbol, direction });
   }
