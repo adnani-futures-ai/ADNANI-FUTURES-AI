@@ -373,6 +373,7 @@ export function scoreSignalQuality(input = {}) {
     missingEvidence,
     hardBlockers,
     technicalEvidence: input.technicalEvidence || null,
+    filterSettings: { ...filterSettings },
   };
 }
 
