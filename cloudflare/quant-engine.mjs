@@ -209,9 +209,8 @@ export function scoreSignalQuality(input = {}) {
   const vote = input.independentVote?.direction;
   if (vote === direction) score += 7;
   else if (vote === "LONG" || vote === "SHORT") {
-    hardBlockers.push("ENGINE_DISAGREEMENT");
-    reasons.push("موتور مستقل جهت مخالف را تأیید کرده است");
-  } else missingEvidence.push("رأی موتور مستقل موجود نیست");
+    reasons.push("رأی شیب مستقل با ساختار قیمت هم‌جهت نیست؛ به‌عنوان هشدار کمکی ثبت شد");
+  } else reasons.push("رأی شیب مستقل خنثی یا ناموجود است؛ فیلتر اصلی همچنان ساختار قیمت است");
 
   const regime = input.regime?.regime;
   let minimumScore = 76;
