@@ -10,7 +10,6 @@ export const DEFAULT_FILTER_SETTINGS = Object.freeze({
   relative_volume_confirm_ratio: 1.5,
   min_turnover_usd: 100000,
   max_spread_pct: 0.15,
-  min_risk_reward: 2,
 });
 
 export const FILTER_SETTING_META = Object.freeze({
@@ -25,7 +24,6 @@ export const FILTER_SETTING_META = Object.freeze({
   relative_volume_confirm_ratio: { label: "نسبت حجم تأییدی", min: 1, max: 3, step: 0.1, unit: "×" },
   min_turnover_usd: { label: "حداقل گردش مالی", min: 100000, max: 5000000, step: 50000, unit: "USDT" },
   max_spread_pct: { label: "حداکثر اسپرد", min: 0.05, max: 0.15, step: 0.01, unit: "%" },
-  min_risk_reward: { label: "حداقل ریسک به بازده", min: 2, max: 4, step: 0.1, unit: "R" },
 });
 
 export function normalizeFilterSettings(raw) {
