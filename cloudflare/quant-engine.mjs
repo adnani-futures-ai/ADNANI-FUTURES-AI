@@ -167,8 +167,8 @@ export function analyzeTechnicalEvidence(candleSeries = {}, structures = {}) {
     evidence.maCloud[timeframe] = fast === null || slow === null
       ? "UNKNOWN" : fast > slow ? "BULLISH" : fast < slow ? "BEARISH" : "NEUTRAL";
     const close = closes.at(-1);
-    const swingHigh = Number(structure.swingHigh);
-    const swingLow = Number(structure.swingLow);
+    const swingHigh = structure.swingHigh == null ? NaN : Number(structure.swingHigh);
+    const swingLow = structure.swingLow == null ? NaN : Number(structure.swingLow);
     let event = "NONE", direction = null;
     if (Number.isFinite(close) && Number.isFinite(swingHigh) && close > swingHigh) {
       direction = "LONG";
