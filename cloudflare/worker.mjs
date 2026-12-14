@@ -65,7 +65,7 @@ export function formatSignalNotification(change) {
   };
   if (change?.kind === "ISSUED") {
     return "📣 سیگنال جدید ADNANI FUTURES | KuCoin\n" + setup + evidence +
-      "\nوضعیت: 🟡 منتظر ورود\nتا زمان لمس Enter، معامله فرضی آغاز نشده است. هیچ سفارش واقعی یا خودکاری اجرا نمی‌شود.";
+      "\nوضعیت: 🟡 منتظر ورود\nتا زمان بسته‌شدن کندل ۱۵دقیقه آن‌سوی Enter، معامله فرضی آغاز نمی‌شود. هیچ سفارش واقعی یا خودکاری اجرا نمی‌شود.";
   }
   if (change?.kind === "STARTED") {
     return "🟢 ورود فرضی فعال شد | KuCoin\n" + setup +
