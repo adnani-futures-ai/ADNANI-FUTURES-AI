@@ -10,7 +10,9 @@ test("filter settings expose safe defaults", () => {
 });
 
 test("filter setting parser enforces per-field bounds", () => {
-  assert.equal(parseFilterSetting("rsi_period", "18"), 18);\n  assert.equal(parseFilterSetting("rsi_period", "۱۸"), 18);\n  assert.equal(parseFilterSetting("supertrend_multiplier", "۲٫۷"), 2.7);
+  assert.equal(parseFilterSetting("rsi_period", "18"), 18);
+  assert.equal(parseFilterSetting("rsi_period", "۱۸"), 18);
+  assert.equal(parseFilterSetting("supertrend_multiplier", "۲٫۷"), 2.7);
   assert.equal(parseFilterSetting("supertrend_multiplier", "2.7"), 2.7);
   assert.throws(() => parseFilterSetting("min_quality_score", "60"), /value_out_of_range/);
   assert.throws(() => parseFilterSetting("min_turnover_usd", "50000"), /value_out_of_range/);
