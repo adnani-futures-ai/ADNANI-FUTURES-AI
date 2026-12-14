@@ -89,6 +89,100 @@ export function relativeVolume(rows, lookback = 20) {
   return { ratio, status: ratio >= 1.5 ? "ELEVATED" : ratio <= 0.5 ? "LOW" : "NORMAL" };
 }
 
+export function calculateRsi(rows, period = 14) {
+  const candles = validCandles(rows, period + 2);
+  if (!candles || !Number.isInteger(period) || period < 2) return { value: null, status: "UNKNOWN" };
+  let gain = 0, loss = 0;
+  for (let i = 1; i <= period; i += 1) {
+    const change = candles[i].close - candles[i - 1].close;
+    if (change > 0) gain += change;
+    else loss -= change;
+  }
+  gain /= period;
+  loss /= period;
+  for (let i = period + 1; i < candles.length; i += 1) {
+    const change = candles[i].close - candles[i - 1].close;
+    gain = (gain * (period - 1) + Math.max(0, change)) / period;
+    loss = (loss * (period - 1) + Math.max(0, -change)) / period;
+  }
+  const value = loss === 0 ? (gain === 0 ? 50 : 100) : 100 - 100 / (1 + gain / loss);
+  return { value: Number(value.toFixed(2)), status: value >= 70 ? "OVERBOUGHT" : value <= 30 ? "OVERSOLD" : "NEUTRAL" };
+}
+
+export function calculateSupertrend(rows, period = 10, multiplier = 3) {
+  const candles = validCandles(rows, period + 3);
+  if (!candles || !Number.isInteger(period) || period < 2 || !Number.isFinite(multiplier) || multiplier <= 0) {
+    return { direction: "UNKNOWN", value: null };
+  }
+  const tr = candles.map((c, i) => {
+    if (i === 0) return c.high - c.low;
+    const previous = candles[i - 1].close;
+    return Math.max(c.high - c.low, Math.abs(c.high - previous), Math.abs(c.low - previous));
+  });
+  const atr = Array(candles.length).fill(null);
+  atr[period - 1] = tr.slice(0, period).reduce((a, b) => a + b, 0) / period;
+  for (let i = period; i < candles.length; i += 1) {
+    atr[i] = (atr[i - 1] * (period - 1) + tr[i]) / period;
+  }
+  let finalUpper = null, finalLower = null, direction = "UNKNOWN", value = null;
+  for (let i = period - 1; i < candles.length; i += 1) {
+    const middle = (candles[i].high + candles[i].low) / 2;
+    const basicUpper = middle + multiplier * atr[i];
+    const basicLower = middle - multiplier * atr[i];
+    const previousClose = i ? candles[i - 1].close : candles[i].close;
+    const upper = finalUpper === null || basicUpper < finalUpper || previousClose > finalUpper ? basicUpper : finalUpper;
+    const lower = finalLower === null || basicLower > finalLower || previousClose < finalLower ? basicLower : finalLower;
+    if (value === null) {
+      direction = candles[i].close >= middle ? "BULLISH" : "BEARISH";
+    } else if (direction === "BEARISH" && candles[i].close > upper) {
+      direction = "BULLISH";
+    } else if (direction === "BULLISH" && candles[i].close < lower) {
+      direction = "BEARISH";
+    }
+    value = direction === "BULLISH" ? lower : upper;
+    finalUpper = upper;
+    finalLower = lower;
+  }
+  return { direction, value: Number.isFinite(value) ? value : null, period, multiplier };
+}
+
+function simpleMovingAverage(values, period) {
+  if (!Array.isArray(values) || values.length < period) return null;
+  const slice = values.slice(-period);
+  return slice.reduce((sum, value) => sum + value, 0) / period;
+}
+
+export function analyzeTechnicalEvidence(candleSeries = {}, structures = {}) {
+  const evidence = { supertrend: {}, rsi: {}, maCloud: {}, structureBreak: {} };
+  for (const timeframe of ["4h", "1h", "15m"]) {
+    const rows = candleSeries[timeframe];
+    const structure = structures[timeframe] || {};
+    const rsi = calculateRsi(rows);
+    const supertrend = calculateSupertrend(rows);
+    const closes = Array.isArray(rows) ? rows.map(row => Number(row.close)) : [];
+    const fast = simpleMovingAverage(closes, 10);
+    const slow = simpleMovingAverage(closes, 40);
+    evidence.supertrend[timeframe] = supertrend.direction;
+    evidence.rsi[timeframe] = rsi.value;
+    evidence.maCloud[timeframe] = fast === null || slow === null
+      ? "UNKNOWN" : fast > slow ? "BULLISH" : fast < slow ? "BEARISH" : "NEUTRAL";
+    const close = closes.at(-1);
+    const swingHigh = Number(structure.swingHigh);
+    const swingLow = Number(structure.swingLow);
+    let event = "NONE", direction = null;
+    if (Number.isFinite(close) && Number.isFinite(swingHigh) && close > swingHigh) {
+      direction = "LONG";
+      event = structure.trend === "BEARISH" ? "CHoCH" : "BOS";
+    } else if (Number.isFinite(close) && Number.isFinite(swingLow) && close < swingLow) {
+      direction = "SHORT";
+      event = structure.trend === "BULLISH" ? "CHoCH" : "BOS";
+    }
+    evidence.structureBreak[timeframe] = { event, direction, close: Number.isFinite(close) ? close : null,
+      swingHigh: Number.isFinite(swingHigh) ? swingHigh : null, swingLow: Number.isFinite(swingLow) ? swingLow : null };
+  }
+  return evidence;
+}
+
 export function scoreSignalQuality(input = {}) {
   const reasons = [];
   const missingEvidence = [];
@@ -100,33 +194,34 @@ export function scoreSignalQuality(input = {}) {
   const trends = input.trends || {};
   const expectedTrend = direction === "LONG" ? "BULLISH" : direction === "SHORT" ? "BEARISH" : null;
 
+  // Primary structure gate: 4H and 1H lead; 15M must also agree before a setup can be published.
   if (!expectedTrend) {
     missingEvidence.push("جهت سیگنال نامعتبر است");
   } else {
-    const aligned = ["4h","1h","15m"].filter(tf => trends[tf] === expectedTrend).length;
-    if (aligned === 3) score += 15;
-    else {
+    const higherAligned = ["4h", "1h"].every(tf => trends[tf] === expectedTrend);
+    const lowerAligned = trends["15m"] === expectedTrend;
+    if (!higherAligned || !lowerAligned) {
       hardBlockers.push("TIMEFRAME_MISALIGNMENT");
-      reasons.push("هم‌جهتی کامل سه تایم‌فریم وجود ندارد");
-    }
+      reasons.push("ساختار ۴ساعته، ۱ساعته و تأیید ۱۵دقیقه‌ای هم‌جهت نیستند");
+    } else score += 20;
   }
 
   const vote = input.independentVote?.direction;
-  if (vote === direction) score += 15;
+  if (vote === direction) score += 7;
   else if (vote === "LONG" || vote === "SHORT") {
     hardBlockers.push("ENGINE_DISAGREEMENT");
     reasons.push("موتور مستقل جهت مخالف را تأیید کرده است");
   } else missingEvidence.push("رأی موتور مستقل موجود نیست");
 
   const regime = input.regime?.regime;
-  let minimumScore = 75;
-  if (regime === "TRENDING") score += 10;
+  let minimumScore = 76;
+  if (regime === "TRENDING") score += 7;
   else if (regime === "RANGING") {
-    score += 6;
+    score += 4;
     minimumScore = 80;
     reasons.push("بازار رنج است؛ آستانه کیفیت سخت‌گیرانه‌تر شد");
   } else if (regime === "TRANSITIONAL") {
-    score += 3;
+    score += 2;
     minimumScore = 85;
     reasons.push("بازار در حال گذار است؛ آستانه کیفیت سخت‌گیرانه‌تر شد");
   } else if (regime === "HIGH_VOLATILITY") {
@@ -137,27 +232,26 @@ export function scoreSignalQuality(input = {}) {
   if (input.falseBreakout?.detected === true) {
     hardBlockers.push("FALSE_BREAKOUT");
     reasons.push("شکست کاذب محتمل است");
-  } else if (input.falseBreakout?.detected === false) score += 10;
+  } else if (input.falseBreakout?.detected === false) score += 8;
   else missingEvidence.push("داده تشخیص شکست کاذب موجود نیست");
 
+  // Volume is deliberately auxiliary: low or unavailable volume never blocks a setup by itself.
   const volumeRatio = numberOrMissing(input.relativeVolume?.ratio);
   if (Number.isFinite(volumeRatio)) {
-    if (volumeRatio >= 1.5) score += 10;
-    else if (volumeRatio >= 1) score += 7;
-    else if (volumeRatio >= 0.7) {
-      score += 3;
-      reasons.push("حجم نسبی پایین‌تر از حد مطلوب است");
-    } else reasons.push("حجم نسبی ضعیف است");
-  } else missingEvidence.push("حجم نسبی موجود نیست");
+    if (volumeRatio >= 1.5) score += 3;
+    else if (volumeRatio >= 1) score += 2;
+    else if (volumeRatio >= 0.7) score += 1;
+    else reasons.push("حجم نسبی ضعیف است؛ به‌عنوان هشدار کمکی ثبت شد");
+  } else reasons.push("حجم نسبی در دسترس نیست؛ بدون وتوی سیگنال");
 
   const turnover = numberOrMissing(input.turnover24h);
   if (Number.isFinite(turnover)) {
-    if (turnover >= 1_000_000) score += 8;
+    if (turnover >= 1_000_000) score += 7;
     else if (turnover >= 500_000) {
-      score += 6;
+      score += 5;
       reasons.push("نقدشوندگی متوسط است");
     } else if (turnover >= 100_000) {
-      score += 3;
+      score += 2;
       reasons.push("نقدشوندگی پایین‌تر از حد مطلوب است");
     } else {
       hardBlockers.push("LOW_TURNOVER");
@@ -167,12 +261,12 @@ export function scoreSignalQuality(input = {}) {
 
   const spread = numberOrMissing(input.spreadPct);
   if (Number.isFinite(spread)) {
-    if (spread <= 0.05) score += 8;
+    if (spread <= 0.05) score += 9;
     else if (spread <= 0.10) {
-      score += 6;
+      score += 7;
       reasons.push("اسپرد قابل قبول است اما ایده‌آل نیست");
     } else if (spread <= 0.15) {
-      score += 3;
+      score += 4;
       reasons.push("اسپرد نسبتاً زیاد است");
     } else {
       hardBlockers.push("WIDE_SPREAD");
@@ -182,7 +276,7 @@ export function scoreSignalQuality(input = {}) {
 
   const rr = numberOrMissing(input.riskReward);
   if (Number.isFinite(rr)) {
-    if (rr >= 2.5) score += 8;
+    if (rr >= 2.5) score += 7;
     else if (rr >= 2) score += 6;
     else {
       hardBlockers.push("LOW_RISK_REWARD");
@@ -221,13 +315,44 @@ export function scoreSignalQuality(input = {}) {
     reasons.push("مدار محافظ عملکرد، صدور سیگنال جدید را متوقف کرده است");
   } else if (strategyHealth === "UNKNOWN") {
     missingEvidence.push("وضعیت عملکرد استراتژی قابل ارزیابی نیست");
-  }
+  } else score += 3;
+
   const correlationRisk = input.correlationRisk;
-  if (correlationRisk === "LOW" || correlationRisk === "NONE") score += 6;
+  if (correlationRisk === "LOW" || correlationRisk === "NONE") score += 7;
   else if (correlationRisk === "HIGH") {
     hardBlockers.push("HIGH_CORRELATION");
     reasons.push("همبستگی زیاد با موقعیت هم‌جهت فعال شناسایی شد");
   } else missingEvidence.push("ریسک همبستگی قابل ارزیابی نیست");
+
+  // Supertrend is corroborating evidence, never a standalone direction gate.
+  const supertrend = input.technicalEvidence?.supertrend || {};
+  const matchingSupertrend = ["4h", "1h", "15m"].filter(tf => supertrend[tf] === expectedTrend).length;
+  score += matchingSupertrend * 2;
+  if (matchingSupertrend < 3) reasons.push("Supertrend همه تایم‌فریم‌ها هم‌جهت نیست؛ نقش آن صرفاً تأییدی است");
+
+  // RSI is a momentum-exhaustion warning, not an absolute overbought/oversold veto.
+  const rsi15m = numberOrMissing(input.technicalEvidence?.rsi?.["15m"]);
+  if (Number.isFinite(rsi15m)) {
+    const exhausted = direction === "LONG" ? rsi15m >= 70 : direction === "SHORT" ? rsi15m <= 30 : false;
+    if (exhausted) reasons.push("هشدار اشباع مومنتوم در RSI پانزده‌دقیقه؛ امتیاز تأییدی کاهش یافت");
+    else if (rsi15m >= 35 && rsi15m <= 65) score += 4;
+    else score += 2;
+  } else reasons.push("RSI پانزده‌دقیقه در دسترس نیست؛ فقط هشدار تشخیصی");
+
+  const structureBreak = input.technicalEvidence?.structureBreak?.["15m"];
+  if (structureBreak?.event === "CHoCH" && structureBreak.direction && structureBreak.direction !== direction) {
+    hardBlockers.push("OPPOSITE_CHOCH");
+    reasons.push("تغییر کاراکتر ساختار ۱۵دقیقه خلاف جهت سیگنال ثبت شده است");
+  } else if (structureBreak?.event === "BOS" && structureBreak.direction === direction) {
+    score += 2;
+  } else if (structureBreak?.event === "CHoCH") {
+    reasons.push("CHoCH هم‌جهت ثبت شد؛ منتظر تثبیت ساختار");
+  } else reasons.push("BOS تأییدشده ۱۵دقیقه هنوز ثبت نشده است");
+
+  const maCloud = input.technicalEvidence?.maCloud;
+  if (maCloud && Object.keys(maCloud).length) {
+    reasons.push("MA Cloud فقط در گزارش تحلیلی ثبت شده و امتیاز مستقل ندارد");
+  }
 
   return {
     score: clamp(score, 0, 100),
