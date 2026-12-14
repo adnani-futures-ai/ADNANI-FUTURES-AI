@@ -316,3 +316,41 @@ test("admin filter settings tune score thresholds without weakening protected ma
   assert.equal(unsafe.filterSettings.max_spread_pct, 0.15);
   assert.ok(unsafe.hardBlockers.includes("LOW_TURNOVER") === false);
 });
+
+
+test("optional signal filters can be disabled without removing hard safety gates", () => {
+  const base = {
+    direction: "LONG",
+    trends: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH" },
+    independentVote: { direction: "LONG" },
+    regime: { regime: "TRENDING" },
+    falseBreakout: { detected: false },
+    relativeVolume: { ratio: 2.2 },
+    turnover24h: 2_000_000,
+    spreadPct: 0.03,
+    riskReward: 2.5,
+    dataAgeSeconds: 5,
+    newsRisk: "LOW",
+    correlationRisk: "NONE",
+    technicalEvidence: {
+      supertrend: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH" },
+      rsi: { "15m": 55 },
+      maCloud: {},
+      structureBreak: { "15m": { event: "BOS", direction: "LONG" } },
+    },
+  };
+  const result = scoreSignalQuality({ ...base, filterSettings: {
+    enable_independent_vote: false,
+    enable_relative_volume: false,
+    enable_supertrend: false,
+    enable_rsi: false,
+  } });
+  assert.equal(result.filterSettings.enable_independent_vote, false);
+  assert.equal(result.filterSettings.enable_relative_volume, false);
+  assert.equal(result.filterSettings.enable_supertrend, false);
+  assert.equal(result.filterSettings.enable_rsi, false);
+  assert.ok(result.reasons.some(reason => reason.includes("RSI توسط مدیر خاموش")));
+  assert.ok(result.reasons.some(reason => reason.includes("سوپرترند توسط مدیر خاموش")));
+  assert.ok(!result.hardBlockers.includes("LOW_TURNOVER"));
+  assert.ok(!result.hardBlockers.includes("LOW_RISK_REWARD"));
+});
