@@ -115,6 +115,9 @@ async def test_subscriber_can_check_own_subscription_expiry(tmp_path):
 @pytest.mark.asyncio
 async def test_admin_scan_command_persists_result(tmp_path):
     class FakeScanner:
+        def set_filters(self, filters):
+            self.filters = filters
+
         async def scan(self, limit):
             return {
                 "status": "COMPLETED",
