@@ -57,6 +57,7 @@ This read-only script checks active contracts, 15M/1H/4H candles, mark price, cu
 - Subscriptions default to 30 days and can be set from 1 to 3650 days; expired subscriptions are denied automatically.
 - SQLite stores user records, admin audit events, complete scan-run payloads, notification state, runtime scan settings and backtest summaries. Telegram provides 10-run scan and backtest history views. Telegram update IDs are deduplicated; failed updates can be retried.
 - Administrators can change scan interval (60–3600 seconds) and scan universe size (1–50 symbols) through Telegram. Changes are persistent and the scanner worker reads them on its next cycle.
+- Scanner filters are independently configurable from Telegram Settings buttons or /filter KEY on|off: trend_4h, trend_1h, trend_15m, bos, liquidity_sweep. At least one timeframe trend filter must remain enabled. Defaults keep all three trend filters enabled and BOS/Sweep disabled. Both manual and scheduled scans use the same persistent SQLite settings.
 
 ## Android / Termux setup
 This mode uses Telegram long polling, so it does not need a domain or public HTTPS URL. The phone must remain powered and Termux must stay alive; Android battery management can still stop background processes.
