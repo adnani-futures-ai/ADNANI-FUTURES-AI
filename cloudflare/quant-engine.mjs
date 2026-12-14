@@ -288,7 +288,7 @@ export function scoreSignalQuality(input = {}) {
     else if (rr >= minRiskReward) score += 6;
     else {
       hardBlockers.push("LOW_RISK_REWARD");
-      reasons.push("نسبت ریسک به بازده کمتر از حداقل تنظیم‌شده است");
+      reasons.push("نسبت ریسک به بازده کمتر از حداقل ۲R است");
     }
   } else missingEvidence.push("نسبت ریسک به بازده مشخص نیست");
 
