@@ -262,7 +262,7 @@ test("signal notification shows fixed levels and decision evidence without calli
     signal: {
       symbol: "BTCUSDTM", direction: "LONG", entry_price: 100, stop_loss: 98,
       take_profit_1: 104, leverage: 3, quality_score: 82,
-      quality_json: JSON.stringify({ reasons: ["حجم نسبی ضعیف است"], technicalEvidence: { supertrend: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BEARISH" }, rsi: { "4h": 61, "1h": 68, "15m": 76 }, maCloud: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BEARISH" }, structureBreak: { "15m": { event: "BOS", direction: "LONG" } } } }),
+      quality_json: JSON.stringify({ reasons: ["حجم نسبی پایین‌تر از حد مطلوب است"], technicalEvidence: { supertrend: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BEARISH" }, rsi: { "4h": 61, "1h": 68, "15m": 76 }, maCloud: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BEARISH" }, structureBreak: { "15m": { event: "BOS", direction: "LONG" } } } }),
       market_regime: "TRENDING", independent_vote: "LONG", correlation_risk: "LOW",
     },
   });
