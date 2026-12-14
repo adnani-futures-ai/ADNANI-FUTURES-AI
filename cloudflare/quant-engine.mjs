@@ -200,7 +200,7 @@ export function scoreSignalQuality(input = {}) {
   const filterSettings = normalizeFilterSettings(input.filterSettings || {});
   const minTurnover = Math.max(100000, Number(filterSettings.min_turnover_usd) || 100000);
   const maxSpread = clamp(Number(filterSettings.max_spread_pct ?? 0.15), 0.05, 0.15);
-  const minRiskReward = Math.max(2, Number(filterSettings.min_risk_reward) || 2);
+  const minRiskReward = 2;
   const volumeConfirmRatio = clamp(Number(filterSettings.relative_volume_confirm_ratio) || 1.5, 1, 3);
 
   // Primary structure gate: 4H and 1H lead; 15M must also agree before a setup can be published.
