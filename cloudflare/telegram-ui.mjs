@@ -1,4 +1,4 @@
-import { DEFAULT_FILTER_SETTINGS, FILTER_SETTING_META, normalizeFilterSettings, parseFilterSetting } from "./filter-settings.mjs";
+import { DEFAULT_FILTER_SETTINGS, FILTER_SETTING_META, FILTER_TOGGLE_META, normalizeFilterSettings, parseFilterSetting } from "./filter-settings.mjs";
 
 const MAIN = {
   keyboard: [
@@ -195,6 +195,9 @@ async function newsRiskPanel(env,chat) {
 async function filterSettingsPanel(env,chat) {
   const row=await env.DB.prepare("SELECT config_json,updated_at,updated_by FROM strategy_filter_settings WHERE id=1").first();
   const config=normalizeFilterSettings(row?.config_json||null);
+  const toggleLines=Object.entries(FILTER_TOGGLE_META).map(([key,meta]) =>
+    "• "+meta.label+": "+(config[key]?"🟢 روشن":"🔴 خاموش")
+  );
   const lines=Object.entries(FILTER_SETTING_META).map(([key,meta]) =>
     "• "+meta.label+": "+config[key]+(meta.unit?" "+meta.unit:"")
   );
@@ -206,13 +209,17 @@ async function filterSettingsPanel(env,chat) {
       callback_data:"filteredit:"+key
     })));
   }
+  for(const [key,meta] of Object.entries(FILTER_TOGGLE_META)){
+    buttons.push([{text:(config[key]?"🟢 خاموش‌کردن ":"⚪ روشن‌کردن ")+meta.label,callback_data:"filtertoggle:"+key}]);
+  }
   buttons.push([{text:"♻️ بازگردانی تنظیمات پیش‌فرض",callback_data:"filterreset:ask"}]);
   buttons.push([{text:"↩️ بازگشت به منوی مدیریت",callback_data:"filtercancel"}]);
   return send(env,chat,
     "⚙️ تنظیمات پیشرفته فیلترهای سیگنال\n\n"+
-    lines.join("\n")+
+    "وضعیت فیلترهای قابل‌خاموش/روشن:\n"+toggleLines.join("\n")+
+    "\n\nپارامترهای عددی:\n"+lines.join("\n")+
     "\n\nآخرین تغییر: "+(row?.updated_at||"مقدار پیش‌فرض")+
-    "\n\nبرای تغییر هر پارامتر، دکمه مربوطه را بزن و عدد جدید را ارسال کن. تغییرات فقط روی اسکن‌های بعدی اثر دارند؛ سطوح سیگنال‌های قبلی دست‌نخورده می‌مانند.\n"+
+    "\n\nبرای روشن/خاموش‌کردن، دکمه همان فیلتر را بزن. برای تغییر عدد، دکمه پارامتر را بزن و مقدار جدید را بفرست. تغییرات فقط روی اسکن‌های بعدی اثر دارند؛ سطوح سیگنال‌های قبلی دست‌نخورده می‌مانند.\n"+
     "حدود ایمنی نقدشوندگی، اسپرد و حداقل R:R عمداً اجازه ضعیف‌کردن کنترل‌های پایه را نمی‌دهند.",
     {inline_keyboard:buttons}
   );
@@ -429,6 +436,20 @@ async function callback(env,q) {
   }
   if(action==="notifytest"){await send(env,chat,"🔔 پیام آزمایشی ADNANI FUTURES\nارسال واقعی پیام به این گفت‌وگو موفق شد.\nزمان: "+now());await audit(env,id,"TELEGRAM_TEST_MESSAGE_SENT",null,{chat_id:chat});return;}
   if(action==="filtercancel"){await clearState(env,id);return filterSettingsPanel(env,chat);}
+  if(action==="filtertoggle"){
+    const meta=FILTER_TOGGLE_META[value];
+    if(!meta)return send(env,chat,"فیلتر قابل‌تغییر نیست.",ADMIN);
+    const row=await env.DB.prepare("SELECT config_json FROM strategy_filter_settings WHERE id=1").first();
+    const current=normalizeFilterSettings(row?.config_json||null);
+    const next={...current,[value]:!current[value]};
+    const t=now();
+    await env.DB.prepare("INSERT INTO strategy_filter_settings (id,config_json,updated_by,updated_at) VALUES (1,?,?,?) ON CONFLICT(id) DO UPDATE SET config_json=excluded.config_json,updated_by=excluded.updated_by,updated_at=excluded.updated_at")
+      .bind(JSON.stringify(next),id,t).run();
+    await audit(env,id,"SIGNAL_FILTER_TOGGLED",value,{key:value,enabled:next[value],settings:next});
+    await clearState(env,id);
+    await send(env,chat,"✅ فیلتر «"+meta.label+"» "+(next[value]?"روشن شد":"خاموش شد")+". از اسکن بعدی اعمال می‌شود؛ سیگنال‌های قبلی تغییر نمی‌کنند.");
+    return filterSettingsPanel(env,chat);
+  }
   if(action==="filteredit"){
     const meta=FILTER_SETTING_META[value];
     if(!meta)return send(env,chat,"پارامتر تنظیمات معتبر نیست.",ADMIN);
