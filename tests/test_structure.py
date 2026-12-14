@@ -72,3 +72,27 @@ def test_break_of_structure_is_detected_from_closed_price():
     candles[-1]["low"] = swing + 0.4
     result = analyze_structure(candles)
     assert result["bullish_bos"] is True
+    assert result["bullish_choch"] is False
+    assert result["bearish_bos"] is False
+
+
+
+def test_change_of_character_flags_close_through_opposing_confirmed_swing():
+    candles = _wave(1)
+    baseline = analyze_structure(candles)
+    assert baseline["trend"] == "BULLISH"
+    swing = baseline["swing_low"]
+    candles[-1]["close"] = swing - 0.2
+    candles[-1]["low"] = swing - 0.3
+    candles[-1]["high"] = swing - 0.1
+    result = analyze_structure(candles)
+    assert result["bearish_choch"] is True
+    assert result["bullish_choch"] is False
+    assert result["bearish_bos"] is False
+    assert result["bullish_bos"] is False
+
+
+def test_change_of_character_is_false_without_opposing_trend():
+    result = analyze_structure(_wave(0))
+    assert result["bullish_choch"] is False
+    assert result["bearish_choch"] is False

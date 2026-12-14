@@ -12,15 +12,6 @@ permissions:
   contents: read
 
 jobs:
-  runner_probe:
-    name: Hosted runner allocation probe
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions: {}
-    steps:
-      - name: Confirm runner allocation
-        run: echo "GitHub-hosted runner successfully started."
-
   tests:
     runs-on: ubuntu-22.04
     timeout-minutes: 20
@@ -46,6 +37,7 @@ jobs:
         run: |
           node --check cloudflare/worker.mjs
           node --check cloudflare/telegram-ui.mjs
+          node --check cloudflare/trade-management.mjs
       - name: Apply Cloudflare D1 migrations to a clean SQLite database
         run: |
           python - <<'PY'
@@ -57,7 +49,7 @@ jobs:
           for path in sorted(Path("cloudflare/migrations").glob("*.sql")):
               db.executescript(path.read_text(encoding="utf-8"))
               print(f"Applied {path}")
-          expected = {"bot_users", "subscription_plans", "membership_requests", "user_subscriptions", "admin_broadcasts", "broadcast_deliveries", "admin_audit_log", "telegram_ui_state", "signal_events", "scan_runs", "scan_locks", "scan_cursor", "news_risk_state", "news_risk_cache", "ops_alert_state", "signal_event_audit"}
+          expected = {"bot_users", "subscription_plans", "membership_requests", "user_subscriptions", "admin_broadcasts", "broadcast_deliveries", "admin_audit_log", "telegram_ui_state", "signal_events", "scan_runs", "scan_locks", "scan_cursor", "news_risk_state", "news_risk_cache", "ops_alert_state", "signal_event_audit", "signal_trade_management", "signal_management_events"}
           actual = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
           missing = expected - actual
           if missing:
@@ -122,6 +114,24 @@ jobs:
           )
           signal_id = db.execute("SELECT last_insert_rowid()").fetchone()[0]
           db.execute(
+              "INSERT INTO signal_trade_management (signal_id,policy_version,targets_json,hit_flags_json,current_stop,remaining_fraction,realized_r,last_candle_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+              (signal_id, "paper-tp-ladder-v1", "[103,104,105,106]", "[false,false,false,false]", 99.0, 1.0, 0.0, 1765584000000, stamp),
+          )
+          db.execute(
+              "INSERT INTO signal_management_events (signal_id,event_key,event_type,candle_at,price,current_stop,remaining_fraction,realized_r,reason,details_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+              (signal_id, "TP1:1765584000000", "TP1", 1765584000000, 103.0, 101.0, 0.75, 0.5, "target reached", "{}", stamp),
+          )
+          try:
+              db.execute("UPDATE signal_management_events SET reason='tampered' WHERE signal_id=?", (signal_id,))
+              raise SystemExit("Paper management event log was unexpectedly mutable")
+          except sqlite3.IntegrityError:
+              pass
+          try:
+              db.execute("DELETE FROM signal_management_events WHERE signal_id=?", (signal_id,))
+              raise SystemExit("Paper management event log was unexpectedly deletable")
+          except sqlite3.IntegrityError:
+              pass
+          db.execute(
               "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,reason,evidence_json) SELECT id,'SIGNAL_PUBLISHED',NULL,status,?,?,?,?,?,?,? FROM signal_events WHERE symbol=? AND direction=? AND status='PENDING' AND created_at=? ORDER BY id DESC LIMIT 1",
               (stamp, 1, 101.0, 99.0, 105.0, "published", "{}", "TESTUSDTM", "LONG", stamp),
           )
@@ -138,11 +148,23 @@ jobs:
           audit_events = db.execute("SELECT COUNT(*) FROM signal_event_audit WHERE signal_id=?", (signal_id,)).fetchone()[0]
           if audit_events != 3:
               raise SystemExit(f"Expected 3 lifecycle audit events, found {audit_events}")
-          try:
-              db.execute("UPDATE signal_events SET entry_price=102 WHERE id=?", (signal_id,))
-              raise SystemExit("Published signal entry price was unexpectedly mutable")
-          except sqlite3.IntegrityError:
-              pass
+          immutable_snapshot_updates = [
+              ("direction", "'SHORT'"),
+              ("entry_price", "102"),
+              ("stop_loss", "98"),
+              ("take_profit_1", "106"),
+              ("take_profit_2", "107"),
+              ("take_profit_3", "108"),
+              ("take_profit_4", "109"),
+              ("leverage", "5"),
+              ("strategy_version", "'tampered'"),
+          ]
+          for column, value in immutable_snapshot_updates:
+              try:
+                  db.execute(f"UPDATE signal_events SET {column}={value} WHERE id=?", (signal_id,))
+                  raise SystemExit(f"Published signal {column} was unexpectedly mutable")
+              except sqlite3.IntegrityError:
+                  pass
           try:
               db.execute("UPDATE signal_event_audit SET reason='tampered' WHERE signal_id=?", (signal_id,))
               raise SystemExit("Signal lifecycle audit was unexpectedly mutable")
@@ -164,9 +186,10 @@ jobs:
           print("All D1 migrations applied successfully to clean SQLite database")
           PY
       - name: Test isolated Cloudflare Worker runtime
-        run: node --test cloudflare/worker.test.mjs cloudflare/quant-engine.test.mjs
+        run: node --test cloudflare/worker.test.mjs cloudflare/quant-engine.test.mjs cloudflare/trade-management.test.mjs
 
   live_kucoin_public:
+    needs: docker_build
     name: Live KuCoin public API verification
     if: (github.event_name == 'pull_request' && github.event.pull_request.draft == false) || github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
@@ -195,6 +218,7 @@ jobs:
           exit "$result"
 
   staging_health:
+    needs: tests
     name: External Cloudflare staging health
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -240,8 +264,8 @@ jobs:
           batch_size = int(scan.get("scanned_count", 0))
           if batch_size < 8 or batch_size > 12:
               raise SystemExit(f"Health check failed: unexpected rotating batch size {batch_size}")
-          if int(scan.get("universe_count", 0)) < 61 or int(scan.get("eligible_count", 0)) < 61:
-              raise SystemExit(f"Health check failed: selected/eligible KuCoin universe is too small: {scan}")
+          if int(scan.get("universe_count", 0)) < 100 or int(scan.get("eligible_count", 0)) < 100:
+              raise SystemExit(f"Health check failed: selected/eligible KuCoin universe is below the 100-contract minimum: {scan}")
 
           completed = datetime.fromisoformat(scan["completed_at"].replace("Z", "+00:00"))
           age_seconds = (datetime.now(timezone.utc) - completed).total_seconds()
@@ -252,6 +276,7 @@ jobs:
           PY
 
   docker_build:
+    needs: staging_health
     name: Docker image and Compose configuration
     runs-on: ubuntu-22.04
     timeout-minutes: 12

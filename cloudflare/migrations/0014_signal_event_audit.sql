@@ -33,7 +33,7 @@ ON signal_event_audit(event_type, occurred_at DESC);
 
 -- Published trade levels and decision evidence are immutable after creation.
 CREATE TRIGGER IF NOT EXISTS trg_signal_decision_snapshot_immutable
-BEFORE UPDATE OF direction, entry_price, stop_loss, take_profit_1, leverage,
+BEFORE UPDATE OF direction, entry_price, stop_loss, take_profit_1, take_profit_2, take_profit_3, take_profit_4, leverage,
   quality_score, quality_json, market_regime, independent_vote,
   correlation_risk, max_correlation, correlated_symbol, strategy_version
 ON signal_events
@@ -41,6 +41,9 @@ WHEN NEW.direction IS NOT OLD.direction
   OR NEW.entry_price IS NOT OLD.entry_price
   OR NEW.stop_loss IS NOT OLD.stop_loss
   OR NEW.take_profit_1 IS NOT OLD.take_profit_1
+  OR NEW.take_profit_2 IS NOT OLD.take_profit_2
+  OR NEW.take_profit_3 IS NOT OLD.take_profit_3
+  OR NEW.take_profit_4 IS NOT OLD.take_profit_4
   OR NEW.leverage IS NOT OLD.leverage
   OR NEW.quality_score IS NOT OLD.quality_score
   OR NEW.quality_json IS NOT OLD.quality_json

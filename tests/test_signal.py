@@ -40,6 +40,9 @@ def test_bullish_structure_break_creates_non_live_candidate():
     assert result["side"] == "LONG"
     assert result["trigger"] == "BULLISH_BOS"
     assert result["stop_loss"] < result["entry"] < result["take_profit"]
+    assert result["stop_loss"] < result["entry"] < result["take_profit_1"]
+    assert result["take_profit_1"] < result["take_profit_2"] < result["take_profit_3"]
+    assert result["take_profit"] < result["take_profit_2"]
 
 
 def test_bearish_structure_break_creates_non_live_candidate():
@@ -55,6 +58,9 @@ def test_bearish_structure_break_creates_non_live_candidate():
     assert result["side"] == "SHORT"
     assert result["trigger"] == "BEARISH_BOS"
     assert result["take_profit"] < result["entry"] < result["stop_loss"]
+    assert result["take_profit_1"] < result["entry"] < result["stop_loss"]
+    assert result["take_profit_3"] < result["take_profit_2"] < result["take_profit_1"]
+    assert result["take_profit"] > result["take_profit_2"]
 
 
 def test_candidate_can_include_risk_capped_position_size():
@@ -90,3 +96,17 @@ def test_candidate_is_rejected_if_risk_budget_cannot_buy_minimum_lot():
     )
     assert result["status"] == "REJECTED"
     assert result["reason"] == "below_minimum_lot_after_risk_and_leverage_caps"
+
+
+
+def test_choch_alone_does_not_create_a_candidate_or_change_entry_gate():
+    candles = _wave(1)
+    from adnani.engine.structure import analyze_structure
+
+    swing = analyze_structure(candles)["swing_low"]
+    candles[-1]["close"] = swing - 0.2
+    candles[-1]["high"] = swing - 0.1
+    candles[-1]["low"] = swing - 0.3
+    result = build_signal("XBTUSDTM", "15m", candles)
+    assert result["status"] == "NO_SIGNAL"
+    assert result["reason"] == "no_confirmed_structure_trigger"

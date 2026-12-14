@@ -2,6 +2,7 @@ import asyncio
 import math
 
 from adnani.engine.signal import build_signal
+from adnani.engine.smart_money import analyze_smart_money
 from adnani.engine.structure import analyze_structure
 from adnani.services.kucoin import KuCoinPublicMarketData
 
@@ -54,7 +55,7 @@ class MarketScanner:
 
     async def _candles(self, symbol: str, timeframe: str) -> list[dict]:
         async with self.semaphore:
-            candles = await self.provider.candles(symbol, timeframe, 80)
+            candles = await self.provider.candles(symbol, timeframe, 150)
         self._validate_candle_spacing(candles, timeframe)
         return candles
 
@@ -92,11 +93,32 @@ class MarketScanner:
                 "swing_low": item["swing_low"],
                 "bullish_bos": item["bullish_bos"],
                 "bearish_bos": item["bearish_bos"],
+                "bullish_choch": item["bullish_choch"],
+                "bearish_choch": item["bearish_choch"],
                 "bullish_liquidity_sweep": item["bullish_liquidity_sweep"],
                 "bearish_liquidity_sweep": item["bearish_liquidity_sweep"],
             }
             for timeframe, item in analyses.items()
         }
+
+        # Smart Money is a fail-soft diagnostic layer: missing/invalid indicator
+        # inputs never break the existing price-structure scan or suppress candidates.
+        smart_money = {}
+        for timeframe in TIMEFRAMES:
+            try:
+                smart_money[timeframe] = analyze_smart_money(candles_by_tf[timeframe])
+            except Exception:
+                # Keep the price-structure scanner available if an optional
+                # indicator calculation encounters an unexpected runtime error.
+                smart_money[timeframe] = {
+                    "calibration": "UNAVAILABLE",
+                    "confluence": {"direction": "UNAVAILABLE"},
+                }
+        smart_money_aligned_timeframes = sum(
+            smart_money[timeframe].get("confluence", {}).get("direction")
+            == trends[timeframe]
+            for timeframe in TIMEFRAMES
+        )
 
         research_candidate = None
         candidate_reason = "higher_timeframe_confluence_not_confirmed"
@@ -106,6 +128,7 @@ class MarketScanner:
                 expected_side = "LONG" if aligned_trend == "BULLISH" else "SHORT"
                 if candidate.get("side") == expected_side:
                     research_candidate = candidate
+                    candidate["smart_money_confirmation"] = smart_money["15m"]
                     candidate_reason = None
                 else:
                     candidate_reason = "15m_signal_conflicts_with_higher_timeframes"
@@ -120,6 +143,8 @@ class MarketScanner:
             "last_price_15m": last_prices["15m"],
             "turnover_24h": self._turnover(contract),
             "aligned_timeframes": 3 if status.startswith("WATCH_") else 0,
+            "smart_money": smart_money,
+            "smart_money_aligned_timeframes": smart_money_aligned_timeframes,
             "research_candidate": research_candidate,
             "candidate_reason": candidate_reason,
             "note": (
@@ -168,6 +193,7 @@ class MarketScanner:
             key=lambda item: (
                 item.get("research_candidate") is not None,
                 item["status"].startswith("WATCH_"),
+                item.get("smart_money_aligned_timeframes", 0),
                 item["turnover_24h"],
             ),
             reverse=True,

@@ -1,5 +1,6 @@
 import { handleTelegramUpdate, notifyWatchSubscribers, notifySignalSubscribers } from "./telegram-ui.mjs";
-import { calculateCorrelation, calculateOrderBookSpread, classifyMarketRegime, detectFalseBreakout, evaluateNewsRisk, evaluateStrategyHealth, independentTrendVote, parseEconomicCalendar, relativeVolume, scoreSignalQuality } from "./quant-engine.mjs";
+import { createTradeManagementState, evaluateTradeManagement } from "./trade-management.mjs";
+import { analyzeTechnicalEvidence, calculateCorrelation, calculateOrderBookSpread, classifyMarketRegime, detectFalseBreakout, evaluateNewsRisk, evaluateStrategyHealth, independentTrendVote, parseEconomicCalendar, relativeVolume, scoreSignalQuality } from "./quant-engine.mjs";
 
 const KUCOIN = "https://api-futures.kucoin.com";
 const TIMEFRAMES = [
@@ -26,6 +27,10 @@ export function formatSignalNotification(change) {
   const regimes = { TRENDING: "رونددار", RANGING: "رنج", TRANSITIONAL: "در حال گذار", HIGH_VOLATILITY: "نوسان بالا", UNKNOWN: "نامشخص" };
   const correlations = { NONE: "ناچیز", LOW: "کم", HIGH: "زیاد", UNKNOWN: "نامشخص" };
   const score = signal.quality_score == null ? null : Number(signal.quality_score);
+  const technical = quality.technicalEvidence || {};
+  const timeframeLine = (values, suffix = "") => ["4h", "1h", "15m"]
+    .map(tf => tf + ":" + (values?.[tf] == null ? "—" : values[tf] + suffix)).join(" / ");
+  const structure15m = technical.structureBreak?.["15m"] || {};
   const setup = [
     direction,
     String(signal.symbol || "نماد نامشخص"),
@@ -37,6 +42,10 @@ export function formatSignalNotification(change) {
     "رژیم بازار: " + (regimes[signal.market_regime] || signal.market_regime || "نامشخص"),
     "رأی موتور مستقل: " + (signal.independent_vote || "نامشخص"),
     "ریسک همبستگی: " + (correlations[signal.correlation_risk] || signal.correlation_risk || "نامشخص"),
+    "Supertrend 4H/1H/15M: " + timeframeLine(technical.supertrend),
+    "RSI 4H/1H/15M: " + timeframeLine(technical.rsi),
+    "MA Cloud 10/40 (تشخیصی): " + timeframeLine(technical.maCloud),
+    "ساختار 15M: " + (structure15m.event || "UNKNOWN") + (structure15m.direction ? " " + structure15m.direction : ""),
   ].join("\n");
   const evidence = reasons.length
     ? "\nملاحظات کیفیت: " + reasons.join("؛ ")
@@ -56,11 +65,31 @@ export function formatSignalNotification(change) {
   };
   if (change?.kind === "ISSUED") {
     return "📣 سیگنال جدید ADNANI FUTURES | KuCoin\n" + setup + evidence +
-      "\nوضعیت: 🟡 منتظر ورود\nتا زمان لمس Enter، معامله فرضی آغاز نشده است. هیچ سفارش واقعی یا خودکاری اجرا نمی‌شود.";
+      "\nوضعیت: 🟡 منتظر ورود\nتا زمان بسته‌شدن کندل ۱۵دقیقه آن‌سوی Enter، معامله فرضی آغاز نمی‌شود. هیچ سفارش واقعی یا خودکاری اجرا نمی‌شود.";
   }
   if (change?.kind === "STARTED") {
     return "🟢 ورود فرضی فعال شد | KuCoin\n" + setup +
       "\nوضعیت: در حال پایش معامله فرضی. سطوح اولیه سیگنال ثابت می‌مانند.";
+  }
+  if (/^TP[1-4]$/.test(change?.kind || "")) {
+    return "💰 " + signal.symbol + " | هدف " + change.kind.slice(2) + " محقق شد (Paper Trade)\n" +
+      direction + "\nبرداشت فرضی: ۲۵٪ از حجم اولیه\nباقی‌مانده: " +
+      Math.round((change.result?.remainingFraction ?? 0) * 100) + "%\nحد محافظتی فعلی: " +
+      (change.result?.currentStop ?? "—") + "\nسود تحقق‌یافته: " +
+      (change.result?.realizedR ?? 0) + "R\nاقدام: بخشی از سود ثبت شد؛ ادامه معامله با حد محافظتی پایش می‌شود.";
+  }
+  if (change?.kind === "EXIT_WARNING") {
+    return "⚠️ هشدار مدیریت معامله " + signal.symbol + " | Paper Trade\n" + direction +
+      "\nعلت: " + (change.result?.reason || "تغییر شرایط بازار") +
+      "\nباقی‌مانده: " + Math.round((change.result?.remainingFraction ?? 0) * 100) +
+      "%\nحد محافظتی: " + (change.result?.currentStop ?? "—") +
+      "\nپیشنهاد سامانه: بررسی خروج یا محافظت از باقیمانده؛ سفارش واقعی اجرا نشده است.";
+  }
+  if (change?.kind === "TP4_EXIT" || change?.kind === "STOP_EXIT") {
+    return "🏁 پایان معامله فرضی " + signal.symbol + "\n" + direction +
+      "\nعلت: " + (change.result?.reason || change.kind) +
+      "\nسود/زیان تحقق‌یافته: " + (change.result?.realizedR ?? "—") +
+      "R\nحجم باقی‌مانده: 0%\nهیچ سفارش واقعی ارسال نشده است.";
   }
   if (change?.kind === "INVALIDATED") {
     return "⚠️ سیگنال " + (signal.symbol || "") + " بی‌اعتبار شد\n" + direction +
@@ -119,7 +148,7 @@ export function analyzeStructure(candles, intervalMinutes = 15) {
   const lastTwoHighs = highs.slice(-2);
   const lastTwoLows = lows.slice(-2);
   if (lastTwoHighs.length < 2 || lastTwoLows.length < 2) {
-    return { trend: "MIXED", close: rows.at(-1).close, swingHigh: null, swingLow: null };
+    return { trend: "MIXED", close: rows.at(-1).close, lastHigh: rows.at(-1).high, lastLow: rows.at(-1).low, lastTimestamp: rows.at(-1).timestamp, swingHigh: null, swingLow: null };
   }
   const bullish = lastTwoHighs[1].price > lastTwoHighs[0].price &&
     lastTwoLows[1].price > lastTwoLows[0].price;
@@ -130,6 +159,7 @@ export function analyzeStructure(candles, intervalMinutes = 15) {
     close: rows.at(-1).close,
     lastHigh: rows.at(-1).high,
     lastLow: rows.at(-1).low,
+    lastTimestamp: rows.at(-1).timestamp,
     swingHigh: lastTwoHighs[1].price,
     swingLow: lastTwoLows[1].price,
   };
@@ -232,7 +262,9 @@ export function evaluateSignalTransition(signal, candle, market = {}) {
   if (!Number.isFinite(high) || !Number.isFinite(low) || high < low) return { status: signal.status };
   const long = signal.direction === "LONG";
   if (signal.status === "PENDING") {
-    const entered = long ? high >= signal.entry_price : low <= signal.entry_price;
+    const close = Number(candle?.close);
+    if (!Number.isFinite(close)) return { status: "PENDING" };
+    const entered = long ? close >= signal.entry_price : close <= signal.entry_price;
     if (!entered) {
       const expected = long ? "WATCH_LONG" : "WATCH_SHORT";
       if (market.status && market.status !== expected) {
@@ -275,16 +307,29 @@ export function validateCandleFreshness(rows, intervalMinutes, now = Date.now())
   return rows;
 }
 
+function isEligibleContract(contract) {
+  const turnover = Number(contract?.turnoverOf24h);
+  return Boolean(
+    contract && typeof contract.symbol === "string" &&
+    /^[A-Z0-9]+USDTM$/.test(contract.symbol) &&
+    contract.quoteCurrency === "USDT" &&
+    contract.settleCurrency === "USDT" &&
+    (contract.status ?? "Open") === "Open" &&
+    Number.isFinite(turnover) && turnover > 0
+  );
+}
+
 export function selectContracts(contracts, limit = 100) {
   if (!Array.isArray(contracts)) throw new Error("Malformed active-contract response");
-  const eligible = contracts.filter((c) =>
-    c && typeof c.symbol === "string" && /^[A-Z0-9]+USDTM$/.test(c.symbol) &&
-    c.quoteCurrency === "USDT" && c.settleCurrency === "USDT" && (c.status ?? "Open") === "Open"
-  ).sort((a, b) =>
-    Number(b.turnoverOf24h || 0) - Number(a.turnoverOf24h || 0) ||
+  const eligible = contracts.filter(isEligibleContract).sort((a, b) =>
+    Number(b.turnoverOf24h) - Number(a.turnoverOf24h) ||
     a.symbol.localeCompare(b.symbol)
   );
-  const safeLimit = Math.min(300, Math.max(61, Number.isInteger(Number(limit)) ? Number(limit) : 100));
+  if (eligible.length < 100) {
+    throw new Error(`KuCoin returned ${eligible.length} eligible liquid USDT-M contracts; minimum is 100`);
+  }
+  const requested = Number(limit);
+  const safeLimit = Math.min(300, Math.max(100, Number.isInteger(requested) ? requested : 100));
   return eligible.slice(0, safeLimit);
 }
 
@@ -367,13 +412,10 @@ async function getNewsRiskState(env) {
 
 async function scanMarket(env = {}, offset = 0) {
   const contracts = await kucoin("/api/v1/contracts/active");
-  const eligibleCount = contracts.filter((c) =>
-    c && typeof c.symbol === "string" && /^[A-Z0-9]+USDTM$/.test(c.symbol) &&
-    c.quoteCurrency === "USDT" && c.settleCurrency === "USDT" && (c.status ?? "Open") === "Open"
-  ).length;
+  const eligibleCount = contracts.filter(isEligibleContract).length;
   const configuredLimit = Number(env.SCAN_UNIVERSE_LIMIT || 100);
   const universe = selectContracts(contracts, Number.isFinite(configuredLimit) ? configuredLimit : 100);
-  if (universe.length < 61) throw new Error("KuCoin returned fewer than 61 eligible USDT-M contracts");
+  if (universe.length < 100) throw new Error("KuCoin returned fewer than 100 eligible liquid USDT-M contracts");
   const newsRisk = await getNewsRiskState(env);
   const recentStrategyTrades = await env.DB.prepare(
     "SELECT realized_r FROM signal_events WHERE status='FINISHED' AND realized_r IS NOT NULL AND strategy_version='quant-structure-breakout-2R-v3' ORDER BY finished_at DESC,id DESC LIMIT 30"
@@ -423,9 +465,10 @@ async function scanMarket(env = {}, offset = 0) {
         const independentVote = independentTrendVote(candleSeries["1h"]);
         const falseBreakout = detectFalseBreakout(candleSeries["15m"]);
         const volume = relativeVolume(candleSeries["15m"]);
+        const structureByTimeframe = Object.fromEntries(TIMEFRAMES.map((tf, i) => [tf.key, structures[i]]));
+        const technicalEvidence = analyzeTechnicalEvidence(candleSeries, structureByTimeframe);
         let orderBook = { valid: false, spreadPct: null, reason: "not_requested_by_candidate_budget" };
         if (aligned !== "NO_CONFLUENCE" && !activeSet.has(contract.symbol) &&
-            independentVote.direction === (aligned === "WATCH_LONG" ? "LONG" : "SHORT") &&
             regime.regime !== "HIGH_VOLATILITY" && !falseBreakout.detected &&
             orderBookBudget < 4) {
           orderBookBudget += 1;
@@ -450,6 +493,7 @@ async function scanMarket(env = {}, offset = 0) {
           dataAgeSeconds: orderBook.valid ? orderBook.ageSeconds : null,
           newsRisk,
           strategyHealth: strategyHealth.state,
+          technicalEvidence,
         });
         results[index] = {
           symbol: contract.symbol,
@@ -458,10 +502,12 @@ async function scanMarket(env = {}, offset = 0) {
           lastPrice: structures[2].close,
           swingHigh: structures[2].swingHigh,
           swingLow: structures[2].swingLow,
+          structuralStop: direction === "LONG" ? structures[2].swingLow : direction === "SHORT" ? structures[2].swingHigh : null,
           lastHigh: structures[2].lastHigh,
           lastLow: structures[2].lastLow,
+          lastCandleAt: structures[2].lastTimestamp,
           turnover24h: Number(contract.turnoverOf24h),
-          marketContext: { regime, independentVote, falseBreakout, relativeVolume: volume, orderBook, newsRisk },
+          marketContext: { regime, independentVote, falseBreakout, relativeVolume: volume, orderBook, newsRisk, technicalEvidence },
           quality,
         };
       } catch (error) {
@@ -521,6 +567,7 @@ async function scanMarket(env = {}, offset = 0) {
       newsRisk: item.marketContext.newsRisk,
       correlationRisk,
       strategyHealth: strategyHealth.state,
+      technicalEvidence: item.marketContext.technicalEvidence,
     });
     if (item.quality.eligible) acceptedCandidates.push({ symbol: item.symbol, direction });
   }
@@ -651,13 +698,13 @@ async function updateSignalLedger(env, report, runId) {
   for(const item of report.items){
     if(item.status==="DATA_UNAVAILABLE")continue;
     const active=activeBySymbol.get(item.symbol);
-    const candle={high:item.lastHigh,low:item.lastLow};
+    const candle={high:item.lastHigh,low:item.lastLow,close:item.lastPrice};
     if(active){
       if(active.status==="MONITORING"){
         if(item.status===(active.direction==="LONG"?"WATCH_LONG":"WATCH_SHORT")){
           const crossedBeforeIssue=active.direction==="LONG"
-            ? Number(item.lastHigh)>=Number(active.entry_price)
-            : Number(item.lastLow)<=Number(active.entry_price);
+            ? Number(item.lastPrice)>=Number(active.entry_price)
+            : Number(item.lastPrice)<=Number(active.entry_price);
           if(crossedBeforeIssue){
             statements.push(env.DB.prepare("UPDATE signal_events SET status='FINISHED',outcome='NEUTRAL',reason='entry_trigger_crossed_before_signal_issue',finished_at=?,updated_at=? WHERE id=? AND status='MONITORING'")
               .bind(report.completedAt,report.completedAt,active.id));
@@ -682,27 +729,87 @@ async function updateSignalLedger(env, report, runId) {
           activeCount=Math.max(0,activeCount-1);
         }
       }else if(active.status==="PENDING"||active.status==="STARTED"){
-        const transition=evaluateSignalTransition(active,candle,item);
-        if(active.status==="PENDING"&&transition.status==="STARTED"){
-          statements.push(env.DB.prepare("UPDATE signal_events SET status='STARTED',started_at=?,source_scan_id=?,updated_at=? WHERE id=? AND status='PENDING'")
-            .bind(report.completedAt,runId,report.completedAt,active.id));
-          statements.push(env.DB.prepare(
-            "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,observed_high,observed_low,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,reason,evidence_json) SELECT id,'ENTRY_TRIGGERED','PENDING',status,?,?,?,?,?,?,?,?,? FROM signal_events WHERE id=? AND status='STARTED'"
-          ).bind(report.completedAt,runId,candle.high,candle.low,active.entry_price,active.stop_loss,active.take_profit_1,"entry_trigger_touched",JSON.stringify({symbol:item.symbol}),active.id));
-          changes.push({kind:"STARTED",signal:active});
-        }else if(transition.status==="FINISHED"){
-          statements.push(env.DB.prepare("UPDATE signal_events SET status='FINISHED',outcome=?,exit_price=?,realized_r=?,reason=?,finished_at=?,updated_at=? WHERE id=? AND status IN ('PENDING','STARTED')")
-            .bind(transition.outcome,transition.exitPrice,transition.realizedR,transition.reason,report.completedAt,report.completedAt,active.id));
-          statements.push(env.DB.prepare(
-            "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,observed_high,observed_low,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,exit_price,realized_r,outcome,reason,evidence_json) SELECT id,'EXITED',?,status,?,?,?,?,?,?,?,?,?,?,?,? FROM signal_events WHERE id=? AND status='FINISHED'"
-          ).bind(active.status,report.completedAt,runId,candle.high,candle.low,active.entry_price,active.stop_loss,active.take_profit_1,transition.exitPrice,transition.realizedR,transition.outcome,transition.reason,JSON.stringify({symbol:item.symbol}),active.id));
-          activeCount=Math.max(0,activeCount-1);
-          changes.push({kind:transition.outcome==="NEUTRAL"?"INVALIDATED":transition.outcome,signal:active,result:transition});
+        if(active.status==="PENDING"){
+          const transition=evaluateSignalTransition(active,candle,item);
+          if(transition.status==="STARTED"){
+            const state=createTradeManagementState(active);
+            state.lastCandleAt=Number(item.lastCandleAt);
+            statements.push(env.DB.prepare("UPDATE signal_events SET status='STARTED',started_at=?,source_scan_id=?,updated_at=? WHERE id=? AND status='PENDING'")
+              .bind(report.completedAt,runId,report.completedAt,active.id));
+            statements.push(env.DB.prepare(
+              "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,observed_high,observed_low,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,reason,evidence_json) SELECT id,'ENTRY_TRIGGERED','PENDING',status,?,?,?,?,?,?,?,?,? FROM signal_events WHERE id=? AND status='STARTED'"
+            ).bind(report.completedAt,runId,candle.high,candle.low,active.entry_price,active.stop_loss,active.take_profit_1,"entry_15m_close_confirmed",JSON.stringify({symbol:item.symbol,close:item.lastPrice,confirmationTimeframe:"15m",managementPolicy:state.version}),active.id));
+            statements.push(env.DB.prepare(
+              "INSERT OR IGNORE INTO signal_trade_management (signal_id,policy_version,targets_json,hit_flags_json,current_stop,remaining_fraction,realized_r,last_candle_at,exit_warning_active,updated_at) VALUES (?,?,?,?,?,1,0,?,0,?)"
+            ).bind(active.id,state.version,JSON.stringify(state.targets),JSON.stringify(state.hit),state.currentStop,state.lastCandleAt,report.completedAt));
+            changes.push({kind:"STARTED",signal:active});
+          }else if(transition.status==="FINISHED"){
+            statements.push(env.DB.prepare("UPDATE signal_events SET status='FINISHED',outcome=?,exit_price=?,realized_r=?,reason=?,finished_at=?,updated_at=? WHERE id=? AND status='PENDING'")
+              .bind(transition.outcome,transition.exitPrice,transition.realizedR,transition.reason,report.completedAt,report.completedAt,active.id));
+            statements.push(env.DB.prepare(
+              "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,observed_high,observed_low,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,exit_price,realized_r,outcome,reason,evidence_json) SELECT id,'EXITED','PENDING',status,?,?,?,?,?,?,?,?,?,?,?,? FROM signal_events WHERE id=? AND status='FINISHED'"
+            ).bind(report.completedAt,runId,candle.high,candle.low,active.entry_price,active.stop_loss,active.take_profit_1,transition.exitPrice,transition.realizedR,transition.outcome,transition.reason,JSON.stringify({symbol:item.symbol}),active.id));
+            activeCount=Math.max(0,activeCount-1);
+            changes.push({kind:transition.outcome==="NEUTRAL"?"INVALIDATED":transition.outcome,signal:active,result:transition});
+          }else{
+            statements.push(env.DB.prepare("UPDATE signal_events SET source_scan_id=?,updated_at=? WHERE id=? AND status='PENDING'")
+              .bind(runId,report.completedAt,active.id));
+          }
         }else{
-          statements.push(env.DB.prepare("UPDATE signal_events SET source_scan_id=?,updated_at=? WHERE id=? AND status=?")
-            .bind(runId,report.completedAt,active.id,active.status));
+          let stored=await env.DB.prepare("SELECT * FROM signal_trade_management WHERE signal_id=?").bind(active.id).first();
+          if(!stored){
+            const initial=createTradeManagementState(active);
+            initial.lastCandleAt=Number(item.lastCandleAt);
+            await env.DB.prepare(
+              "INSERT OR IGNORE INTO signal_trade_management (signal_id,policy_version,targets_json,hit_flags_json,current_stop,remaining_fraction,realized_r,last_candle_at,exit_warning_active,updated_at) VALUES (?,?,?,?,?,1,0,?,0,?)"
+            ).bind(active.id,initial.version,JSON.stringify(initial.targets),JSON.stringify(initial.hit),initial.currentStop,initial.lastCandleAt,report.completedAt).run();
+            await env.DB.prepare("UPDATE signal_events SET source_scan_id=?,updated_at=? WHERE id=? AND status='STARTED'")
+              .bind(runId,report.completedAt,active.id).run();
+            continue;
+          }
+          const state={
+            version:stored.policy_version,direction:active.direction,entry:Number(active.entry_price),
+            initialStop:Number(active.stop_loss),currentStop:Number(stored.current_stop),
+            risk:Math.abs(Number(active.entry_price)-Number(active.stop_loss)),
+            targets:JSON.parse(stored.targets_json),hit:JSON.parse(stored.hit_flags_json),
+            remainingFraction:Number(stored.remaining_fraction),realizedR:Number(stored.realized_r),
+            lastCandleAt:stored.last_candle_at===null?null:Number(stored.last_candle_at),
+            exitWarningActive:Number(stored.exit_warning_active)===1
+          };
+          const management=evaluateTradeManagement(state,{
+            high:candle.high,low:candle.low,close:item.lastPrice,timestamp:item.lastCandleAt
+          },{trends:item.trends||{},structuralStop:item.structuralStop});
+          if(management.action==="NOOP")continue;
+          const next=management.state;
+          await env.DB.prepare(
+            "UPDATE signal_trade_management SET targets_json=?,hit_flags_json=?,current_stop=?,remaining_fraction=?,realized_r=?,last_candle_at=?,exit_warning_active=?,updated_at=? WHERE signal_id=?"
+          ).bind(JSON.stringify(next.targets),JSON.stringify(next.hit),next.currentStop,next.remainingFraction,next.realizedR,next.lastCandleAt,next.exitWarningActive?1:0,report.completedAt,active.id).run();
+          const shouldNotify=["TP1","TP2","TP3","TP4_EXIT","STOP_EXIT"].includes(management.action) ||
+            (management.action==="EXIT_WARNING" && !state.exitWarningActive);
+          if(shouldNotify){
+            const candleAt=Number(item.lastCandleAt);
+            const eventKey=management.action+":"+String(candleAt);
+            const inserted=await env.DB.prepare(
+              "INSERT OR IGNORE INTO signal_management_events (signal_id,event_key,event_type,candle_at,price,current_stop,remaining_fraction,realized_r,reason,details_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+            ).bind(active.id,eventKey,management.action,candleAt,item.lastPrice??null,next.currentStop,next.remainingFraction,next.realizedR,management.reason||management.action,JSON.stringify({recommendation:management.recommendation,target:management.target,partialFraction:management.partialFraction}),report.completedAt).run();
+            if(Number(inserted.meta?.changes||0)>0){
+              changes.push({kind:management.action==="TP4_EXIT"?"TP4_EXIT":management.action,signal:active,result:management});
+            }
+          }
+          if(management.action==="TP4_EXIT"||management.action==="STOP_EXIT"){
+            const outcome=next.realizedR>0?"SUCCESS":next.realizedR<0?"FAILED":"NEUTRAL";
+            statements.push(env.DB.prepare(
+              "UPDATE signal_events SET status='FINISHED',outcome=?,exit_price=?,realized_r=?,reason=?,finished_at=?,updated_at=? WHERE id=? AND status='STARTED'"
+            ).bind(outcome,management.exitPrice??item.lastPrice??null,next.realizedR,management.reason||management.action,report.completedAt,report.completedAt,active.id));
+            statements.push(env.DB.prepare(
+              "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,observed_high,observed_low,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,exit_price,realized_r,outcome,reason,evidence_json) SELECT id,'EXITED','STARTED',status,?,?,?,?,?,?,?,?,?,?,?,? FROM signal_events WHERE id=? AND status='FINISHED'"
+            ).bind(report.completedAt,runId,candle.high,candle.low,active.entry_price,active.stop_loss,active.take_profit_1,management.exitPrice??item.lastPrice??null,next.realizedR,outcome,management.reason||management.action,JSON.stringify({managementPolicy:next.version}),active.id));
+            activeCount=Math.max(0,activeCount-1);
+          }
+          if(statements.length)await env.DB.batch(statements.splice(0));
         }
       }
+
       continue;
     }
     if(activeCount>=4||recentBySymbol.has(item.symbol))continue;
@@ -716,7 +823,7 @@ async function updateSignalLedger(env, report, runId) {
       item.quality.score,JSON.stringify(item.quality),item.marketContext.regime.regime,
       item.marketContext.independentVote.direction,item.marketContext.correlation.risk,
       item.marketContext.correlation.maxCorrelation,item.marketContext.correlation.correlatedSymbol,
-      "ساختار سه‌تایم‌فریمی + موتور مستقل + کنترل کیفیت و همبستگی؛ در انتظار لمس نقطه ورود",
+      "ساختار ۴H/۱H/۱۵M + تأیید بسته‌شدن کندل ۱۵دقیقه + کنترل کیفیت و نقدشوندگی؛ در انتظار تأیید ورود با کلوز",
       runId,report.completedAt,report.completedAt));
     statements.push(env.DB.prepare(
       "INSERT INTO signal_event_audit (signal_id,event_type,status_before,status_after,occurred_at,source_scan_id,entry_price_snapshot,stop_loss_snapshot,take_profit_snapshot,reason,evidence_json) SELECT id,'SIGNAL_PUBLISHED',NULL,status,?,?,?,?,?,?,? FROM signal_events WHERE symbol=? AND direction=? AND status='PENDING' AND created_at=? ORDER BY id DESC LIMIT 1"

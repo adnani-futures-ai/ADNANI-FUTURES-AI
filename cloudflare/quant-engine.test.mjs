@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  calculateCorrelation, calculateOrderBookSpread, calculatePositionRisk, classifyMarketRegime, evaluateStrategyHealth,
+  analyzeTechnicalEvidence, calculateCorrelation, calculateOrderBookSpread, calculatePositionRisk, calculateRsi, calculateSupertrend, classifyMarketRegime, evaluateStrategyHealth,
   detectFalseBreakout, evaluateNewsRisk, independentTrendVote,
   parseEconomicCalendar, relativeVolume, scoreSignalQuality,
 } from "./quant-engine.mjs";
@@ -115,9 +115,9 @@ test("quality score is graded and uses a stricter threshold in ranging regimes",
   };
   const trending=scoreSignalQuality({...base,regime:{regime:"TRENDING"}});
   const ranging=scoreSignalQuality({...base,regime:{regime:"RANGING"}});
-  assert.equal(trending.score,83);
+  assert.equal(trending.score,77);
   assert.equal(trending.eligible,true);
-  assert.equal(ranging.score,79);
+  assert.equal(ranging.score,74);
   assert.equal(ranging.minimumScore,80);
   assert.equal(ranging.eligible,false);
   assert.equal(ranging.complete,true);
@@ -147,11 +147,121 @@ test("strategy health uses a warmup, degraded threshold and hard circuit breaker
   };
   assert.equal(scoreSignalQuality({...base,strategyHealth:"WARMUP"}).eligible,true);
   const degraded=scoreSignalQuality({...base,strategyHealth:"DEGRADED"});
-  assert.equal(degraded.minimumScore,85);
+  assert.equal(degraded.minimumScore,86);
   assert.equal(degraded.eligible,false);
   const paused=scoreSignalQuality({...base,strategyHealth:"PAUSED"});
   assert.ok(paused.hardBlockers.includes("STRATEGY_CIRCUIT_BREAKER"));
   assert.equal(paused.eligible,false);
+});
+
+
+test("RSI and Supertrend provide supporting multi-timeframe evidence", () => {
+  const up = candles("up", 60);
+  const down = candles("down", 60);
+  assert.ok(calculateRsi(up).value > 70);
+  assert.ok(calculateRsi(down).value < 30);
+  assert.ok(["BULLISH", "BEARISH"].includes(calculateSupertrend(up).direction));
+  const structures = {
+    "4h": { trend: "BULLISH", swingHigh: 100, swingLow: 90 },
+    "1h": { trend: "BULLISH", swingHigh: 100, swingLow: 90 },
+    "15m": { trend: "BULLISH", swingHigh: 100, swingLow: 90 },
+  };
+  const evidence = analyzeTechnicalEvidence({ "4h": up, "1h": up, "15m": up }, structures);
+  assert.ok(evidence.rsi["15m"] > 70);
+  assert.ok(["BULLISH", "BEARISH"].includes(evidence.supertrend["1h"]));
+  assert.ok(["BULLISH", "BEARISH", "NEUTRAL"].includes(evidence.maCloud["4h"]));
+  assert.equal(evidence.structureBreak["15m"].event, "BOS");
+});
+
+test("missing swing levels never create a phantom BOS event", () => {
+  const up = candles("up", 60);
+  const evidence = analyzeTechnicalEvidence({ "4h": up, "1h": up, "15m": up }, {
+    "4h": { trend: "BULLISH", swingHigh: null, swingLow: null },
+    "1h": { trend: "BULLISH", swingHigh: null, swingLow: null },
+    "15m": { trend: "BULLISH", swingHigh: null, swingLow: null },
+  });
+  assert.equal(evidence.structureBreak["15m"].event, "NONE");
+});
+
+test("low or unavailable relative volume is auxiliary and cannot veto an otherwise valid setup", () => {
+  const base = {
+    direction: "LONG",
+    trends: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH" },
+    independentVote: { direction: "LONG" },
+    regime: { regime: "TRENDING" },
+    falseBreakout: { detected: false },
+    turnover24h: 2_000_000,
+    spreadPct: 0.03,
+    riskReward: 2.5,
+    dataAgeSeconds: 5,
+    newsRisk: "LOW",
+    correlationRisk: "NONE",
+    technicalEvidence: {
+      supertrend: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH" },
+      rsi: { "15m": 55 },
+      maCloud: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH" },
+      structureBreak: { "15m": { event: "BOS", direction: "LONG" } },
+    },
+  };
+  const low = scoreSignalQuality({ ...base, relativeVolume: { ratio: 0.1 } });
+  const missing = scoreSignalQuality({ ...base, relativeVolume: { ratio: null } });
+  assert.equal(low.eligible, true);
+  assert.equal(missing.eligible, true);
+  assert.equal(missing.missingEvidence.length, 0);
+});
+
+test("independent slope disagreement is advisory when the three timeframe structure is aligned", () => {
+  const result = scoreSignalQuality({
+    direction: "LONG",
+    trends: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH" },
+    independentVote: { direction: "SHORT" },
+    regime: { regime: "TRENDING" },
+    falseBreakout: { detected: false },
+    relativeVolume: { ratio: 1.5 },
+    turnover24h: 2_000_000,
+    spreadPct: 0.03,
+    riskReward: 2.5,
+    dataAgeSeconds: 5,
+    newsRisk: "LOW",
+    correlationRisk: "NONE",
+    technicalEvidence: {
+      supertrend: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH" },
+      rsi: { "15m": 55 },
+      maCloud: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH" },
+      structureBreak: { "15m": { event: "BOS", direction: "LONG" } },
+    },
+  });
+  assert.equal(result.eligible, true);
+  assert.ok(!result.hardBlockers.includes("ENGINE_DISAGREEMENT"));
+  assert.ok(result.reasons.some(reason => reason.includes("رأی شیب مستقل")));
+});
+
+test("MA Cloud is diagnostic only and RSI exhaustion warns without becoming an absolute veto", () => {
+  const base = {
+    direction: "LONG",
+    trends: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH" },
+    independentVote: { direction: "LONG" },
+    regime: { regime: "TRENDING" },
+    falseBreakout: { detected: false },
+    relativeVolume: { ratio: 1.2 },
+    turnover24h: 2_000_000,
+    spreadPct: 0.03,
+    riskReward: 2.5,
+    dataAgeSeconds: 5,
+    newsRisk: "LOW",
+    correlationRisk: "NONE",
+    technicalEvidence: {
+      supertrend: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH" },
+      rsi: { "15m": 76 },
+      maCloud: { "4h": "BEARISH", "1h": "BULLISH", "15m": "BEARISH" },
+      structureBreak: { "15m": { event: "NONE", direction: null } },
+    },
+  };
+  const result = scoreSignalQuality(base);
+  assert.equal(result.eligible, true);
+  assert.ok(result.reasons.some(reason => reason.includes("RSI")));
+  assert.ok(result.reasons.some(reason => reason.includes("MA Cloud")));
+  assert.equal(result.score, 93);
 });
 
 test("economic calendar parser requires complete high-impact UTC events",()=>{

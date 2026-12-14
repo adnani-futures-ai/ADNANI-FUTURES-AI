@@ -11,18 +11,32 @@ Signal-only cryptocurrency futures research platform. This branch is restricted 
 - Order-book imbalance is based on a single REST snapshot; recent-trade delta covers at most 100 trades. Neither is cumulative CVD or a real-time order-flow stream.
 - Live public connectivity was verified on 2026-12-12 by GitHub Actions run #339, including the XBTUSDTM USDT-M order-book depth20 response.
 
+## Cloudflare broad-market KuCoin scanner
+- The Cloudflare Worker discovers active KuCoin Classic Futures contracts dynamically from the public contracts endpoint; it does not rely on a hard-coded symbol list.
+- The selected universe defaults to the top 100 active USDT-settled USDT-M contracts by reported 24-hour turnover. The configurable ceiling is 300, but the hard minimum is 100.
+- A contract is eligible only when its symbol and USDT quote/settlement fields are valid, its status is Open, and its reported 24-hour turnover is finite and positive. If fewer than 100 eligible contracts are returned, the scan fails closed and reports the problem instead of filling the list with illiquid or invalid contracts.
+- To respect Cloudflare subrequest limits and KuCoin rate limits, the Worker rotates through 8–12 symbols per one-minute cycle, prioritizes up to four active signal contracts, and limits market-data concurrency to four. The complete 100-symbol universe is revisited in approximately 9–13 minutes, depending on active signals.
+- Each selected symbol is evaluated with completed 4H, 1H and 15M candles. The cycle ledger records eligible count, selected-universe count, batch size, offset and unavailable symbols.
+- A historical staging observation recorded 725 eligible contracts; this is a dated observation, not a guarantee of today's market size.
+- The Cloudflare Worker and the separate Python/Termux scanner are distinct execution paths. The Python scanner's local limit remains documented separately below and must not be mistaken for the Cloudflare 100-contract rotating universe.
+
 ## Multi-timeframe scanner
 - Ranks active USDT-M contracts by reported 24-hour turnover.
 - Scans a bounded number of contracts (default 15, configurable up to 50).
 - Requires 4H, 1H and 15M candle histories for a complete watchlist result.
-- Uses confirmed 2-left/2-right price pivots, HH/HL and LH/LL structure, break-of-structure and liquidity-sweep flags. No EMA/RSI/MACD is used by the scanner.
-- Produces only WATCH_LONG / WATCH_SHORT / NO_CONFLUENCE watchlist classifications.
+- Uses confirmed 2-left/2-right price pivots, HH/HL and LH/LL structure, break-of-structure and liquidity-sweep flags.
+- Adds Smart Money diagnostics on 4H/1H/15M: Supertrend ATR(10) × 3, composite MA Cloud(10/40), RSI(14), EMA ribbon(12/26), WaveTrend HLC3(25/50) with SMA(4) signal, and volume against the median of the previous 10 completed candles (1.5× threshold).
+- Smart Money votes are diagnostics and a ranking tie-breaker only. Missing indicator data fails soft; it never disables the existing structure scan or silently blocks a candidate.
+- Adds confirmed 2-left/2-right CHoCH flags and confirmed-pivot WaveTrend WT1 divergence diagnostics. A Supertrend-based trailing-stop reference is displayed as diagnostic-only and is not connected to paper exits or live order execution.
+- The scanner fetches 150 completed candles per timeframe so WaveTrend(25/50) can complete its full warm-up. WT1/WT2 remain unavailable until their valid seed windows exist; missing warm-up data is never replaced with artificial zero values.
+- Produces WATCH_LONG / WATCH_SHORT / NO_CONFLUENCE watchlist classifications. When all three price-structure timeframes align and a confirmed 15M structure trigger exists, it may attach a CANDIDATE_NOT_LIVE research setup.
 - A scheduled worker runs every 5 minutes by default (60–3600 seconds configurable), persists each scan and alerts admins only when WATCH_LONG/WATCH_SHORT membership changes. Incomplete scans do not trigger watchlist-change alerts.
-- Does not produce entry, stop-loss, take-profit or win-probability values.
+- No order is placed and no win-probability value is inferred from indicator votes.
 
 ## Structure-based signal candidates
 - The single-timeframe candidate endpoint uses confirmed swing structure and a break-of-structure or liquidity-sweep trigger.
-- Candidate levels are derived from the latest confirmed swing and a fixed 1.8R target. Every result remains CANDIDATE_NOT_LIVE until higher-timeframe confluence and validation gates are complete.
+- Candidate levels are derived from the latest confirmed swing. The original 1.8R primary target is preserved and additional TP1/TP2/TP3 reference levels are shown at 1R/2R/3R. Every result remains CANDIDATE_NOT_LIVE until independent validation gates are complete.
+- The current SQLite paper lifecycle continues to evaluate its immutable primary 1.8R `take_profit` and stop-loss only. TP1/TP2/TP3 and the Supertrend trailing-stop reference are display/research diagnostics; they do not trigger partial exits, move stops, or change historical outcomes.
 - Administrators can run the full multi-timeframe backtest from Telegram with `/backtest XBTUSDTM` and review stored results with `/backtests`.
 - `/verify XBTUSDTM` probes KuCoin public contracts, completed 15M candles, mark price, funding, partial order book and recent trades. Unsupported or stale endpoints are reported explicitly.
 - The primary backtest simulates 15M structure triggers filtered by confirmed 1H and 4H trend alignment. Single-timeframe structure and EMA 8/34 are comparison baselines.

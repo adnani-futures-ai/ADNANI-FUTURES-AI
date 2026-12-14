@@ -59,8 +59,28 @@ test("selectContracts selects a broad dynamic universe of liquid open USDT-M con
   assert.equal(selected[0].symbol, "COIN0USDTM");
   assert.ok(selected.every((item) => (item.status ?? "Open") === "Open" && item.settleCurrency === "USDT"));
   assert.ok(!selected.some((item) => item.symbol === "BTCUSDTM" || item.symbol === "ETHUSDT"));
-  assert.equal(selectContracts(contracts, 75).length, 75);
-  assert.equal(selectContracts(contracts, 10).length, 61);
+  assert.equal(selectContracts(contracts, 75).length, 100);
+  assert.equal(selectContracts(contracts, 10).length, 100);
+  assert.equal(selectContracts(contracts, 150).length, 125);
+});
+
+test("selectContracts requires 100 genuinely eligible liquid contracts", () => {
+  const contracts = Array.from({ length: 99 }, (_, i) => ({
+    symbol: `COIN${i}USDTM`, quoteCurrency: "USDT", settleCurrency: "USDT",
+    status: "Open", turnoverOf24h: String(1000 - i),
+  }));
+  assert.throws(() => selectContracts(contracts), /minimum is 100/);
+  contracts.push({
+    symbol: "ZEROUSDTM", quoteCurrency: "USDT", settleCurrency: "USDT",
+    status: "Open", turnoverOf24h: "0",
+  });
+  assert.throws(() => selectContracts(contracts), /minimum is 100/);
+  contracts.push({
+    symbol: "ONEUSDTM", quoteCurrency: "USDT", settleCurrency: "USDT",
+    status: "Open", turnoverOf24h: "1",
+  });
+  assert.equal(selectContracts(contracts).length, 100);
+  assert.ok(!selectContracts(contracts).some((item) => item.symbol === "ZEROUSDTM"));
 });
 
 test("selectContracts rejects malformed contract responses", () => {
@@ -140,15 +160,22 @@ test("buildSignalSetup creates a short setup and rejects excessive structural ri
   assert.equal(buildSignalSetup({status:"NO_CONFLUENCE",swingHigh:103,swingLow:100}),null);
 });
 
-test("pending long signal waits for entry and then starts", () => {
+test("pending long signal requires a completed 15m close beyond entry, not a wick touch", () => {
   const signal={direction:"LONG",status:"PENDING",entry_price:101,stop_loss:99,take_profit_1:105};
+  assert.equal(evaluateSignalTransition(signal,{high:102,low:100.1,close:100.8}).status,"PENDING");
   assert.equal(evaluateSignalTransition(signal,{high:100.9,low:100.1}).status,"PENDING");
-  assert.equal(evaluateSignalTransition(signal,{high:102,low:100.5}).status,"STARTED");
+  assert.equal(evaluateSignalTransition(signal,{high:102,low:100.5,close:101.2}).status,"STARTED");
+});
+
+test("pending short signal requires a completed 15m close below entry", () => {
+  const signal={direction:"SHORT",status:"PENDING",entry_price:99,stop_loss:101,take_profit_1:95};
+  assert.equal(evaluateSignalTransition(signal,{high:99.5,low:97,close:99.2}).status,"PENDING");
+  assert.equal(evaluateSignalTransition(signal,{high:99.5,low:97,close:98.8}).status,"STARTED");
 });
 
 test("pending signals are invalidated when their setup loses confluence before entry", () => {
   const signal={direction:"LONG",status:"PENDING",entry_price:101,stop_loss:99,take_profit_1:105};
-  const result=evaluateSignalTransition(signal,{high:100.8,low:100.1},{status:"NO_CONFLUENCE"});
+  const result=evaluateSignalTransition(signal,{high:100.8,low:100.1,close:100.5},{status:"NO_CONFLUENCE"});
   assert.equal(result.status,"FINISHED");
   assert.equal(result.outcome,"NEUTRAL");
   assert.equal(result.reason,"invalidated_before_entry");
@@ -235,7 +262,7 @@ test("signal notification shows fixed levels and decision evidence without calli
     signal: {
       symbol: "BTCUSDTM", direction: "LONG", entry_price: 100, stop_loss: 98,
       take_profit_1: 104, leverage: 3, quality_score: 82,
-      quality_json: JSON.stringify({ reasons: ["حجم نسبی پایین‌تر از حد مطلوب است"] }),
+      quality_json: JSON.stringify({ reasons: ["حجم نسبی پایین‌تر از حد مطلوب است"], technicalEvidence: { supertrend: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BEARISH" }, rsi: { "4h": 61, "1h": 68, "15m": 76 }, maCloud: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BEARISH" }, structureBreak: { "15m": { event: "BOS", direction: "LONG" } } } }),
       market_regime: "TRENDING", independent_vote: "LONG", correlation_risk: "LOW",
     },
   });
@@ -246,6 +273,10 @@ test("signal notification shows fixed levels and decision evidence without calli
   assert.ok(message.includes("Take: 104"));
   assert.ok(message.includes("امتیاز کیفیت: 82/100 (احتمال برد نیست)"));
   assert.ok(message.includes("رأی موتور مستقل: LONG"));
+  assert.ok(message.includes("Supertrend 4H/1H/15M: 4h:BULLISH / 1h:BULLISH / 15m:BEARISH"));
+  assert.ok(message.includes("RSI 4H/1H/15M: 4h:61 / 1h:68 / 15m:76"));
+  assert.ok(message.includes("MA Cloud 10/40 (تشخیصی): 4h:BULLISH / 1h:BULLISH / 15m:BEARISH"));
+  assert.ok(message.includes("ساختار 15M: BOS LONG"));
   assert.ok(message.includes("ملاحظات کیفیت: حجم نسبی پایین‌تر از حد مطلوب است"));
   assert.ok(!message.includes("احتمال موفقیت: 82%"));
   const short = formatSignalNotification({ kind: "ISSUED", signal: { symbol: "ETHUSDTM", direction: "SHORT", entry_price: 50, stop_loss: 52, take_profit_1: 46 } });

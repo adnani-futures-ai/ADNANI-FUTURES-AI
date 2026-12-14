@@ -58,8 +58,20 @@ def analyze_structure(
             trend = "BEARISH"
 
     last_close = closes[-1]
-    bullish_bos = bool(last_high and last_close > last_high["price"])
-    bearish_bos = bool(last_low and last_close < last_low["price"])
+    # BOS continues the established swing trend; CHoCH breaks the opposing swing.
+    # Keeping these mutually exclusive avoids labeling one break as both events.
+    bullish_bos = bool(
+        trend == "BULLISH" and last_high and last_close > last_high["price"]
+    )
+    bearish_bos = bool(
+        trend == "BEARISH" and last_low and last_close < last_low["price"]
+    )
+    bullish_choch = bool(
+        trend == "BEARISH" and last_high and last_close > last_high["price"]
+    )
+    bearish_choch = bool(
+        trend == "BULLISH" and last_low and last_close < last_low["price"]
+    )
     bullish_sweep = bool(
         last_low and lows[-1] < last_low["price"] and last_close > last_low["price"]
     )
@@ -76,6 +88,8 @@ def analyze_structure(
         "swing_low_index": last_low["index"] if last_low else None,
         "bullish_bos": bullish_bos,
         "bearish_bos": bearish_bos,
+        "bullish_choch": bullish_choch,
+        "bearish_choch": bearish_choch,
         "bullish_liquidity_sweep": bullish_sweep,
         "bearish_liquidity_sweep": bearish_sweep,
         "confirmed_swing_highs": len(swing_highs),

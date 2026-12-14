@@ -119,7 +119,33 @@ async def test_admin_scan_command_persists_result(tmp_path):
             return {
                 "status": "COMPLETED",
                 "scanned": 1,
-                "watchlist": [{"symbol": "XBTUSDTM", "status": "WATCH_LONG"}],
+                "watchlist": [{
+                    "symbol": "XBTUSDTM",
+                    "status": "WATCH_LONG",
+                    "trend": {"4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH"},
+                    "smart_money": {
+                        timeframe: {
+                            "confluence": {
+                                "direction": "BULLISH",
+                                "bullish_votes": 3,
+                                "bearish_votes": 0,
+                            }
+                        }
+                        for timeframe in ("4h", "1h", "15m")
+                    },
+                    "smart_money_aligned_timeframes": 3,
+                    "research_candidate": {
+                        "status": "CANDIDATE_NOT_LIVE",
+                        "side": "LONG",
+                        "entry": 100.0,
+                        "stop_loss": 98.0,
+                        "take_profit": 103.6,
+                        "take_profit_1": 102.0,
+                        "take_profit_2": 104.0,
+                        "take_profit_3": 106.0,
+                        "risk_reward": 1.8,
+                    },
+                }],
                 "unavailable": [],
             }
 
@@ -138,6 +164,15 @@ async def test_admin_scan_command_persists_result(tmp_path):
     latest = db.get_latest_scan()
     assert latest["payload"]["watchlist"][0]["symbol"] == "XBTUSDTM"
     assert "شناسه اجرا" in bot.send_message.await_args.args[1]
+    report = bot.send_message.await_args.args[1]
+    assert "Smart Money" in report
+    assert "🟢 ▲ LONG" in report
+    assert "Enter: 100" in report
+    assert "Stop: 98" in report
+    assert "TP1 (1R): 102" in report
+    assert "TP2 (2R): 104" in report
+    assert "TP3 (3R): 106" in report
+    assert "هدف اصلی 1.8R: 103.6" in report
 
 
 @pytest.mark.asyncio
@@ -386,3 +421,84 @@ async def test_subscriber_can_view_paper_performance_without_admin_access(tmp_pa
     assert "عملکرد معاملات فرضی" in reply
     assert "هنوز داده کافی نیست" in reply
     assert "سود دلاری نیست" in reply
+
+
+
+@pytest.mark.asyncio
+async def test_admin_settings_show_smart_money_baseline(tmp_path):
+    db = Database(tmp_path / "smart-money-settings.sqlite3")
+    db.initialize()
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
+    bot.send_message = AsyncMock()
+    await bot.handle_update({
+        "message": {
+            "from": {"id": 123},
+            "chat": {"id": 123},
+            "text": "/settings",
+        }
+    })
+    report = bot.send_message.await_args.args[1]
+    assert "Supertrend: ATR(10) × 3" in report
+    assert "MA Cloud: 10/40" in report
+    assert "RSI: 14" in report
+    assert "WaveTrend: 25/50" in report
+    assert "میانه ۱۰ کندل قبلی" in report
+
+
+
+@pytest.mark.asyncio
+async def test_telegram_scan_displays_confirmed_divergence_and_exit_reference(tmp_path):
+    class DiagnosticScanner:
+        async def scan(self, limit):
+            return {
+                "status": "COMPLETED",
+                "scanned": 1,
+                "watchlist": [{
+                    "symbol": "XBTUSDTM",
+                    "status": "WATCH_LONG",
+                    "trend": {"4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH"},
+                    "structure": {
+                        "4h": {"bullish_choch": False, "bearish_choch": False},
+                        "1h": {"bullish_choch": False, "bearish_choch": False},
+                        "15m": {"bullish_choch": True, "bearish_choch": False},
+                    },
+                    "smart_money": {
+                        timeframe: {
+                            "confluence": {
+                                "direction": "BULLISH",
+                                "bullish_votes": 2,
+                                "bearish_votes": 0,
+                            },
+                            "divergence": {
+                                "bullish": timeframe == "15m",
+                                "bearish": False,
+                            },
+                            "trailing_stop_reference": {
+                                "price": 99.25,
+                                "status": "DIAGNOSTIC_ONLY_NOT_AN_ACTIVE_EXIT",
+                            },
+                        }
+                        for timeframe in ("4h", "1h", "15m")
+                    },
+                    "smart_money_aligned_timeframes": 3,
+                    "research_candidate": None,
+                }],
+                "unavailable": [],
+            }
+
+    db = Database(tmp_path / "diagnostics.sqlite3")
+    db.initialize()
+    bot = TelegramControlPlane(
+        token="test-token",
+        admin_ids={123},
+        database=db,
+        scanner=DiagnosticScanner(),
+    )
+    bot.send_message = AsyncMock()
+    await bot.handle_update({
+        "message": {"from": {"id": 123}, "chat": {"id": 123}, "text": "/scan"}
+    })
+    report = bot.send_message.await_args.args[1]
+    assert "bullish CHoCH" in report
+    assert "واگرایی WaveTrend: صعودی" in report
+    assert "مرجع حدضرر متحرک آزمایشی: 99.25" in report

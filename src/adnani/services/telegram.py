@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 from adnani.config import settings
 from adnani.database import Database
+from adnani.engine.smart_money import DEFAULTS
 from adnani.routes.backtest import run_symbol_backtest
 from adnani.services.scanner import MarketScanner
 
@@ -214,7 +215,8 @@ class TelegramControlPlane:
                 else (
                     "🧠 به ADNANI FUTURES AI خوش آمدید\n"
                     "سامانه تحلیل هوشمند بازار با مدیریت گروه تخصصی مهندس عدنانی\n\n"
-                    "🤖 موتور تحلیل هوشمند با الگوریتم‌های ساختار قیمت، بازار KuCoin Classic Futures (USDT-M) را بررسی می‌کند.\n"
+                    "🤖 موتور تحلیل هوشمند با الگوریتم‌های ساختار قیمت، بازار "
+                    "KuCoin Classic Futures (USDT-M) را بررسی می‌کند.\n"
                     "📊 تحلیل چندتایم‌فریمی: 4H، 1H و 15M\n"
                     "🔎 بررسی روند، شکست ساختار بازار (BOS) و نشانه‌های احتمالی جمع‌آوری نقدینگی\n"
                     "🎯 شناسایی و ثبت نامزدهای تحقیقاتی برای ارزیابی عملکرد\n\n"
@@ -292,6 +294,46 @@ class TelegramControlPlane:
                     f"4H:{trends.get('4h', '-')} 1H:{trends.get('1h', '-')} "
                     f"15m:{trends.get('15m', '-')}"
                 )
+                structure = item.get("structure", {})
+                choch_labels = []
+                for timeframe in ("4h", "1h", "15m"):
+                    detail = structure.get(timeframe, {})
+                    if detail.get("bullish_choch"):
+                        choch_labels.append(f"{timeframe}: bullish CHoCH")
+                    if detail.get("bearish_choch"):
+                        choch_labels.append(f"{timeframe}: bearish CHoCH")
+                if choch_labels:
+                    rows.append("  CHoCH تأییدشده: " + " | ".join(choch_labels))
+                smart = item.get("smart_money", {})
+                if smart:
+                    summaries = []
+                    for timeframe in ("4h", "1h", "15m"):
+                        detail = smart.get(timeframe, {})
+                        confluence = detail.get("confluence", {})
+                        direction = confluence.get("direction", "UNAVAILABLE")
+                        votes = (
+                            confluence.get("bullish_votes", 0)
+                            if direction == "BULLISH"
+                            else confluence.get("bearish_votes", 0)
+                        )
+                        summaries.append(f"{timeframe}:{direction}({votes}/3)")
+                    rows.append("  Smart Money | " + " | ".join(summaries))
+                    rows.append(
+                        f"  هم‌جهتی Smart Money: "
+                        f"{item.get('smart_money_aligned_timeframes', 0)}/3"
+                    )
+                    detail_15m = smart.get("15m", {})
+                    divergence = detail_15m.get("divergence", {})
+                    if divergence.get("bullish"):
+                        rows.append("  واگرایی WaveTrend: صعودی (پیوت تأییدشده)")
+                    if divergence.get("bearish"):
+                        rows.append("  واگرایی WaveTrend: نزولی (پیوت تأییدشده)")
+                    exit_reference = detail_15m.get("trailing_stop_reference", {})
+                    if exit_reference.get("price") is not None:
+                        rows.append(
+                            "  مرجع حدضرر متحرک آزمایشی: "
+                            f"{exit_reference['price']} (صرفاً تشخیصی)"
+                        )
                 candidate = item.get("research_candidate")
                 if candidate:
                     arrow = "🟢 ▲ LONG" if candidate["side"] == "LONG" else "🔴 ▼ SHORT"
@@ -299,7 +341,10 @@ class TelegramControlPlane:
                         f"  {arrow} | نامزد تحقیقاتی 15m",
                         f"  Enter: {candidate['entry']}",
                         f"  Stop: {candidate['stop_loss']}",
-                        f"  Take: {candidate['take_profit']}",
+                        f"  TP1 (1R): {candidate.get('take_profit_1', '-')}",
+                        f"  TP2 (2R): {candidate.get('take_profit_2', '-')}",
+                        f"  TP3 (3R): {candidate.get('take_profit_3', '-')}",
+                        f"  هدف اصلی 1.8R: {candidate['take_profit']}",
                         "  وضعیت: آزمایشی، تأییدنشده و بدون اجرای سفارش",
                     ])
             if result["unavailable"]:
@@ -504,7 +549,10 @@ class TelegramControlPlane:
             if not candidates:
                 latest = self.database.get_latest_scan()
                 if not latest:
-                    reply = "📈 هنوز اسکن ذخیره‌شده‌ای وجود ندارد. ابتدا مدیر باید /scan را اجرا کند."
+                    reply = (
+                        "📈 هنوز اسکن ذخیره‌شده‌ای وجود ندارد. "
+                        "ابتدا مدیر باید /scan را اجرا کند."
+                    )
                 else:
                     reply = (
                         f"📈 در آخرین اسکن #{latest['id']} نامزد تحقیقاتی واجد شرایطی پیدا نشد.\n"
@@ -624,6 +672,15 @@ class TelegramControlPlane:
                 f"سقف اهرم بک‌تست: {settings.max_backtest_leverage:g}x\n"
                 f"حداکثر نماد در هر اسکن: {scan_limit}\n"
                 f"فاصله اسکن خودکار: {scan_interval} ثانیه\n"
+                f"Supertrend: ATR({DEFAULTS['supertrend_atr_period']}) "
+                f"× {DEFAULTS['supertrend_multiplier']:g}\n"
+                f"MA Cloud: {DEFAULTS['cloud_fast_period']}/{DEFAULTS['cloud_slow_period']} | "
+                f"RSI: {DEFAULTS['rsi_period']}\n"
+                f"WaveTrend: {DEFAULTS['wavetrend_channel']}/{DEFAULTS['wavetrend_average']} "
+                f"| سیگنال SMA({DEFAULTS['wavetrend_signal_smoothing']})\n"
+                f"تأیید حجم: {DEFAULTS['volume_multiplier']:g}× میانه ۱۰ کندل قبلی\n"
+                f"هم‌جهتی: {DEFAULTS['required_votes']}/3 مؤلفه (تشخیصی)\n"
+                "تایم‌فریم‌ها: 4H / 1H / 15M\n"
                 "تغییر اسکن: /setscaninterval 300 یا /setscanlimit 15\n"
                 "اجرای سفارش و تغییر لوریج وجود ندارد.",
                 markup,

@@ -21,7 +21,7 @@ class FakeProvider:
         self.calls.append((symbol, timeframe, limit))
         interval_ms = {"4h": 14_400_000, "1h": 3_600_000, "15m": 900_000}[timeframe]
         rows = []
-        for index in range(80):
+        for index in range(limit):
             close = 100 + 0.25 * index + 2 * math.sin(index * math.pi / 6)
             rows.append({
                 "timestamp": 1_700_000_000_000 + index * interval_ms,
@@ -42,6 +42,14 @@ async def test_scanner_ranks_liquid_contracts_and_uses_structure():
     assert {item["symbol"] for item in result["watchlist"]} == {"XBTUSDTM", "ETHUSDTM"}
     assert all(item["status"] == "WATCH_LONG" for item in result["watchlist"])
     assert all("structure" in item for item in result["watchlist"])
+    assert all("smart_money" in item for item in result["watchlist"])
+    assert all(0 <= item["smart_money_aligned_timeframes"] <= 3 for item in result["watchlist"])
+    assert {call[2] for call in provider.calls} == {150}
+    assert all(
+        item["smart_money"][timeframe]["wavetrend"]["wt1"] is not None
+        for item in result["watchlist"]
+        for timeframe in ("4h", "1h", "15m")
+    )
     assert len(provider.calls) == 6
 
 
@@ -109,6 +117,8 @@ async def test_scanner_exposes_candidate_only_after_three_timeframe_alignment_an
     assert item["research_candidate"]["stop_loss"] < item["research_candidate"]["entry"]
     assert item["research_candidate"]["entry"] < item["research_candidate"]["take_profit"]
     assert result["research_candidate_count"] == 1
+    assert "smart_money_confirmation" in item["research_candidate"]
+    assert item["research_candidate"]["take_profit_1"] < item["research_candidate"]["take_profit_2"]
 
 
 @pytest.mark.asyncio
@@ -118,7 +128,7 @@ async def test_scanner_does_not_create_candidate_when_higher_timeframes_disagree
             rows = await super().candles(symbol, timeframe, limit)
             if timeframe == "4h":
                 rows = []
-                for index in range(80):
+                for index in range(limit):
                     close = 130 - 0.25 * index + 2 * math.sin(index * math.pi / 6)
                     rows.append({
                         "timestamp": 1_700_000_000_000 + index * 14_400_000,
@@ -129,4 +139,35 @@ async def test_scanner_does_not_create_candidate_when_higher_timeframes_disagree
 
     result = await MarketScanner(provider=MixedProvider()).scan(limit=1)
     assert result["watchlist"][0]["research_candidate"] is None
+    assert "smart_money" in result["watchlist"][0]
     assert result["research_candidate_count"] == 0
+
+
+
+@pytest.mark.asyncio
+async def test_smart_money_failure_does_not_break_structure_scan(monkeypatch):
+    def unavailable(_candles):
+        raise RuntimeError("unexpected indicator runtime failure")
+
+    monkeypatch.setattr("adnani.services.scanner.analyze_smart_money", unavailable)
+    result = await MarketScanner(provider=FakeProvider()).scan(limit=1)
+    item = result["watchlist"][0]
+    assert item["status"] == "WATCH_LONG"
+    assert item["smart_money_aligned_timeframes"] == 0
+    assert all(
+        item["smart_money"][timeframe]["calibration"] == "UNAVAILABLE"
+        for timeframe in ("4h", "1h", "15m")
+    )
+
+
+
+@pytest.mark.asyncio
+async def test_scanner_exposes_choch_diagnostics_without_changing_candidate_gate():
+    result = await MarketScanner(provider=FakeProvider()).scan(limit=1)
+    item = result["watchlist"][0]
+    assert set(item["structure"]["15m"]) >= {
+        "bullish_choch", "bearish_choch",
+    }
+    assert item["research_candidate"] is None or (
+        item["research_candidate"]["status"] == "CANDIDATE_NOT_LIVE"
+    )
