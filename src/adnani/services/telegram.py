@@ -272,6 +272,7 @@ class TelegramControlPlane:
                     "/subscribe ID DAYS | /unsubscribe ID\n"
                     "/backtest XBTUSDTM | /backtests | /verify XBTUSDTM\n"
                     "/setscaninterval 300 | /setscanlimit 15\n"
+                    "/filter trend_4h off | /filter bos on\n"
                     "/status | /settings"
                 )
             else:
