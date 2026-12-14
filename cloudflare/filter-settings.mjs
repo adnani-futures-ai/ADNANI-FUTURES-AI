@@ -51,7 +51,12 @@ export function normalizeFilterSettings(raw) {
 export function parseFilterSetting(key, rawValue) {
   const meta = FILTER_SETTING_META[key];
   if (!meta) throw new Error("unknown_filter_setting");
-  const value = Number(String(rawValue).trim().replace(",", "."));
+  const normalizedText = String(rawValue).trim()
+    .replace(/[۰-۹]/g, digit => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
+    .replace(/[٠-٩]/g, digit => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+    .replace(/[٫,]/g, ".")
+    .replace(/[٬\s]/g, "");
+  const value = Number(normalizedText);
   if (!Number.isFinite(value) || value < meta.min || value > meta.max) {
     throw new Error("value_out_of_range:" + meta.min + ":" + meta.max);
   }
