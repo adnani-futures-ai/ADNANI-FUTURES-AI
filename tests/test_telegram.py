@@ -324,3 +324,58 @@ async def test_subscriber_cannot_change_scan_settings(tmp_path):
     })
     assert db.get_runtime_setting("scan_interval_seconds", 300) == 300
     assert "مخصوص مدیر" in bot.send_message.await_args.args[1]
+
+
+
+@pytest.mark.asyncio
+async def test_admin_can_toggle_filter_from_settings_button(tmp_path):
+    db = Database(tmp_path / "filter-button.sqlite3")
+    db.initialize()
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
+    bot.send_message = AsyncMock()
+    await bot.handle_update({
+        "callback_query": {
+            "id": "filter-toggle",
+            "from": {"id": 123},
+            "message": {"chat": {"id": 123}},
+            "data": "filter:trend_4h",
+        }
+    })
+    assert db.get_filter_settings()["trend_4h"] is False
+    assert "خاموش" in bot.send_message.await_args.args[1]
+    assert bot.send_message.await_args.args[2]["inline_keyboard"]
+
+
+@pytest.mark.asyncio
+async def test_admin_can_set_filter_from_command(tmp_path):
+    db = Database(tmp_path / "filter-command.sqlite3")
+    db.initialize()
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
+    bot.send_message = AsyncMock()
+    await bot.handle_update({
+        "message": {
+            "from": {"id": 123}, "chat": {"id": 123},
+            "text": "/filter bos on",
+        }
+    })
+    assert db.get_filter_settings()["bos"] is True
+
+
+@pytest.mark.asyncio
+async def test_subscriber_cannot_toggle_filter_from_callback(tmp_path):
+    db = Database(tmp_path / "filter-access.sqlite3")
+    db.initialize()
+    db.set_user_access(123, 999, active=True, subscribed=True)
+    bot = TelegramControlPlane(token="test-token", admin_ids={123}, database=db)
+    bot.answer_callback = AsyncMock()
+    bot.send_message = AsyncMock()
+    await bot.handle_update({
+        "callback_query": {
+            "id": "filter-denied",
+            "from": {"id": 999},
+            "message": {"chat": {"id": 999}},
+            "data": "filter:trend_4h",
+        }
+    })
+    assert db.get_filter_settings()["trend_4h"] is True
+    assert "مخصوص مدیر" in bot.send_message.await_args.args[1]
