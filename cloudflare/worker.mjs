@@ -1,3 +1,5 @@
+import { handleTelegramUpdate, notifyWatchSubscribers } from "./telegram-ui.mjs";
+
 const KUCOIN = "https://api-futures.kucoin.com";
 const TIMEFRAMES = [
   { key: "4h", minutes: 240, granularity: 240 },
@@ -239,11 +241,11 @@ async function ensureTelegramWebhook(env) {
   const base = String(env.PUBLIC_BASE_URL);
   const url = `${base.endsWith("/") ? base.slice(0, -1) : base}/telegram`;
   const info = await telegram(env, "getWebhookInfo");
-  if (info.url !== url) {
+  if (info.url !== url || !(info.allowed_updates || []).includes("callback_query")) {
     await telegram(env, "setWebhook", {
       url,
       secret_token: env.WEBHOOK_SECRET,
-      allowed_updates: ["message"],
+      allowed_updates: ["message", "callback_query"],
       drop_pending_updates: false,
     });
   }
@@ -278,8 +280,17 @@ async function scheduledScan(env) {
   try { await ensureTelegramWebhook(env); } catch (error) { console.error('Telegram webhook setup failed:', error.message); }
   const report = await scanMarket();
   const incomplete = report.items.some((i) => i.status === "DATA_UNAVAILABLE");
+  const previousRun = await env.DB.prepare("SELECT status FROM scan_runs ORDER BY id DESC LIMIT 1").first();
   await persistScan(env, report, incomplete ? "COMPLETED_WITH_GAPS" : "COMPLETED");
-  if (incomplete) return report;
+  if (incomplete) {
+    if (previousRun?.status !== "COMPLETED_WITH_GAPS") {
+      try { await sendAdmin(env, "⚠️ ADNANI FUTURES: اسکن با نقص داده انجام شد. هشدارهای WATCH برای این چرخه منتشر نشدند."); } catch {}
+    }
+    return report;
+  }
+  if (previousRun?.status === "COMPLETED_WITH_GAPS") {
+    try { await sendAdmin(env, "✅ ADNANI FUTURES: اسکن بازار دوباره بدون نقص داده تکمیل شد."); } catch {}
+  }
   const watch = report.items.filter((i) => i.status === "WATCH_LONG" || i.status === "WATCH_SHORT");
   const previous = await env.DB.prepare(
     "SELECT symbol, status FROM latest_watchlist ORDER BY symbol"
@@ -297,7 +308,9 @@ async function scheduledScan(env) {
   if (changes.length) {
     const lines = watch.filter((i) => changes.includes(`${i.symbol}:${i.status}`))
       .map((i) => `${i.symbol}: ${i.status}`).join("\n");
-    await sendAdmin(env, `ADNANI FUTURES | KuCoin\nتغییر فهرست پایش\n${lines}\n\nصرفاً WATCH، بدون ورود یا اجرای معامله.`);
+    const alertText = "ADNANI FUTURES | KuCoin\nتغییر فهرست پایش\n" + lines + "\n\nصرفاً WATCH، بدون ورود یا اجرای معامله.";
+    await sendAdmin(env, alertText);
+    await notifyWatchSubscribers(env, alertText);
   }
   return report;
 }
@@ -337,55 +350,7 @@ export function enqueueManualScan(env, chatId, ctx, scan = scheduledScan, send =
 }
 
 async function command(update, env, ctx) {
-  const message = update?.message;
-  if (!message?.text || !message.from?.id) return;
-  const chatId = String(message.chat?.id ?? "");
-  const senderId = String(message.from.id);
-  const parts = message.text.trim().split(/\s+/);
-  const cmd = parts[0].split("@")[0].toLowerCase();
-
-  if (!(await registeredAdmin(env, senderId))) {
-    await telegram(env, "sendMessage", { chat_id: chatId, text: "دسترسی مجاز نیست. شناسه عددی مدیر باید در تنظیمات Worker ثبت شود." });
-    return;
-  }
-  if (adminIds(env).has(senderId)) {
-    await env.DB.prepare(
-      "INSERT OR IGNORE INTO bot_admins (telegram_user_id, chat_id, claimed_at) VALUES (?, ?, ?)"
-    ).bind(senderId, chatId, new Date().toISOString()).run();
-  }
-  if (cmd === "/start" || cmd === "/help") {
-    await telegram(env, "sendMessage", {
-      chat_id: chatId,
-      text: "مرکز فرماندهی ADNANI FUTURES\n/status وضعیت سامانه\n/scan اجرای اسکن\n/watchlist فهرست پایش فعلی\n/history آخرین اسکن‌ها\n\nفقط داده عمومی KuCoin و هشدار WATCH؛ هیچ معامله‌ای اجرا نمی‌شود.",
-      reply_markup: { remove_keyboard: true, selective: false },
-    });
-  } else if (cmd === "/status") {
-    const row = await env.DB.prepare("SELECT completed_at, scanned_count FROM scan_runs ORDER BY id DESC LIMIT 1").first();
-    await telegram(env, "sendMessage", { chat_id: chatId, text: row ?
-      `آخرین اسکن: ${row.completed_at}\nتعداد نمادها: ${row.scanned_count}` :
-      "هنوز اسکن ذخیره‌شده‌ای وجود ندارد." });
-  } else if (cmd === "/scan") {
-    await telegram(env, "sendMessage", {
-      chat_id: chatId,
-      text: "اسکن KuCoin شروع شد؛ نتیجه پس از تکمیل ارسال می‌شود.",
-    });
-    enqueueManualScan(env, chatId, ctx);
-  } else if (cmd === "/watchlist") {
-    const rows = await env.DB.prepare(
-      "SELECT symbol, status, updated_at FROM latest_watchlist ORDER BY symbol"
-    ).all();
-    const lines = (rows.results || []).map((r) => `${r.symbol}: ${r.status}`);
-    await telegram(env, "sendMessage", {
-      chat_id: chatId,
-      text: lines.join("\n") || "فهرست پایش فعلاً خالی است.",
-    });
-  } else if (cmd === "/history") {
-    const rows = await env.DB.prepare("SELECT completed_at, scanned_count, status FROM scan_runs ORDER BY id DESC LIMIT 5").all();
-    const lines = (rows.results || []).map((r) => `${r.completed_at} | ${r.scanned_count} | ${r.status}`);
-    await telegram(env, "sendMessage", { chat_id: chatId, text: lines.join("\n") || "تاریخچه‌ای ثبت نشده است." });
-  } else {
-    await telegram(env, "sendMessage", { chat_id: chatId, text: "فرمان شناخته نشد. /help را بفرست." });
-  }
+  return handleTelegramUpdate(update, env, ctx, enqueueManualScan);
 }
 
 export default {
@@ -434,6 +399,7 @@ export default {
         }));
       } catch (error) {
         console.error("ADNANI_KUCOIN_CRON_FAILED", error?.message || String(error));
+        try { await sendAdmin(env, "🚨 ADNANI FUTURES: اجرای اسکن زمان‌بندی‌شده ناموفق بود. وضعیت رصد را بررسی کنید."); } catch {}
       }
     })());
   },
